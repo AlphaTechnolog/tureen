@@ -217,9 +217,39 @@ three modules that need them. Unknown modules and keys are errors.
 }
 ```
 
-`process.run` and `process.spawn` take a command name and only the
-variable arguments; literals come from the manifest. The dev runtime
-refuses a reload that changes `modules` and asks for a restart.
+A template item is a literal, a typed value (`enum`, `regex`, `path`), a
+`group` or a `block`. The caller supplies `args` (scalar values for the
+top-level typed items, in template order), `groups` (group name to an array
+of rows) and `blocks` (block name to one row). A row holds the values for the
+group's typed items; literals, names and structure come from the manifest.
+Groups and blocks cannot nest, a group appears once and a block appears once.
+
+Constraints: a group takes up to `max` rows (1-128, default 128) and at
+least `min` (default 0); a block is skipped unless its key is present, and is
+an error to omit when `"required": true`. A row with no values (`[]`) is
+valid for an item template made of literals. `exclusive` lists blocks of
+which a call provides at most one. Every value follows the same enum, regex
+and path rules as a scalar; a path is checked with `allow_path` after
+`resolve_path`. Caps: 1024 argv entries in total, 8192 bytes per argument and
+1 MiB of arguments. Unknown groups or blocks, wrong row widths, duplicate
+names and cap overflows are errors.
+
+`process.run` captures stdout and stderr (each at most 16 MiB). With
+`stdoutFile` (a path with `fs:write`), stdout goes to that file instead, the
+result reports `stdoutFile` and `stdout` is empty; binary output is never
+decoded as UTF-8. Without `stdin` the command reads `/dev/null`.
+`process.spawn` always opens a stdin pipe: a command that reads standard
+input blocks until the page calls `process.write` or closes the pipe with
+`close: true`. `process.kill` sends `term` or `kill` (default) to the process
+group.
+
+The environment holds the declared `env`, the `inheritEnv` names and a small
+base (`HOME`, `TMPDIR`, `LANG`, `LC_ALL`) when present and not overridden.
+`PATH` is not implicit; declare `inheritEnv: ["PATH"]` when a command needs
+it. A command runs in the declared absolute `cwd`, or in the app data
+directory. macOS (and glibc 2.29 or newer) changes the child's directory
+before exec; other POSIX hosts keep the runtime's working directory. The dev
+runtime refuses a reload that changes `modules` and asks for a restart.
 
 ## Versioning and stability
 

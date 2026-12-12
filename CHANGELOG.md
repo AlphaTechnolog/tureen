@@ -209,7 +209,7 @@ once releases begin.
 - Process command templates: repeated `group` blocks, optional `block`
   blocks with `required` and `exclusive` sets, `stdoutFile` for binary
   output, `term`/`kill` signals, macOS `cwd`, and a small base environment
-  ([API design](specs/core/API_DESIGN.md#modules)).
+  ([API design](specs/core/API_DESIGN.md#configuration)).
 
 ### Changed
 
