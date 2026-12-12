@@ -50,9 +50,10 @@ check() {
   report "$label" "$hits"
 }
 
-# Email addresses, except project placeholders and well-known no-reply forms.
+# Email addresses, except project placeholders, well-known no-reply forms and
+# the maintainer's intentionally public author address.
 email_re='[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
-email_ok='@(tureen\.dev|tureen\.invalid|([a-z0-9-]+\.)*example\.(com|org|net)|users\.noreply\.github\.com)$|noreply@|git@github\.com'
+email_ok='@(tureen\.dev|tureen\.invalid|([a-z0-9-]+\.)*example\.(com|org|net)|users\.noreply\.github\.com)$|noreply@|git@github\.com|gfranklings@gmail\.com$'
 emails=$(printf '%s\0' "${files[@]}" | xargs -0 grep -noIE "$email_re" 2>/dev/null \
   | grep -vE "$email_ok" || true)
 report "Email addresses found" "$emails"
