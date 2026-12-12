@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -46,6 +47,8 @@ namespace {
 tureen_window *g_w = nullptr;
 std::vector<std::pair<tureen_window *, std::string>> g_menu;
 std::vector<std::vector<std::string>> g_drops;
+std::vector<std::string> g_scheme_urls;
+std::vector<std::pair<std::string, std::string>> g_scheme_ranges;  // url, Range
 int g_tray_clicks = 0;
 int g_pick = -2;  // menu item the next tracked menu activates; -1 dismisses, -2 leaves it alone
 std::string g_tmp;
@@ -71,10 +74,58 @@ void settle(double seconds) {
 
 // ---- PAL callbacks ----
 
+// A valid 1 s H.264 MP4, so WebKit's media loader issues byte ranges.
+constexpr char kProbeMp4B64[] =
+    R"mp4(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)mp4";
+
+std::string decode_base64(std::string_view in) {
+  uint32_t buffer = 0;
+  int bits = 0;
+  std::string out;
+  for (char c : in) {
+    int v = c >= 'A' && c <= 'Z'   ? c - 'A'
+            : c >= 'a' && c <= 'z' ? c - 'a' + 26
+            : c >= '0' && c <= '9' ? c - '0' + 52
+            : c == '+'             ? 62
+            : c == '/'             ? 63
+                                   : -1;
+    if (v < 0) continue;
+    buffer = ((buffer << 6) | static_cast<uint32_t>(v)) & 0xffffu;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push_back(static_cast<char>((buffer >> bits) & 0xff));
+    }
+  }
+  return out;
+}
+
 void on_message(void *, tureen_window *, const char *, const uint8_t *, size_t, tureen_reply *r) {
   tureen_pal_reply(r, reinterpret_cast<const uint8_t *>("null"), 4);
 }
 void on_scheme(void *, tureen_window *, tureen_scheme_request *r) {
+  const char *u = tureen_pal_scheme_url(r);
+  std::string url = u ? u : "";
+  const char *range = tureen_pal_scheme_header(r, "Range");
+  g_scheme_urls.push_back(url);
+  g_scheme_ranges.emplace_back(url, range ? range : "");
+  if (url.find("video.html") != std::string::npos) {
+    static const char kVideo[] =
+        "<!doctype html><title>video</title><video src=\"tureen://app/mediaprobe.mp4\" autoplay muted></video>";
+    tureen_pal_scheme_finish(r, 200, "text/html", nullptr, reinterpret_cast<const uint8_t *>(kVideo), sizeof kVideo - 1);
+    return;
+  }
+  if (url.find("mediaprobe") != std::string::npos) {
+    static const std::string mp4 = decode_base64(kProbeMp4B64);
+    std::string headers = "Accept-Ranges: bytes\nContent-Length: " + std::to_string(mp4.size()) + "\n";
+    tureen_pal_scheme_finish(r, 200, "video/mp4", headers.c_str(), reinterpret_cast<const uint8_t *>(mp4.data()),
+                             mp4.size());
+    return;
+  }
+  if (url.find("probe") != std::string::npos) {
+    tureen_pal_scheme_finish(r, 200, "image/png", "Accept-Ranges: bytes\n", nullptr, 0);
+    return;
+  }
   static const char kPage[] = "<!doctype html><title>pal test</title><p>pal test</p>";
   tureen_pal_scheme_finish(r, 200, "text/html", nullptr, reinterpret_cast<const uint8_t *>(kPage), sizeof kPage - 1);
 }
@@ -159,6 +210,10 @@ struct Server {
              std::to_string(b.size()) + "\r\n" + extra + "\r\n" + b;
     };
     if (path == "/data") return reply(200, "Content-Type: application/json\r\n", R"({"hello":"tureen"})");
+    if (path == "/page")
+      return reply(200, "Content-Type: text/html\r\n",
+                   "<!doctype html><title>dev origin</title>"
+                   "<img src=\"tureen://app/devprobe.png\">");
     if (path == "/moved") return reply(302, "Location: /data\r\n", "");
     if (path == "/big") return reply(200, "", std::string(5000, 'x'));
     if (path == "/cookie") return reply(200, "Set-Cookie: session=secret; Path=/\r\n", "set");
@@ -644,6 +699,84 @@ TEST(http) {
   CHECK(c.calls == 1 && c.st == TUREEN_ERROR);
   req.url = "not a url";
   CHECK(tureen_pal_http_request(&req, http_done, &c) == 0);
+}
+
+TEST(scheme_request_headers) {
+  g_scheme_urls.clear();
+  g_scheme_ranges.clear();
+  const char *js =
+      "fetch('tureen://app/range-probe.bin',{headers:{Range:'bytes=0-3'}}).catch(()=>{});";
+  CHECK(tureen_pal_webview_eval(g_w, js, std::strlen(js)) == TUREEN_OK);
+  bool got = spin(
+      [] {
+        for (const auto &r : g_scheme_ranges)
+          if (r.first.find("range-probe") != std::string::npos) return true;
+        return false;
+      },
+      10);
+  CHECK(got);
+  std::string range = "<none>";
+  for (const auto &r : g_scheme_ranges)
+    if (r.first.find("range-probe") != std::string::npos) range = r.second;
+  std::printf("  request Range header: %s\n", range.c_str());
+  CHECK_EQ(range, std::string("bytes=0-3"));
+}
+
+TEST(media_same_origin) {
+  g_scheme_urls.clear();
+  g_scheme_ranges.clear();
+  tureen_window_desc d{};
+  d.title = "video";
+  d.width = 320;
+  d.height = 240;
+  d.url = "tureen://app/video.html";
+  tureen_window *w = nullptr;
+  CHECK(tureen_pal_window_create(&d, &w) == TUREEN_OK);
+  bool got = spin(
+      [] {
+        for (const auto &u : g_scheme_urls)
+          if (u.find("mediaprobe") != std::string::npos) return true;
+        return false;
+      },
+      10);
+  std::string range;
+  for (const auto &r : g_scheme_ranges)
+    if (r.first.find("mediaprobe") != std::string::npos && !r.second.empty()) range = r.second;
+  std::printf("  same-origin media request: %s (range %s)\n", got ? "requested" : "blocked",
+              range.empty() ? "<none>" : range.c_str());
+  CHECK(got);
+  // WebKit's media loader must reach the scheme handler with Range, which is
+  // what makes seeking work without loading the whole file.
+  CHECK(!range.empty());
+  if (w) tureen_pal_window_close(w);
+  settle(0.3);
+  [g_w->win makeKeyAndOrderFront:nil];
+}
+
+TEST(dev_origin_asset_subresource) {
+  // The dev server origin is http://127.0.0.1:<port>; check whether WebKit
+  // lets that page load a tureen:// subresource.
+  g_scheme_urls.clear();
+  std::string page = "http://127.0.0.1:" + std::to_string(g_server->port) + "/page";
+  tureen_window_desc d{};
+  d.title = "dev origin";
+  d.width = 320;
+  d.height = 240;
+  d.url = page.c_str();
+  tureen_window *w = nullptr;
+  CHECK(tureen_pal_window_create(&d, &w) == TUREEN_OK);
+  bool got = spin(
+      [] {
+        for (const auto &u : g_scheme_urls)
+          if (u.find("devprobe") != std::string::npos) return true;
+        return false;
+      },
+      10);
+  std::printf("  dev-origin tureen:// subresource: %s\n", got ? "requested" : "blocked");
+  CHECK(got);
+  if (w) tureen_pal_window_close(w);
+  settle(0.3);
+  [g_w->win makeKeyAndOrderFront:nil];
 }
 
 int main() {

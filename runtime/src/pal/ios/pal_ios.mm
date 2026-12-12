@@ -7,6 +7,8 @@
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
+#include <utility>
 
 #include "tureen/pal.h"
 
@@ -21,6 +23,7 @@ struct tureen_scheme_request {
   tureen_window *w;
   id<WKURLSchemeTask> task;
   std::string url, method, body;
+  std::map<std::string, std::string> headers;  // names lower-cased
   bool stopped = false;
 };
 
@@ -45,6 +48,14 @@ std::map<uint64_t, NSTimer *> g_timers;
 uint64_t g_next_timer = 1;
 
 bool known(tureen_window *w) { return w && g_windows.count(w) && !w->closing; }
+
+std::string lower_ascii(std::string_view s) {
+  std::string out;
+  out.reserve(s.size());
+  for (char c : s)
+    out.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c);
+  return out;
+}
 }  // namespace
 
 @interface TureenSchemeHandler : NSObject <WKURLSchemeHandler>
@@ -72,6 +83,11 @@ static tureen_window *window_for_view(WKWebView *view) {
   r->task = task;
   r->url = task.request.URL.absoluteString.UTF8String ?: "";
   r->method = task.request.HTTPMethod.UTF8String ?: "GET";
+  NSDictionary<NSString *, NSString *> *fields = task.request.allHTTPHeaderFields;
+  for (NSString *name in fields) {
+    std::string value = fields[name].UTF8String ?: "";
+    r->headers.emplace(lower_ascii(name.UTF8String ?: ""), std::move(value));
+  }
   w->requests.insert(r);
   constexpr size_t max = 256u << 20;
   NSData *data = task.request.HTTPBody;
@@ -322,6 +338,11 @@ tureen_status tureen_pal_reply(tureen_reply *r, const uint8_t *json, size_t len)
 
 const char *tureen_pal_scheme_url(tureen_scheme_request *r) { return r ? r->url.c_str() : nullptr; }
 const char *tureen_pal_scheme_method(tureen_scheme_request *r) { return r ? r->method.c_str() : nullptr; }
+const char *tureen_pal_scheme_header(tureen_scheme_request *r, const char *name) {
+  if (!r || !name) return nullptr;
+  auto it = r->headers.find(lower_ascii(name));
+  return it == r->headers.end() ? nullptr : it->second.c_str();
+}
 
 tureen_status tureen_pal_scheme_body(tureen_scheme_request *r, const uint8_t **data, size_t *len) {
   if (!r || !data || !len) return TUREEN_INVALID_ARGUMENT;

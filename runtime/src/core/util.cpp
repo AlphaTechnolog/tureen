@@ -119,6 +119,9 @@ const char *mime_for_path(std::string_view path) {
       {"woff2", "font/woff2"},     {"ttf", "font/ttf"},          {"txt", "text/plain"},
       {"map", "application/json"}, {"xml", "application/xml"},   {"mp4", "video/mp4"},
       {"webm", "video/webm"},      {"mp3", "audio/mpeg"},        {"wav", "audio/wav"},
+      {"m4a", "audio/mp4"},        {"aac", "audio/aac"},         {"ogg", "audio/ogg"},
+      {"oga", "audio/ogg"},        {"opus", "audio/ogg"},        {"flac", "audio/flac"},
+      {"mov", "video/quicktime"},  {"m4v", "video/mp4"},         {"mkv", "video/x-matroska"},
   };
   for (const auto &m : kTable)
     if (ext == m.ext) return m.mime;

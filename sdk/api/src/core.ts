@@ -97,3 +97,24 @@ export function stream(id: number): ReadableStream<Uint8Array> {
 export function isPermissionDenied(e: unknown): e is TureenError & { details?: PermissionDetails } {
   return typeof e === "object" && e !== null && (e as { code?: unknown }).code === "E_PERMISSION_DENIED";
 }
+
+const FILE_ROUTE = "/__tureen/file?path=";
+
+/**
+ * Returns the URL that makes the WebView serve a local file with Range
+ * support (specs/core/API_DESIGN.md#asset-protocol).
+ *
+ * The helper only formats the URL. The scheme handler checks `fs:read` for
+ * the calling window and its scopes; a path outside them fails with 403.
+ * On Windows the app origin is `https://tureen.localhost`.
+ */
+export function assetUrl(path: string): string {
+  if (typeof path !== "string" || path.length === 0) throw new TypeError("assetUrl: path must be a non-empty string");
+  let origin = "tureen://app";
+  const loc = (globalThis as { location?: { protocol?: string; host?: string; hostname?: string } }).location;
+  if (loc) {
+    if (loc.protocol === "https:" && loc.hostname === "tureen.localhost") origin = "https://tureen.localhost";
+    else if (loc.protocol === "tureen:" && loc.host) origin = `tureen://${loc.host}`;
+  }
+  return `${origin}${FILE_ROUTE}${encodeURIComponent(path)}`;
+}

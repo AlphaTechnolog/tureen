@@ -218,6 +218,7 @@ tureen_status tureen_pal_reply(tureen_reply *r, const uint8_t *s, size_t n) {
 }
 const char *tureen_pal_scheme_url(tureen_scheme_request *r) { return r->url.c_str(); }
 const char *tureen_pal_scheme_method(tureen_scheme_request *r) { return r->method.c_str(); }
+const char *tureen_pal_scheme_header(tureen_scheme_request *, const char *) { return nullptr; }
 tureen_status tureen_pal_scheme_body(tureen_scheme_request *, const uint8_t **, size_t *) { return TUREEN_UNSUPPORTED; }
 tureen_status tureen_pal_scheme_finish(tureen_scheme_request *r, int status, const char *mime, const char *headers,
                                        const uint8_t *data, size_t len) {

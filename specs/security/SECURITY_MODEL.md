@@ -130,6 +130,7 @@ has **not** had the maintainer security review that this document requires.
 |---|---|
 | Session grants (rule 3) | A path picked in `dialog.open` or `dialog.save` becomes a grant for the calling window only: `fs:read` for open, `fs:write` for save, the folder and everything below it for a folder pick. Grants live in memory, end when the window closes, and are listed and revoked with `dialog.listGrants` and `dialog.revokeGrant`. Persisting them is **not implemented**. Deny rules in `tureen.json` still win over a grant. |
 | File system | The runtime checks the path lexically; the module then resolves symlinks and checks the resolved path again. On POSIX the final open uses `O_NOFOLLOW`, so a symlink swapped in after the check is not followed. A parent directory swapped between check and use is **not** caught: the window is narrowed, not closed. `fs.watch` checks its grant again before each event and stops when the grant is revoked. |
+| Local-file assets | `tureen://app/__tureen/file?path=...` requires `fs:read` for the calling window, checks the requested path and the resolved path, refuses directories and non-regular files, and never falls through to packed assets. POSIX opens walk the canonical path with `O_NOFOLLOW` on every component and check the final handle with `fstat`. GET and HEAD only; Range handling is in [API_DESIGN](../core/API_DESIGN.md#asset-protocol), and one response body is capped at 16 MiB. A file over 16 MiB without a satisfiable range returns 416. The route adds no authority beyond `fs.readFile`: no new permission and no listener. |
 | Drag and drop | Dropped paths are resolved and delivered only if `fs:read` allows them; the event reports how many were withheld. A drop does not create a grant. |
 | Process | No shell. Only commands declared in `modules.process.commands` run. Each argument is a literal or a variable checked against an enum, a regex (whole match) or the `fs` scope after symlink resolution. The child gets only the declared environment plus the names in `inheritEnv`. POSIX only. |
 | HTTP | `http:fetch` needs a `url` scope rule. Redirects are not followed by the platform; each `Location` is checked against the scope before the next request, up to `maxRedirects` (default 5). Hop-by-hop and framing headers (`Host`, `Content-Length`, `Connection` and others) are refused. Responses are capped by `maxBytes` (default 16 MiB) and `timeoutMs`. No cookie jar is attached. |
@@ -143,6 +144,13 @@ has **not** had the maintainer security review that this document requires.
   `default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`
   plus the IPC/asset scheme sources. Developers can extend it; `tureen doctor`
   flags `unsafe-eval` and wildcard sources.
+- The local-file route is on the app scheme, so `media-src 'self' blob:` and
+  `img-src 'self' data: blob:` cover it. An app that replaces the CSP must
+  keep `'self'` for those directives. A dev page on `http://127.0.0.1`
+  requests `tureen://` images, but WKWebView does not route media elements
+  across schemes (macOS, **VERIFIED** in
+  [test_pal_cocoa](../../runtime/tests/test_pal_cocoa.mm)); production pages
+  are same-origin.
 - Navigation: top-level navigation outside the app origin is blocked unless
   allowed by `security.navigation.allow`; blocked external links open in the
   default browser only if `shell:open` is granted.

@@ -461,6 +461,11 @@ tureen_status tureen_pal_reply(tureen_reply *r, const uint8_t *json, size_t len)
 
 const char *tureen_pal_scheme_url(tureen_scheme_request *r) { return r ? r->url.c_str() : nullptr; }
 const char *tureen_pal_scheme_method(tureen_scheme_request *r) { return r ? r->method.c_str() : nullptr; }
+const char *tureen_pal_scheme_header(tureen_scheme_request *r, const char *name) {
+  if (!r || !name || !r->req) return nullptr;
+  SoupMessageHeaders *h = webkit_uri_scheme_request_get_http_headers(r->req);
+  return h ? soup_message_headers_get_one(h, name) : nullptr;
+}
 
 tureen_status tureen_pal_scheme_body(tureen_scheme_request *r, const uint8_t **data, size_t *len) {
   if (!r || !data || !len) return TUREEN_INVALID_ARGUMENT;

@@ -1,6 +1,7 @@
 #include "fake_pal.h"
 
 #include <chrono>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -11,6 +12,8 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <string_view>
+#include <utility>
 
 struct tureen_window {
   int id;
@@ -31,6 +34,7 @@ struct tureen_scheme_request {
   tureen_window *w;
   std::string method, url, body;
   bool body_supported;
+  std::vector<std::pair<std::string, std::string>> headers;  // name, value
 };
 
 namespace {
@@ -98,10 +102,23 @@ std::optional<std::string> reply(int t) {
 }
 
 int request(tureen_window *w, const std::string &method, const std::string &url, const std::string &body,
-            bool body_supported) {
+            bool body_supported, const std::string &headers) {
   int t = g_ticket++;
   g_responses[t] = std::nullopt;
-  auto *r = new tureen_scheme_request{t, w, method, url, body, body_supported};
+  auto *r = new tureen_scheme_request{t, w, method, url, body, body_supported, {}};
+  size_t pos = 0;
+  while (pos < headers.size()) {
+    size_t nl = headers.find('\n', pos);
+    if (nl == std::string::npos) nl = headers.size();
+    std::string line = headers.substr(pos, nl - pos);
+    size_t colon = line.find(':');
+    if (colon != std::string::npos) {
+      std::string value = line.substr(colon + 1);
+      if (!value.empty() && value[0] == ' ') value.erase(0, 1);
+      r->headers.emplace_back(line.substr(0, colon), std::move(value));
+    }
+    pos = nl + 1;
+  }
   g_live_requests.insert(r);
   g_cb.on_scheme(g_cb.ctx, w, r);
   return t;
@@ -279,6 +296,18 @@ tureen_status tureen_pal_reply(tureen_reply *r, const uint8_t *json, size_t len)
 }
 const char *tureen_pal_scheme_url(tureen_scheme_request *r) { return r->url.c_str(); }
 const char *tureen_pal_scheme_method(tureen_scheme_request *r) { return r->method.c_str(); }
+const char *tureen_pal_scheme_header(tureen_scheme_request *r, const char *name) {
+  if (!r || !name) return nullptr;
+  auto same = [](std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); i++)
+      if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) return false;
+    return true;
+  };
+  for (const auto &h : r->headers)
+    if (same(h.first, name)) return h.second.c_str();
+  return nullptr;
+}
 tureen_status tureen_pal_scheme_body(tureen_scheme_request *r, const uint8_t **d, size_t *n) {
   if (!r->body_supported) return TUREEN_UNSUPPORTED;
   *d = reinterpret_cast<const uint8_t *>(r->body.data());

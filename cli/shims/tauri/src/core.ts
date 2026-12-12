@@ -2,7 +2,7 @@
 // @map invoke mapped - Same call: dispatches app commands to tureen-shim/commands.ts (TypeScript ports) or to native operations named by --stubs; plugin:* commands reject.
 // @map Channel partial - Local object with onmessage; a native operation cannot write to it, use events.
 // @map isTauri mapped - Returns true inside a Tureen window.
-// @map convertFileSrc not-implemented - No asset protocol for local files: use loadFileSrc(path) from this module (fs.readFile into a blob: URL).
+// @map convertFileSrc mapped - Returns assetUrl(path), which the runtime serves from tureen://app/__tureen/file (or https://tureen.localhost on Windows) with Range support.
 // @map transformCallback not-implemented - Internal Tauri IPC helper with no equivalent.
 // @map addPluginListener not-implemented - Mobile plugin events are not implemented.
 // @map Resource partial - Local class; close() only forgets the id.
@@ -10,7 +10,7 @@
 // @map checkPermissions not-implemented - Mobile plugin permissions are not implemented.
 // @map requestPermissions not-implemented - Mobile plugin permissions are not implemented.
 // @map SERIALIZE_TO_IPC_FN mapped - Objects with this method are serialized through it.
-import { fs, invoke as tureenInvoke } from "@tureen/api";
+import { assetUrl, fs, invoke as tureenInvoke } from "@tureen/api";
 import { commands, native } from "./commands.js";
 import { notImplemented, unsupported } from "./internal.js";
 
@@ -83,11 +83,16 @@ export class Resource {
 }
 
 export function convertFileSrc(filePath: string, _protocol = "asset"): string {
-  throw unsupported("convertFileSrc", `no asset protocol; use await loadFileSrc(${JSON.stringify(filePath)})`);
+  return assetUrl(filePath);
 }
 
-/** Tureen replacement for convertFileSrc: reads the file and returns a blob: URL. */
+/**
+ * Alias of convertFileSrc inside a Tureen window. Outside one there is no
+ * scheme handler, so it keeps the old fallback: read the file and return a
+ * blob: URL.
+ */
 export async function loadFileSrc(filePath: string, type = ""): Promise<string> {
+  if (isTauri()) return convertFileSrc(filePath);
   const bytes = await fs.readFile({ path: filePath });
   return URL.createObjectURL(new Blob([bytes as BlobPart], type ? { type } : {}));
 }

@@ -1,8 +1,17 @@
 // Runtime core against the fake PAL: envelope validation, cancellation,
 // timeouts, limits, byte channel, assets, events, streams and lifecycle.
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <random>
+#include <string_view>
 #include <thread>
+
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
 
 #include "check.h"
 #include "fake_pal.h"
@@ -679,6 +688,305 @@ TEST(dev_eval_and_snapshot) {
   CHECK(f.rt->snapshot_window(f.wid, [&](bool ok, std::string p) { png = ok ? p : "fail"; }));
   CHECK(png.substr(1, 3) == "PNG");
   CHECK(!f.rt->snapshot_window(f.wid + 100, [](bool, std::string) {}));
+}
+
+namespace {
+
+namespace fsys = std::filesystem;
+
+struct TempDir {
+  fsys::path path;
+  TempDir() {
+#if defined(_WIN32)
+    std::random_device rd;
+    for (int i = 0; i < 100; i++) {
+      fsys::path t = fsys::temp_directory_path() / ("tureen-asset-" + std::to_string(rd()));
+      std::error_code ec;
+      if (fsys::create_directory(t, ec)) {
+        auto real = fsys::canonical(t, ec);
+        path = ec ? t : real;
+        return;
+      }
+    }
+#else
+    std::string name = (fsys::temp_directory_path() / "tureen-asset-XXXXXX").string();
+    char *made = mkdtemp(name.data());
+    if (made) {
+      // Resolve /var -> /private/var on macOS: the scope engine checks the
+      // resolved path, and the test must grant that same path.
+      std::error_code ec;
+      auto real = fsys::canonical(made, ec);
+      path = ec ? fsys::path(made) : real;
+    }
+#endif
+  }
+  ~TempDir() {
+    std::error_code ec;
+    fsys::remove_all(path, ec);
+  }
+  std::string str() const { return path.generic_u8string(); }
+  std::string file(const char *name) const { return (path / name).u8string(); }
+};
+
+void write_text(const fsys::path &p, const std::string &data) {
+  fsys::create_directories(p.parent_path());
+  std::ofstream out(p, std::ios::binary | std::ios::trunc);
+  out.write(data.data(), static_cast<std::streamsize>(data.size()));
+}
+
+// encodeURIComponent, as sdk/api/src/core.ts assetUrl() formats the path.
+std::string pct(std::string_view s) {
+  static const char *hex = "0123456789ABCDEF";
+  std::string out;
+  for (unsigned char c : s) {
+    bool keep = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+                c == '.' || c == '!' || c == '~' || c == '*' || c == '\'' || c == '(' || c == ')';
+    if (keep) {
+      out.push_back(static_cast<char>(c));
+    } else {
+      out.push_back('%');
+      out.push_back(hex[c >> 4]);
+      out.push_back(hex[c & 15]);
+    }
+  }
+  return out;
+}
+
+// The URL that convertFileSrc(path) returns under the Tauri shim:
+// assetUrl(path) is tureen://app/__tureen/file?path=<encodeURIComponent(path)>.
+std::string asset_url(const std::string &path) {
+  return "tureen://app/__tureen/file?path=" + pct(path);
+}
+
+policy::Policy fs_read_tree(const std::string &root) {
+  policy::Policy p;
+  policy::Capability c;
+  c.id = "asset-test";
+  c.windows = {"*"};
+  c.permissions = {"fs:read"};
+  c.scopes["fs"].allow.push_back(root + "/**");
+  p.capabilities.push_back(std::move(c));
+  return p;
+}
+
+fake::Response asset_request(Fixture &f, const std::string &path, const std::string &range = {},
+                             const char *method = "GET") {
+  int t = fake::request(f.w, method, asset_url(path), "", true, range.empty() ? "" : "Range: " + range + "\n");
+  auto r = fake::response(t);
+  return r ? *r : fake::Response{};
+}
+
+bool header_is(const std::string &headers, const std::string &line) { return headers.find(line) != std::string::npos; }
+
+}  // namespace
+
+TEST(asset_file_get_head_and_mime) {
+  TempDir dir;
+  write_text(dir.path / "clip.txt", "0123456789");
+  write_text(dir.path / "blob.unknown", "xyz");
+  Fixture f;
+  f.rt->set_policy(fs_read_tree(dir.str()));
+
+  auto r = asset_request(f, dir.file("clip.txt"));
+  CHECK_EQ(r.status, 200);
+  CHECK_EQ(r.mime, std::string("text/plain"));
+  CHECK_EQ(r.body, std::string("0123456789"));
+  CHECK(header_is(r.headers, "Accept-Ranges: bytes"));
+  CHECK(header_is(r.headers, "Content-Length: 10"));
+  CHECK(header_is(r.headers, "X-Content-Type-Options: nosniff"));
+
+  // An unknown extension is application/octet-stream.
+  r = asset_request(f, dir.file("blob.unknown"));
+  CHECK(r.status == 200 && r.mime == "application/octet-stream" && r.body == "xyz");
+
+  // HEAD has the representation headers and no body.
+  r = asset_request(f, dir.file("clip.txt"), {}, "HEAD");
+  CHECK(r.status == 200 && r.body.empty());
+  CHECK(header_is(r.headers, "Content-Length: 10"));
+  CHECK(header_is(r.headers, "Accept-Ranges: bytes"));
+
+  // The default CSP keeps the same-origin media and image sources.
+  std::string csp = Runtime::default_csp();
+  CHECK(contains(csp, "media-src 'self'"));
+  CHECK(contains(csp, "img-src 'self'"));
+}
+
+TEST(asset_file_ranges) {
+  TempDir dir;
+  write_text(dir.path / "clip.txt", "0123456789");
+  Fixture f;
+  f.rt->set_policy(fs_read_tree(dir.str()));
+
+  auto r = asset_request(f, dir.file("clip.txt"), "bytes=2-5");
+  CHECK(r.status == 206 && r.body == "2345");
+  CHECK(header_is(r.headers, "Content-Range: bytes 2-5/10"));
+  CHECK(header_is(r.headers, "Content-Length: 4"));
+  CHECK(header_is(r.headers, "Accept-Ranges: bytes"));
+
+  r = asset_request(f, dir.file("clip.txt"), "bytes=7-");
+  CHECK(r.status == 206 && r.body == "789");
+  CHECK(header_is(r.headers, "Content-Range: bytes 7-9/10"));
+
+  r = asset_request(f, dir.file("clip.txt"), "bytes=-3");
+  CHECK(r.status == 206 && r.body == "789");
+  CHECK(header_is(r.headers, "Content-Range: bytes 7-9/10"));
+
+  // An end past EOF is clamped.
+  r = asset_request(f, dir.file("clip.txt"), "bytes=8-100");
+  CHECK(r.status == 206 && r.body == "89");
+  CHECK(header_is(r.headers, "Content-Range: bytes 8-9/10"));
+
+  // A range unit is case-insensitive.
+  r = asset_request(f, dir.file("clip.txt"), "Bytes=0-0");
+  CHECK(r.status == 206 && r.body == "0");
+
+  // Unsatisfiable ranges, including a zero-length suffix.
+  for (const char *range : {"bytes=20-", "bytes=-0", "bytes=10-12"}) {
+    r = asset_request(f, dir.file("clip.txt"), range);
+    if (r.status != 416) std::fprintf(stderr, "range %s: got %d\n", range, r.status);
+    CHECK(r.status == 416);
+    CHECK(header_is(r.headers, "Content-Range: bytes */10"));
+  }
+
+  // Multiple ranges are ignored; the client gets the whole file.
+  r = asset_request(f, dir.file("clip.txt"), "bytes=0-1,3-4");
+  CHECK(r.status == 200 && r.body == "0123456789");
+
+  // HEAD with a range carries the range headers and no body.
+  r = asset_request(f, dir.file("clip.txt"), "bytes=2-5", "HEAD");
+  CHECK(r.status == 206 && r.body.empty());
+  CHECK(header_is(r.headers, "Content-Range: bytes 2-5/10"));
+  CHECK(header_is(r.headers, "Content-Length: 4"));
+}
+
+TEST(asset_file_large_file_is_capped) {
+  TempDir dir;
+  const uint64_t size = (16ull << 20) + 64;
+  std::string data(static_cast<size_t>(size), 'x');
+  data.replace(data.size() - 4, 4, "TAIL");
+  write_text(dir.path / "large.bin", data);
+  Fixture f;
+  f.rt->set_policy(fs_read_tree(dir.str()));
+
+  // A rangeless response above 16 MiB is refused; the page must seek.
+  auto r = asset_request(f, dir.file("large.bin"));
+  CHECK_EQ(r.status, 416);
+  CHECK(header_is(r.headers, "Content-Range: bytes */" + std::to_string(size)));
+  CHECK(header_is(r.headers, "Accept-Ranges: bytes"));
+
+  // A seek at the end reads exactly the requested bytes.
+  r = asset_request(f, dir.file("large.bin"),
+                    "bytes=" + std::to_string(size - 4) + "-" + std::to_string(size - 1));
+  CHECK(r.status == 206 && r.body == "TAIL");
+  CHECK(header_is(r.headers,
+                  "Content-Range: bytes " + std::to_string(size - 4) + "-" + std::to_string(size - 1) + "/" +
+                      std::to_string(size)));
+
+  // An open-ended range is served one 16 MiB slice at a time.
+  r = asset_request(f, dir.file("large.bin"), "bytes=0-");
+  CHECK_EQ(r.status, 206);
+  CHECK_EQ(r.body.size(), size_t(16u << 20));
+  CHECK(header_is(r.headers, "Content-Range: bytes 0-16777215/" + std::to_string(size)));
+  CHECK(header_is(r.headers, "Content-Length: 16777216"));
+
+  // HEAD above the cap reports the refusal and no body.
+  r = asset_request(f, dir.file("large.bin"), {}, "HEAD");
+  CHECK(r.status == 416 && r.body.empty());
+}
+
+TEST(asset_file_denials) {
+  TempDir dir;
+  write_text(dir.path / "clip.txt", "data");
+  Fixture f;
+  f.rt->set_policy(fs_read_tree(dir.str()));
+
+  // Outside the granted tree.
+  auto r = asset_request(f, (dir.path.parent_path() / "outside.txt").u8string());
+  CHECK_EQ(r.status, 403);
+
+  // A directory inside the granted tree is rejected as non-regular.
+  std::error_code ec;
+  fsys::create_directories(dir.path / "folder", ec);
+  r = asset_request(f, dir.file("folder"));
+  CHECK_EQ(r.status, 404);
+
+  // Missing inside the tree.
+  r = asset_request(f, dir.file("missing.txt"));
+  CHECK_EQ(r.status, 404);
+
+  // Relative paths and ".." never reach the file system.
+  CHECK_EQ(asset_request(f, "relative.txt").status, 403);
+  CHECK_EQ(asset_request(f, dir.path.u8string() + "/../outside.txt").status, 403);
+
+  // Missing parameter, empty parameter and a non-GET/HEAD method.
+  CHECK_EQ(fake::response(fake::request(f.w, "GET", "tureen://app/__tureen/file"))->status, 400);
+  CHECK_EQ(fake::response(fake::request(f.w, "GET", asset_url("")))->status, 400);
+  CHECK_EQ(asset_request(f, dir.file("clip.txt"), {}, "POST").status, 405);
+
+#if !defined(_WIN32)
+  // A backslash is a separator for the policy but a file name byte on POSIX.
+  CHECK_EQ(asset_request(f, dir.path.u8string() + "/a\\b").status, 404);
+#endif
+}
+
+TEST(asset_file_grants_and_symlinks) {
+  TempDir dir;
+  write_text(dir.path / "picked.txt", "picked");
+  write_text(dir.path / "allowed" / "real.txt", "real");
+  Fixture f;
+  // fs:read is granted only below allowed/, so a pick needs a session grant.
+  f.rt->set_policy(fs_read_tree(dir.path.generic_u8string() + "/allowed"));
+
+  auto r = asset_request(f, dir.file("picked.txt"));
+  CHECK_EQ(r.status, 403);
+
+  uint64_t grant = f.rt->add_session_grant(f.wid, "fs:read", "fs", dir.file("picked.txt"), false);
+  CHECK(grant != 0);
+  r = asset_request(f, dir.file("picked.txt"));
+  CHECK(r.status == 200 && r.body == "picked");
+
+  CHECK(f.rt->revoke_session_grant(f.wid, grant));
+  CHECK_EQ(asset_request(f, dir.file("picked.txt")).status, 403);
+
+#if !defined(_WIN32)
+  fsys::create_symlink(dir.path / "allowed" / "real.txt", dir.path / "allowed" / "link-in");
+  r = asset_request(f, dir.file("allowed/link-in"));
+  CHECK(r.status == 200 && r.body == "real");
+
+  // The raw path is inside the grant; the resolved target is not.
+  fsys::create_symlink(dir.path / "picked.txt", dir.path / "allowed" / "link-out");
+  CHECK_EQ(asset_request(f, dir.file("allowed/link-out")).status, 403);
+
+  // A dangling link resolves inside the tree and then fails to open.
+  fsys::create_symlink(dir.path / "allowed" / "gone.txt", dir.path / "allowed" / "dangling");
+  CHECK_EQ(asset_request(f, dir.file("allowed/dangling")).status, 404);
+#endif
+  // The open itself is handle-relative with O_NOFOLLOW: a link swapped in
+  // between the two policy checks makes the open fail instead of following
+  // it. That race cannot be forced deterministically from this test.
+}
+
+TEST(asset_url_from_convert_file_src_is_accepted) {
+  // sdk/api/src/core.ts assetUrl() returns exactly asset_url(): the shim's
+  // convertFileSrc(path) hands that string to <img>, <video> or fetch.
+  TempDir dir;
+  write_text(dir.path / "a b#c?.txt", "spaced");
+  write_text(dir.path / "sub" / "clip.mp4", "mp4");
+  Fixture f;
+  f.rt->set_policy(fs_read_tree(dir.str()));
+
+  std::string spaced = dir.file("a b#c?.txt");
+  std::string url = asset_url(spaced);
+  CHECK(url.find(' ') == std::string::npos);
+  CHECK(url.find('#') == std::string::npos);
+  CHECK(url.find("%20") != std::string::npos);
+  CHECK(url.find("%23") != std::string::npos);
+  CHECK(url.find("%3F") != std::string::npos);
+
+  auto r = asset_request(f, spaced);
+  CHECK(r.status == 200 && r.body == "spaced");
+  r = asset_request(f, dir.file("sub/clip.mp4"));
+  CHECK(r.status == 200 && r.mime == "video/mp4" && r.body == "mp4");
 }
 
 TEST_MAIN

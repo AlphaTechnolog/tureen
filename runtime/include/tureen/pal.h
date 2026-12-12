@@ -121,6 +121,10 @@ const char *tureen_pal_webview_version(void);
 
 const char *tureen_pal_scheme_url(tureen_scheme_request *req);
 const char *tureen_pal_scheme_method(tureen_scheme_request *req);
+/* First value of request header `name`, matched case-insensitively. Returns
+ * NULL when the header is absent or the engine does not expose request
+ * headers. The string stays valid until the request ends. */
+const char *tureen_pal_scheme_header(tureen_scheme_request *req, const char *name);
 /* Request body. Returns TUREEN_UNSUPPORTED if the engine does not expose
  * bodies for this request. The bytes stay valid until the request ends. */
 tureen_status tureen_pal_scheme_body(tureen_scheme_request *req, const uint8_t **data, size_t *len);

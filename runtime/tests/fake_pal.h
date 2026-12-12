@@ -28,7 +28,7 @@ int send(tureen_window *w, const std::string &msg, const char *origin = "tureen:
 std::optional<std::string> reply(int ticket);
 // Byte channel / assets.
 int request(tureen_window *w, const std::string &method, const std::string &url, const std::string &body = {},
-            bool body_supported = true);
+            bool body_supported = true, const std::string &headers = {});
 std::optional<Response> response(int ticket);
 
 // Runs posted main-thread tasks until `pred` holds or `ms` real time passes.

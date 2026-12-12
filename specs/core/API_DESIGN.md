@@ -64,6 +64,41 @@ MCP schemas for dev operations are **not implemented** yet (Phase 4).
 | Error code | `E_UPPER_SNAKE` | `E_NOT_FOUND` |
 | Config keys | camelCase | `app.windows[0].minWidth` |
 
+## Asset protocol
+
+Local files are served on the app scheme:
+`tureen://app/__tureen/file?path=<percent-encoded absolute path>`. Windows
+serves the app from `https://tureen.localhost`, so the URL there is
+`https://tureen.localhost/__tureen/file?path=...`; the runtime maps it to the
+same route.
+
+- `GET` and `HEAD` only. `HEAD` returns the same headers without a body.
+- Authorization is the calling window's `fs:read` scope, checked for the
+  requested path and again for the resolved path. Directories, non-regular
+  files and symlinks whose target is outside the scope are refused. The route
+  never falls through to packed assets.
+- `Range: bytes=start-end`, `bytes=start-` and `bytes=-suffix` return `206`
+  with `Content-Range`, `Content-Length` and `Accept-Ranges: bytes`. An
+  unsatisfiable range returns `416` with `Content-Range: bytes */<size>`.
+  Malformed or multiple ranges are ignored; the rangeless rules below apply. A single
+  response body is capped at 16 MiB: `Content-Range` and `Content-Length`
+  describe the slice that is sent, and the client asks for the rest. A file
+  over 16 MiB without a satisfiable range returns `416`; the page must use
+  Range for large media.
+- The MIME type comes from the file extension; unknown types are
+  `application/octet-stream`.
+- `assetUrl(path)` in `@tureen/api` formats the URL for the current app
+  origin. It does not authorize; the scheme handler does.
+- The default CSP keeps `media-src 'self' blob:` and
+  `img-src 'self' data: blob:`, which cover the route. An app that replaces
+  the CSP must keep `'self'` for those directives.
+- In development the page is at `http://127.0.0.1:<port>`. The macOS
+  WebView requests `tureen://` images from that origin, but its media loader
+  does not request `<video>` or `<audio>` across schemes. Production pages
+  are on the app origin, where the media loader sends Range requests
+  (**VERIFIED** in [test_pal_cocoa](../../runtime/tests/test_pal_cocoa.mm)).
+  No production listener is opened for the asset route.
+
 ## Errors
 
 ```ts

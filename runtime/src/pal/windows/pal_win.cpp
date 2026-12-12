@@ -106,6 +106,8 @@ struct tureen_scheme_request {
   tureen_window *w;
   ICoreWebView2WebResourceRequestedEventArgs *args = nullptr;
   ICoreWebView2Deferral *deferral = nullptr;
+  ICoreWebView2HttpRequestHeaders *headers = nullptr;
+  std::map<std::string, std::string> header_cache;  // names lower-cased
   std::string url, method, body;
   bool body_read = false, body_ok = true;
 };
@@ -134,6 +136,7 @@ void run_posted(void *p) {
 void drop_request(tureen_scheme_request *r) {
   if (r->deferral) r->deferral->Complete();
   release(r->deferral);
+  release(r->headers);
   release(r->args);
   delete r;
 }
@@ -274,6 +277,7 @@ void add_channel_handlers(tureen_window *w) {
             r->method = method ? narrow(method) : "GET";
             CoTaskMemFree(uri);
             CoTaskMemFree(method);
+            req->get_Headers(&r->headers);
             IStream *body = nullptr;
             if (SUCCEEDED(req->get_Content(&body)) && body) {
               char buf[65536];
@@ -745,6 +749,22 @@ tureen_status tureen_pal_reply(tureen_reply *r, const uint8_t *json, size_t len)
 
 const char *tureen_pal_scheme_url(tureen_scheme_request *r) { return r ? r->url.c_str() : nullptr; }
 const char *tureen_pal_scheme_method(tureen_scheme_request *r) { return r ? r->method.c_str() : nullptr; }
+const char *tureen_pal_scheme_header(tureen_scheme_request *r, const char *name) {
+  if (!r || !name) return nullptr;
+  std::string key(name);
+  for (char &c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  auto cached = r->header_cache.find(key);
+  if (cached != r->header_cache.end()) return cached->second.c_str();
+  if (!r->headers) return nullptr;
+  std::wstring wide = widen(std::string(name));
+  LPWSTR value = nullptr;
+  if (FAILED(r->headers->GetHeader(wide.c_str(), &value)) || !value) return nullptr;
+  std::string text = narrow(value);
+  CoTaskMemFree(value);
+  auto [it, inserted] = r->header_cache.emplace(key, std::move(text));
+  (void)inserted;
+  return it->second.c_str();
+}
 
 tureen_status tureen_pal_scheme_body(tureen_scheme_request *r, const uint8_t **data, size_t *len) {
   if (!r || !data || !len) return TUREEN_INVALID_ARGUMENT;

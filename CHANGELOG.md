@@ -210,6 +210,13 @@ once releases begin.
   blocks with `required` and `exclusive` sets, `stdoutFile` for binary
   output, `term`/`kill` signals, macOS `cwd`, and a small base environment
   ([API design](specs/core/API_DESIGN.md#configuration)).
+- Local-file asset protocol: `tureen://app/__tureen/file` serves
+  `GET`/`HEAD` with Range, MIME and `fs:read` checks; one response body is
+  capped at 16 MiB; `assetUrl` and the Tauri `convertFileSrc` shim use it.
+  macOS WKWebView routes media ranges in production; the Vite dev origin
+  needs the dev-only fallback
+  ([API design](specs/core/API_DESIGN.md#asset-protocol),
+  [security](specs/security/SECURITY_MODEL.md)).
 
 ### Changed
 
