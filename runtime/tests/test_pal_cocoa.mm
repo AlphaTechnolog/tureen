@@ -415,14 +415,14 @@ TEST(notifications_unbundled) {
 
 TEST(window_menu_and_key_equivalents) {
   tureen_menu_item file_items[] = {
-      {"kitchen", "Kitchen sink", 1, -1, "Ctrl+Shift+K", nullptr, 0},
-      {nullptr, "-", 1, -1, nullptr, nullptr, 0},
-      {"off", "Disabled", 0, -1, "F5", nullptr, 0},
+      {"kitchen", "Kitchen sink", 1, -1, "Ctrl+Shift+K", nullptr, 0, nullptr},
+      {nullptr, "-", 1, -1, nullptr, nullptr, 0, nullptr},
+      {"off", "Disabled", 0, -1, "F5", nullptr, 0, nullptr},
   };
-  tureen_menu_item view_items[] = {{"dark", "Dark", 1, 1, "Alt+Cmd+D", nullptr, 0}};
+  tureen_menu_item view_items[] = {{"dark", "Dark", 1, 1, "Alt+Cmd+D", nullptr, 0, nullptr}};
   tureen_menu_item bar[] = {
-      {nullptr, "_File", 1, -1, nullptr, file_items, 3},
-      {nullptr, "View", 1, -1, nullptr, view_items, 1},
+      {nullptr, "_File", 1, -1, nullptr, file_items, 3, nullptr},
+      {nullptr, "View", 1, -1, nullptr, view_items, 1, nullptr},
   };
   CHECK(tureen_pal_window_set_menu(g_w, bar, 2) == TUREEN_OK);
   NSMenu *main = NSApp.mainMenu;
@@ -463,11 +463,148 @@ TEST(window_menu_and_key_equivalents) {
   CHECK(tureen_pal_window_set_menu(g_w, nullptr, 1) == TUREEN_INVALID_ARGUMENT);
 }
 
+TEST(menu_roles_dispatch_and_dynamic_items) {
+  tureen_menu_item edit_items[] = {
+      {nullptr, "Undo", 1, -1, nullptr, nullptr, 0, "undo"},
+      {nullptr, "Redo", 1, -1, nullptr, nullptr, 0, "redo"},
+      {nullptr, "-", 1, -1, nullptr, nullptr, 0, nullptr},
+      {nullptr, "Cut", 1, -1, nullptr, nullptr, 0, "cut"},
+      {nullptr, "Copy", 1, -1, nullptr, nullptr, 0, "copy"},
+      {nullptr, "Paste", 1, -1, nullptr, nullptr, 0, "paste"},
+      {nullptr, "Select All", 1, -1, nullptr, nullptr, 0, "selectAll"},
+  };
+  tureen_menu_item bar[] = {{nullptr, "Edit", 1, -1, nullptr, edit_items, 7, nullptr}};
+  CHECK(tureen_pal_window_set_menu(g_w, bar, 1) == TUREEN_OK);
+  NSMenu *edit = [NSApp.mainMenu itemAtIndex:1].submenu;
+  NSMenuItem *undo = [edit itemAtIndex:0], *redo = [edit itemAtIndex:1];
+  NSMenuItem *cut = [edit itemAtIndex:3], *copy = [edit itemAtIndex:4], *paste = [edit itemAtIndex:5];
+  NSMenuItem *all = [edit itemAtIndex:6];
+  CHECK(undo.action == @selector(undo:) && undo.target == nil);
+  CHECK(redo.action == @selector(redo:) && redo.target == nil);
+  CHECK([undo.keyEquivalent isEqualToString:@"z"] && undo.keyEquivalentModifierMask == NSEventModifierFlagCommand);
+  CHECK([redo.keyEquivalent isEqualToString:@"Z"]);
+  CHECK(redo.keyEquivalentModifierMask == (NSEventModifierFlagCommand | NSEventModifierFlagShift));
+  CHECK(cut.action == @selector(cut:) && [cut.keyEquivalent isEqualToString:@"x"]);
+  CHECK(copy.action == @selector(copy:) && [copy.keyEquivalent isEqualToString:@"c"]);
+  CHECK(paste.action == @selector(paste:) && [paste.keyEquivalent isEqualToString:@"v"]);
+  CHECK(all.action == @selector(selectAll:) && [all.keyEquivalent isEqualToString:@"a"]);
+  CHECK(copy.keyEquivalentModifierMask == NSEventModifierFlagCommand);
+
+  // The selectors reach a focused text field through the responder chain.
+  g_menu.clear();
+  [g_w->win makeKeyAndOrderFront:nil];
+  settle(0.1);
+  NSTextView *text = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+  [g_w->win.contentView addSubview:text];
+  CHECK([g_w->win makeFirstResponder:text]);
+  [text setString:@"hello"];
+  [text selectAll:nil];
+  [NSPasteboard.generalPasteboard clearContents];
+  [NSApp sendAction:copy.action to:copy.target from:copy];
+  CHECK([[NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString] isEqualToString:@"hello"]);
+  [NSPasteboard.generalPasteboard clearContents];
+  [NSPasteboard.generalPasteboard setString:@"pasted" forType:NSPasteboardTypeString];
+  [text setSelectedRange:NSMakeRange(5, 0)];
+  [NSApp sendAction:paste.action to:paste.target from:paste];
+  CHECK([[text string] isEqualToString:@"hellopasted"]);
+  // Role items have no id: they never reach the core click callback.
+  CHECK(g_menu.empty());
+  [g_w->win makeFirstResponder:g_w->view];
+  [text removeFromSuperview];
+
+  // Dynamic label, enabled and checked values apply on the next menu build.
+  tureen_menu_item view1[] = {{"toggle", "Wrap", 1, 0, nullptr, nullptr, 0, nullptr}};
+  tureen_menu_item bar1[] = {{nullptr, "View", 1, -1, nullptr, view1, 1, nullptr}};
+  CHECK(tureen_pal_window_set_menu(g_w, bar1, 1) == TUREEN_OK);
+  NSMenuItem *toggle = [[[NSApp.mainMenu itemAtIndex:1] submenu] itemAtIndex:0];
+  CHECK([toggle.title isEqualToString:@"Wrap"] && toggle.enabled && toggle.state == NSControlStateValueOff);
+  tureen_menu_item view2[] = {{"toggle", "Soft wrap", 0, 1, nullptr, nullptr, 0, nullptr}};
+  tureen_menu_item bar2[] = {{nullptr, "View", 1, -1, nullptr, view2, 1, nullptr}};
+  CHECK(tureen_pal_window_set_menu(g_w, bar2, 1) == TUREEN_OK);
+  toggle = [[[NSApp.mainMenu itemAtIndex:1] submenu] itemAtIndex:0];
+  CHECK([toggle.title isEqualToString:@"Soft wrap"] && !toggle.enabled && toggle.state == NSControlStateValueOn);
+
+  // Open Recent: replacing the submenu keeps File and its other items.
+  tureen_menu_item recent1[] = {{"r1", "one.txt", 1, -1, nullptr, nullptr, 0, nullptr}};
+  tureen_menu_item file1[] = {{"recent", "Open Recent", 1, -1, nullptr, recent1, 1, nullptr},
+                              {"save", "Save", 1, -1, "Ctrl+S", nullptr, 0, nullptr}};
+  tureen_menu_item bar3[] = {{nullptr, "File", 1, -1, nullptr, file1, 2, nullptr}};
+  CHECK(tureen_pal_window_set_menu(g_w, bar3, 1) == TUREEN_OK);
+  NSMenu *file = [[NSApp.mainMenu itemAtIndex:1] submenu];
+  CHECK([[file itemWithTitle:@"Open Recent"] submenu] != nil);
+  CHECK([[[file itemWithTitle:@"Open Recent"] submenu] itemWithTitle:@"one.txt"] != nil);
+  tureen_menu_item recent2[] = {{"r2", "two.txt", 1, -1, nullptr, nullptr, 0, nullptr}};
+  tureen_menu_item file2[] = {{"recent", "Open Recent", 1, -1, nullptr, recent2, 1, nullptr},
+                              {"save", "Save", 1, -1, "Ctrl+S", nullptr, 0, nullptr}};
+  tureen_menu_item bar4[] = {{nullptr, "File", 1, -1, nullptr, file2, 2, nullptr}};
+  CHECK(tureen_pal_window_set_menu(g_w, bar4, 1) == TUREEN_OK);
+  file = [[NSApp.mainMenu itemAtIndex:1] submenu];
+  CHECK([[[file itemWithTitle:@"Open Recent"] submenu] itemWithTitle:@"one.txt"] == nil);
+  CHECK([[[file itemWithTitle:@"Open Recent"] submenu] itemWithTitle:@"two.txt"] != nil);
+  CHECK([file itemWithTitle:@"Save"] != nil);
+  CHECK(tureen_pal_window_set_menu(g_w, nullptr, 0) == TUREEN_OK);
+}
+
+TEST(menu_app_role_and_p4b_routing) {
+  // The app role merges the caller's items with the standard ones and does
+  // not prepend a second application menu, even when it is not first.
+  tureen_menu_item app_items[] = {
+      {"settings", "Settings...", 1, -1, "Cmd+,", nullptr, 0, nullptr},
+      {nullptr, "Quit custom", 1, -1, nullptr, nullptr, 0, "quit"},
+      {nullptr, "Hide test_pal_cocoa", 1, -1, nullptr, nullptr, 0, "hide"},
+  };
+  tureen_menu_item file_items[] = {{"x", "X", 1, -1, nullptr, nullptr, 0, nullptr}};
+  tureen_menu_item bar[] = {
+      {nullptr, "_File", 1, -1, nullptr, file_items, 1, nullptr},
+      {nullptr, "TestApp", 1, -1, nullptr, app_items, 3, "app"},
+  };
+  CHECK(tureen_pal_window_set_menu(g_w, bar, 2) == TUREEN_OK);
+  NSMenu *main = NSApp.mainMenu;
+  CHECK_EQ(main.numberOfItems, 2);
+  CHECK([[main itemAtIndex:0].title isEqualToString:@"TestApp"]);
+  CHECK([[main itemAtIndex:1].title isEqualToString:@"File"]);
+  NSMenu *app = [main itemAtIndex:0].submenu;
+  NSMenuItem *settings = [app itemWithTitle:@"Settings..."];
+  CHECK(settings != nil && settings.action == @selector(pick:) && settings.target != nil);
+  CHECK([settings.keyEquivalent isEqualToString:@","]);
+  CHECK(settings.keyEquivalentModifierMask == NSEventModifierFlagCommand);
+  CHECK([app itemWithTitle:@"About test_pal_cocoa"] != nil);
+  CHECK([app itemWithTitle:@"Services"] != nil);
+  // The caller's quit and hide roles replace the standard ones instead of
+  // duplicating them; neither emits a menu click.
+  NSMenuItem *quit = [app itemWithTitle:@"Quit custom"];
+  CHECK(quit != nil && quit.action == @selector(terminate:) && quit.target == NSApp);
+  CHECK([app itemWithTitle:@"Quit test_pal_cocoa"] == nil);
+  int quit_items = 0, hide_items = 0;
+  for (NSMenuItem *item in app.itemArray) {
+    if (item.action == @selector(terminate:)) quit_items++;
+    if (item.action == @selector(hide:)) hide_items++;
+  }
+  CHECK_EQ(quit_items, 1);
+  CHECK_EQ(hide_items, 1);
+
+  // Role close and quit use the P4b gate selectors from any menu.
+  tureen_menu_item gate_items[] = {{nullptr, "Close", 1, -1, nullptr, nullptr, 0, "close"},
+                                   {nullptr, "Quit", 1, -1, nullptr, nullptr, 0, "quit"}};
+  tureen_menu_item gate_bar[] = {{nullptr, "File", 1, -1, nullptr, gate_items, 2, nullptr}};
+  CHECK(tureen_pal_window_set_menu(g_w, gate_bar, 1) == TUREEN_OK);
+  NSMenu *file = [[NSApp.mainMenu itemAtIndex:1] submenu];
+  NSMenuItem *close_item = [file itemAtIndex:0];
+  CHECK(close_item.action == @selector(performClose:) && close_item.target == nil);
+  CHECK([close_item.keyEquivalent isEqualToString:@"w"] &&
+        close_item.keyEquivalentModifierMask == NSEventModifierFlagCommand);
+  NSMenuItem *quit_item = [file itemAtIndex:1];
+  CHECK(quit_item.action == @selector(terminate:) && quit_item.target == NSApp);
+  CHECK([quit_item.keyEquivalent isEqualToString:@"q"] &&
+        quit_item.keyEquivalentModifierMask == NSEventModifierFlagCommand);
+  CHECK(tureen_pal_window_set_menu(g_w, nullptr, 0) == TUREEN_OK);
+}
+
 // P4b: the native close button and Cmd+W ask windowShouldClose:, which calls
 // the core callback; the app menu's Close item and Quit/terminate path exist.
 TEST(window_close_request_gate) {
-  tureen_menu_item file_items[] = {{"x", "X", 1, -1, nullptr, nullptr, 0}};
-  tureen_menu_item bar[] = {{nullptr, "_File", 1, -1, nullptr, file_items, 1}};
+  tureen_menu_item file_items[] = {{"x", "X", 1, -1, nullptr, nullptr, 0, nullptr}};
+  tureen_menu_item bar[] = {{nullptr, "_File", 1, -1, nullptr, file_items, 1, nullptr}};
   CHECK(tureen_pal_window_set_menu(g_w, bar, 1) == TUREEN_OK);
   NSMenu *app = [NSApp.mainMenu itemAtIndex:0].submenu;
   NSMenuItem *close_item = [app itemWithTitle:@"Close"];
@@ -526,7 +663,8 @@ TEST(window_close_request_gate) {
 }
 
 TEST(popup_menu) {
-  tureen_menu_item items[] = {{"copy", "Copy", 1, -1, nullptr, nullptr, 0}, {"paste", "Paste", 1, -1, nullptr, nullptr, 0}};
+  tureen_menu_item items[] = {{"copy", "Copy", 1, -1, nullptr, nullptr, 0, nullptr},
+                              {"paste", "Paste", 1, -1, nullptr, nullptr, 0, nullptr}};
   for (int pick : {1, 0, -1}) {
     std::string choice = "<none>";
     g_pick = pick;
@@ -707,9 +845,9 @@ TEST(file_drops) {
 
 TEST(tray) {
   NSData *png = png_bytes(16);
-  tureen_menu_item items[] = {{"show", "Show", 1, -1, nullptr, nullptr, 0},
-                              {nullptr, "-", 1, -1, nullptr, nullptr, 0},
-                              {"bye", "Bye", 1, -1, nullptr, nullptr, 0}};
+  tureen_menu_item items[] = {{"show", "Show", 1, -1, nullptr, nullptr, 0, nullptr},
+                              {nullptr, "-", 1, -1, nullptr, nullptr, 0, nullptr},
+                              {"bye", "Bye", 1, -1, nullptr, nullptr, 0, nullptr}};
   CHECK(tureen_pal_tray_set("Tureen tray", static_cast<const uint8_t *>(png.bytes), png.length, items, 3) == TUREEN_OK);
   NSStatusBarButton *button = status_button();
   CHECK(button != nil);

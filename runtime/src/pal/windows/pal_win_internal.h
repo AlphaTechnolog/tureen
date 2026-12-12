@@ -15,6 +15,7 @@
 struct tureen_win_command {
   std::string id;
   bool check = false;  // check item: toggles when picked
+  std::string role;    // a role item; no menu click, runs the role action
 };
 
 // A keyboard shortcut of the window menu bar.
@@ -62,6 +63,9 @@ void tureen_win_modules_init(HINSTANCE inst);
 void tureen_win_window_closing(tureen_window *w);  // fails pending dialogs and menus
 void tureen_win_window_destroyed(tureen_window *w);
 bool tureen_win_menu_command(tureen_window *w, UINT id);
+/* Asks the core for permission to quit (the P4b gate); the core quits when
+   it allows. Returns the callback result, 1 when there is no callback. */
+int tureen_win_request_quit(void);
 // A key press in the WebView (AcceleratorKeyPressed) or the host window.
 bool tureen_win_key(tureen_window *w, UINT vk, bool system_key, bool from_webview);
 // Files dropped on the page arrive as a web message with File objects.

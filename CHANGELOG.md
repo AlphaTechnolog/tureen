@@ -300,6 +300,22 @@ once releases begin.
   The macOS error path and the missing CSS support are **VERIFIED**; the
   native drag gesture and the GTK and Windows paths are **UNVERIFIED** in
   this phase.
+- Menu roles and mutation: menu items (window, context and tray menus) accept
+  `role` (`about`, `services`, `hide`, `hideOthers`, `showAll`, `quit`, `close`, `minimize`, `zoom`,
+  `fullscreen`, `undo`, `redo`, `cut`, `copy`, `paste`, `selectAll` and the
+  top-level `app` role). macOS maps each role to its AppKit selector and key
+  equivalent, and `quit`/`close` use the P4b gate; the `app` role merges
+  custom items with the standard application menu. `menu.setItem` updates a
+  label, enabled or checked state, or accelerator; `menu.setSubmenuItems`
+  replaces one submenu (Open Recent) with the same 4-level and 512-item
+  caps. The runtime keeps the parsed tree per window and rebuilds through
+  the PAL. Custom ids keep `menu.click`; role items emit no click. The Tauri
+  shim maps `PredefinedMenuItem` to roles, sends `setAsAppMenu` as an `app`
+  role menu, and routes item and container changes to the mutation
+  operations ([API design](specs/core/API_DESIGN.md#menus-p6a),
+  [migrating](docs/guides/migrating.md#menus-roles-and-open-recent)).
+  macOS role dispatch and dynamic menus are **VERIFIED** by native and unit
+  tests; GTK and Windows role dispatch is **UNVERIFIED** in this phase.
 
 ### Changed
 

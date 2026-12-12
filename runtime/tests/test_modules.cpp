@@ -922,6 +922,126 @@ TEST(desktop_services) {
   CHECK(contains(f.call("deeplink.getCurrent"), "tureen-test://open/1"));
 }
 
+TEST(menu_roles_and_mutation) {
+  LINUX_MODULES_ONLY();
+  Fixture f;
+  std::function<const fake::MenuItemView *(const std::vector<fake::MenuItemView> &, const std::string &)> find;
+  find = [&find](const std::vector<fake::MenuItemView> &nodes, const std::string &id) -> const fake::MenuItemView * {
+    for (const auto &n : nodes) {
+      if (n.id == id) return &n;
+      if (const auto *found = find(n.items, id)) return found;
+    }
+    return nullptr;
+  };
+  CHECK(f.ok(f.call("menu.setWindowMenu", R"({"items":[
+    {"role":"app","label":"TestApp","items":[{"id":"settings","label":"Settings","accelerator":"Cmd+,"}]},
+    {"label":"File","items":[
+      {"id":"recent","label":"Open Recent","items":[{"id":"r1","label":"one.txt"}]},
+      {"id":"save","label":"Save","accelerator":"Ctrl+S"}]},
+    {"label":"Edit","items":[
+      {"role":"copy","label":"Copy"},
+      {"role":"paste","label":"Paste"},
+      {"id":"toggle","label":"Wrap","checked":true}]}
+  ]})")));
+  auto tree = fake::menu_tree(f.w);
+  CHECK(tree.size() == 3);
+  CHECK(tree[0].role == "app" && tree[0].submenu);
+  CHECK(tree[0].items.size() == 1 && tree[0].items[0].id == "settings");
+  CHECK(tree[1].label == "File");
+  const fake::MenuItemView *copy = find(tree, "recent");
+  CHECK(copy != nullptr && copy->submenu);
+  const fake::MenuItemView *role_copy = find(tree, "copy");
+  CHECK(role_copy == nullptr);  // role items have no id, so they cannot emit menu.click
+  CHECK(tree[2].items[0].role == "copy" && tree[2].items[0].id.empty());
+  CHECK(tree[2].items[0].label == "Copy" && tree[2].items[0].enabled);
+
+  // Custom ids keep menu.click.
+  fake::click_menu(f.w, "save");
+  fake::drain_once(1);
+  CHECK(f.events_contain("menu.click"));
+  CHECK(f.events_contain(quote("save")));
+
+  // setItem updates each field and keeps the rest of the menu.
+  CHECK(f.ok(f.call("menu.setItem",
+                    R"({"id":"toggle","label":"Soft wrap","enabled":false,"checked":false,"accelerator":"Ctrl+W"})")));
+  tree = fake::menu_tree(f.w);
+  const fake::MenuItemView *toggle = find(tree, "toggle");
+  CHECK(toggle != nullptr);
+  CHECK(toggle->label == "Soft wrap" && !toggle->enabled && toggle->checked == 0);
+  CHECK(toggle->accelerator == "Ctrl+W");
+  CHECK(find(tree, "save") != nullptr && find(tree, "recent") != nullptr);
+  CHECK(tree[0].role == "app");  // the app menu survives a mutation
+  CHECK(f.ok(f.call("menu.setItem", R"({"id":"toggle","accelerator":""})")));
+  CHECK(find(fake::menu_tree(f.w), "toggle")->accelerator.empty());
+
+  CHECK(contains(f.call("menu.setItem", R"({"id":"nope","label":"x"})"), "E_NOT_FOUND"));
+  CHECK(contains(f.call("menu.setItem", R"({"id":"recent","label":"x"})"), "E_INVALID_ARGUMENT"));
+  CHECK(contains(f.call("menu.setItem", R"({"id":"save","checked":true})"), "E_INVALID_ARGUMENT"));
+  CHECK(contains(f.call("menu.setItem", R"({"id":"copy","label":"x"})"), "E_NOT_FOUND"));
+
+  // Open Recent: replace one submenu without touching the rest.
+  CHECK(f.ok(f.call("menu.setSubmenuItems",
+                    R"({"id":"recent","items":[{"id":"r2","label":"two.txt"},{"id":"r3","label":"three.txt"}]})")));
+  tree = fake::menu_tree(f.w);
+  CHECK(find(tree, "r1") == nullptr);
+  CHECK(find(tree, "r2") != nullptr && find(tree, "r3") != nullptr);
+  CHECK(find(tree, "save") != nullptr && find(tree, "toggle") != nullptr);
+  CHECK(contains(f.call("menu.setSubmenuItems", R"({"id":"save","items":[]})"), "E_INVALID_ARGUMENT"));
+  CHECK(contains(f.call("menu.setSubmenuItems", R"({"id":"recent","items":[{"id":"recent","label":"again"}]})"),
+                 "E_INVALID_ARGUMENT"));
+  CHECK(contains(f.call("menu.setSubmenuItems", R"({"id":"nope","items":[]})"), "E_NOT_FOUND"));
+  // The replacement honours the 4-level and 512-item caps.
+  CHECK(contains(f.call("menu.setSubmenuItems",
+                        R"({"id":"recent","items":[{"label":"a","items":[{"label":"b","items":[{"label":"c","items":[{"label":"d"}]}]}]}]})"),
+                 "E_INVALID_ARGUMENT"));
+
+  // Validation: roles cannot carry an id, accelerator or items, and the app
+  // role is unique, top-level only.
+  CHECK(contains(f.call("menu.setWindowMenu", R"({"items":[{"id":"x","role":"copy","label":"Copy"}]})"),
+                 "E_INVALID_ARGUMENT"));
+  CHECK(contains(f.call("menu.setWindowMenu", R"({"items":[{"role":"nope","label":"Nope"}]})"),
+                 "E_INVALID_ARGUMENT"));
+  CHECK(contains(f.call("menu.setWindowMenu", R"({"items":[{"role":"copy","label":"Copy","accelerator":"Ctrl+C"}]})"),
+                 "E_INVALID_ARGUMENT"));
+  CHECK(contains(f.call("menu.setWindowMenu",
+                        R"({"items":[{"role":"app","label":"A"},{"role":"app","label":"B"}]})"),
+                 "E_INVALID_ARGUMENT"));
+  CHECK(contains(f.call("menu.setWindowMenu",
+                        R"({"items":[{"label":"File","items":[{"role":"app","label":"A"}]}]})"),
+                 "E_INVALID_ARGUMENT"));
+  CHECK(contains(f.call("menu.setWindowMenu",
+                        R"({"items":[{"id":"dup","label":"A"},{"id":"dup","label":"B"}]})"),
+                 "E_INVALID_ARGUMENT"));
+  CHECK(contains(f.call("menu.setWindowMenu",
+                        R"({"items":[{"label":"a","items":[{"label":"b","items":[{"label":"c","items":[{"label":"d","items":[{"label":"e"}]}]}]}]}]})"),
+                 "E_INVALID_ARGUMENT"));
+  auto huge_menu = [](bool extra) {
+    std::string s = R"({"items":[)";
+    for (int g = 0; g < 8; g++) {
+      if (g) s += ",";
+      s += R"({"label":"Group","items":[)";
+      int n = 63 + (extra && g == 0 ? 1 : 0);
+      for (int i = 0; i < n; i++) s += std::string(i ? "," : "") + R"({"label":"-"})";
+      s += "]}";
+    }
+    return s + "]}";
+  };
+  CHECK(f.ok(f.call("menu.setWindowMenu", huge_menu(false))));  // 512 items: the cap
+  CHECK(fake::menu_size(f.w) == 8);
+  CHECK(contains(f.call("menu.setWindowMenu", huge_menu(true)), "E_INVALID_ARGUMENT"));  // 513
+  CHECK(fake::menu_size(f.w) == 8);  // the rejected menu leaves the old one
+
+  // Empty submenus are allowed (removeAt of the last entry).
+  CHECK(f.ok(f.call("menu.setWindowMenu",
+                    R"({"items":[{"label":"File","items":[{"id":"recent","label":"Open Recent","items":[{"label":"x"}]}]}]})")));
+  CHECK(f.ok(f.call("menu.setSubmenuItems", R"({"id":"recent","items":[]})")));
+  auto after = fake::menu_tree(f.w);
+  const fake::MenuItemView *recent = find(after, "recent");
+  CHECK(recent != nullptr && recent->submenu && recent->items.empty());
+  CHECK(f.ok(f.call("menu.setWindowMenu", R"({"items":[]})")));
+  CHECK(fake::menu_size(f.w) == 0);
+}
+
 TEST(drop_grants) {
   LINUX_MODULES_ONLY();
   Fixture f;

@@ -595,6 +595,14 @@ std::wstring tureen_win_widen(const char *s, size_t n) { return widen(s, n); }
 std::wstring tureen_win_widen(const std::string &s) { return widen(s); }
 std::string tureen_win_narrow(const wchar_t *w) { return narrow(w); }
 bool tureen_win_known(tureen_window *w) { return known(w); }
+
+int tureen_win_request_quit(void) {
+  if (!g_cb.on_quit_request) {
+    tureen_pal_quit(0);
+    return 1;
+  }
+  return g_cb.on_quit_request(g_cb.ctx);
+}
 bool tureen_win_post(std::function<void()> fn) {
   auto *p = new std::function<void()>(std::move(fn));
   if (tureen_pal_post_main(run_posted, p) == TUREEN_OK) return true;

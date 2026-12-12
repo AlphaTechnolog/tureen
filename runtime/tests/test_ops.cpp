@@ -67,6 +67,18 @@ TEST(validator) {
   CHECK(!check_args("window.startDragging", R"({"label":"main"})"));
   CHECK(check_args("window.startDragging", R"({"label":"a b"})").has_value());
   CHECK(check_args("window.startDragging", R"({"x":1})").has_value());
+  // Menu roles and mutation (P6a).
+  CHECK(!check_args("menu.setWindowMenu",
+                    R"({"items":[{"role":"app","label":"App","items":[{"id":"settings","label":"Settings"}]},{"label":"File","items":[{"id":"save","label":"Save"}]}]})"));
+  CHECK(check_args("menu.setWindowMenu", R"({"items":[{"role":"nope","label":"X"}]})").has_value());
+  CHECK(check_args("menu.setWindowMenu", R"({"items":[{"label":"X","role":5}]})").has_value());
+  CHECK(!check_args("menu.setItem", R"({"id":"save"})"));
+  CHECK(!check_args("menu.setItem", R"({"id":"save","label":"Save as","enabled":false,"accelerator":"Ctrl+S"})"));
+  CHECK(check_args("menu.setItem", R"({"label":"x"})").has_value());
+  CHECK(check_args("menu.setItem", R"({"id":"save","checked":"yes"})").has_value());
+  CHECK(!check_args("menu.setSubmenuItems", R"({"id":"recent","items":[]})"));
+  CHECK(!check_args("menu.setSubmenuItems", R"({"id":"recent","items":[{"role":"copy","label":"Copy"}]})"));
+  CHECK(check_args("menu.setSubmenuItems", R"({"id":"recent","items":[{"role":"nope","label":"Nope"}]})").has_value());
 }
 
 TEST(formats) {

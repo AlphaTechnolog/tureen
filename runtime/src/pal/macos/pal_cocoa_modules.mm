@@ -202,11 +202,109 @@ NSString *menu_title(const char *label) {
   return ns(out.c_str());
 }
 
+// The role -> AppKit selector/target table. A nil target means the first
+// responder (the focused web view or text field); NSApp means the
+// application. `quit` and `close` deliberately use the standard terminate:
+// and performClose: paths so the P4b gate sees them.
+struct RoleAction {
+  SEL action = nil;
+  id target = nil;
+  NSString *key = @"";
+  NSEventModifierFlags mods = 0;
+};
+
+bool role_action(const char *role, RoleAction &out) {
+  std::string r = role ? role : "";
+  if (r == "about") {
+    out.action = @selector(orderFrontStandardAboutPanel:);
+    out.target = NSApp;
+  } else if (r == "hide") {
+    out.action = @selector(hide:);
+    out.target = NSApp;
+    out.key = @"h";
+    out.mods = NSEventModifierFlagCommand;
+  } else if (r == "hideOthers") {
+    out.action = @selector(hideOtherApplications:);
+    out.target = NSApp;
+    out.key = @"h";
+    out.mods = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+  } else if (r == "showAll") {
+    out.action = @selector(unhideAllApplications:);
+    out.target = NSApp;
+  } else if (r == "quit") {
+    out.action = @selector(terminate:);
+    out.target = NSApp;
+    out.key = @"q";
+    out.mods = NSEventModifierFlagCommand;
+  } else if (r == "close") {
+    out.action = @selector(performClose:);
+    out.key = @"w";
+    out.mods = NSEventModifierFlagCommand;
+  } else if (r == "minimize") {
+    out.action = @selector(performMiniaturize:);
+    out.key = @"m";
+    out.mods = NSEventModifierFlagCommand;
+  } else if (r == "zoom") {
+    out.action = @selector(performZoom:);
+  } else if (r == "fullscreen") {
+    out.action = @selector(toggleFullScreen:);
+    out.key = @"f";
+    out.mods = NSEventModifierFlagCommand | NSEventModifierFlagControl;
+  } else if (r == "undo") {
+    out.action = @selector(undo:);
+    out.key = @"z";
+    out.mods = NSEventModifierFlagCommand;
+  } else if (r == "redo") {
+    out.action = @selector(redo:);
+    out.key = @"Z";
+    out.mods = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+  } else if (r == "cut") {
+    out.action = @selector(cut:);
+    out.key = @"x";
+    out.mods = NSEventModifierFlagCommand;
+  } else if (r == "copy") {
+    out.action = @selector(copy:);
+    out.key = @"c";
+    out.mods = NSEventModifierFlagCommand;
+  } else if (r == "paste") {
+    out.action = @selector(paste:);
+    out.key = @"v";
+    out.mods = NSEventModifierFlagCommand;
+  } else if (r == "selectAll") {
+    out.action = @selector(selectAll:);
+    out.key = @"a";
+    out.mods = NSEventModifierFlagCommand;
+  } else {
+    return false;  // services (a submenu), app (a container) or unknown
+  }
+  return true;
+}
+
+// A menu can be the submenu of one item only, so every application menu gets
+// its own Services menu. The last one is the application's services menu.
+NSMenu *services_menu() {
+  NSMenu *menu = [NSMenu new];
+  NSApp.servicesMenu = menu;
+  return menu;
+}
+
+bool has_role(const tureen_menu_item *items, size_t count, const char *role) {
+  for (size_t i = 0; i < count; i++)
+    if (items[i].role && std::strcmp(items[i].role, role) == 0) return true;
+  return false;
+}
+
+void add_separator(NSMenu *menu) {
+  if (menu.numberOfItems > 0 && ![menu.itemArray.lastObject isSeparatorItem])
+    [menu addItem:[NSMenuItem separatorItem]];
+}
+
 void fill_menu(NSMenu *menu, const tureen_menu_item *items, size_t count, tureen_window *w, bool tray,
-               TureenPopup *popup) {
+               TureenPopup *popup, bool skip_app = false) {
   menu.autoenablesItems = NO;
   for (size_t i = 0; i < count; i++) {
     const tureen_menu_item &m = items[i];
+    if (skip_app && m.role && std::strcmp(m.role, "app") == 0) continue;
     if (m.label && std::strcmp(m.label, "-") == 0) {
       [menu addItem:[NSMenuItem separatorItem]];
       continue;
@@ -215,10 +313,27 @@ void fill_menu(NSMenu *menu, const tureen_menu_item *items, size_t count, tureen
     NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
     item.enabled = m.enabled ? YES : NO;
     if (m.checked >= 0) item.state = m.checked ? NSControlStateValueOn : NSControlStateValueOff;
-    if (m.count) {
+    NSString *key = @"";
+    NSEventModifierFlags mods = 0;
+    bool role_key = false;
+    if (m.items) {
+      // A non-null items pointer is a submenu even when it is empty.
       NSMenu *sub = [[NSMenu alloc] initWithTitle:title];
       fill_menu(sub, m.items, m.count, w, tray, popup);
       item.submenu = sub;
+    } else if (m.role && *m.role) {
+      if (std::strcmp(m.role, "services") == 0) {
+        item.submenu = services_menu();
+      } else {
+        RoleAction a;
+        if (role_action(m.role, a)) {
+          item.action = a.action;
+          item.target = a.target;
+          key = a.key;
+          mods = a.mods;
+          role_key = true;
+        }
+      }
     } else if (m.id && *m.id) {
       TureenMenuItem *t = [TureenMenuItem new];
       t.w = w;
@@ -229,51 +344,88 @@ void fill_menu(NSMenu *menu, const tureen_menu_item *items, size_t count, tureen
       item.action = @selector(pick:);
       item.representedObject = t;  // the target is weak
     }
-    NSString *key = nil;
-    NSEventModifierFlags mods = 0;
-    if (!tray && !popup && m.accelerator && key_equivalent(m.accelerator, &key, &mods)) {
-      item.keyEquivalent = key;
-      item.keyEquivalentModifierMask = mods;
+    if (!tray && !popup) {
+      if (role_key) {
+        item.keyEquivalent = key;
+        item.keyEquivalentModifierMask = mods;
+      } else if (!m.role && m.accelerator && key_equivalent(m.accelerator, &key, &mods)) {
+        item.keyEquivalent = key;
+        item.keyEquivalentModifierMask = mods;
+      }
     }
     [menu addItem:item];
   }
 }
 
 // The application menu: the first item of every main menu (macOS shows it
-// under the application name).
-NSMenuItem *app_menu_item() {
+// under the application name). A caller-provided `app` role merges its custom
+// items with the standard ones instead of adding a second application menu.
+NSMenuItem *app_menu_item(const tureen_menu_item *app_role, tureen_window *w, NSMenu *__strong *services_out) {
   NSString *name = NSProcessInfo.processInfo.processName;
-  NSMenu *app = [[NSMenu alloc] initWithTitle:name];
-  [app addItemWithTitle:[@"Hide " stringByAppendingString:name] action:@selector(hide:) keyEquivalent:@"h"];
-  NSMenuItem *others = [app addItemWithTitle:@"Hide Others" action:@selector(hideOtherApplications:)
-                               keyEquivalent:@"h"];
-  others.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
-  [app addItemWithTitle:@"Show All" action:@selector(unhideAllApplications:) keyEquivalent:@""];
-  [app addItem:[NSMenuItem separatorItem]];
-  // Cmd+W and the close button both reach windowShouldClose: in the runtime.
-  NSMenuItem *closeItem = [app addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
-  closeItem.target = nil;
-  [app addItem:[NSMenuItem separatorItem]];
-  // Quit is the platform terminate path: applicationShouldTerminate: asks
-  // the core, which cancels the quit if a guarded window refuses.
-  NSMenuItem *quit = [app addItemWithTitle:[@"Quit " stringByAppendingString:name]
-                                    action:@selector(terminate:)
-                             keyEquivalent:@"q"];
-  quit.target = NSApp;
-  NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:name action:nil keyEquivalent:@""];
+  NSString *title = app_role && app_role->label && *app_role->label ? menu_title(app_role->label) : name;
+  const tureen_menu_item *custom = app_role ? app_role->items : nullptr;
+  size_t count = app_role ? app_role->count : 0;
+  NSMenu *app = [[NSMenu alloc] initWithTitle:title];
+  if (!has_role(custom, count, "about"))
+    [app addItemWithTitle:[@"About " stringByAppendingString:name]
+                   action:@selector(orderFrontStandardAboutPanel:)
+            keyEquivalent:@""];
+  if (count) {
+    add_separator(app);
+    fill_menu(app, custom, count, w, false, nullptr);
+  }
+  if (!has_role(custom, count, "services")) {
+    add_separator(app);
+    NSMenuItem *services = [[NSMenuItem alloc] initWithTitle:@"Services" action:nil keyEquivalent:@""];
+    services.submenu = services_menu();
+    [app addItem:services];
+  }
+  if (!has_role(custom, count, "hide") || !has_role(custom, count, "hideOthers") ||
+      !has_role(custom, count, "showAll")) {
+    add_separator(app);
+    if (!has_role(custom, count, "hide"))
+      [app addItemWithTitle:[@"Hide " stringByAppendingString:name] action:@selector(hide:) keyEquivalent:@"h"];
+    if (!has_role(custom, count, "hideOthers")) {
+      NSMenuItem *others = [app addItemWithTitle:@"Hide Others"
+                                          action:@selector(hideOtherApplications:)
+                                   keyEquivalent:@"h"];
+      others.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+    }
+    if (!has_role(custom, count, "showAll"))
+      [app addItemWithTitle:@"Show All" action:@selector(unhideAllApplications:) keyEquivalent:@""];
+  }
+  if (!has_role(custom, count, "close")) {
+    add_separator(app);
+    // Cmd+W and the close button both reach windowShouldClose: in the runtime.
+    NSMenuItem *close_item = [app addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
+    close_item.target = nil;
+  }
+  if (!has_role(custom, count, "quit")) {
+    add_separator(app);
+    // Quit is the platform terminate path: applicationShouldTerminate: asks
+    // the core, which cancels the quit if a guarded window refuses.
+    NSMenuItem *quit = [app addItemWithTitle:[@"Quit " stringByAppendingString:name]
+                                      action:@selector(terminate:)
+                               keyEquivalent:@"q"];
+    quit.target = NSApp;
+  }
+  NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
   item.submenu = app;
+  if (services_out) *services_out = NSApp.servicesMenu;  // the one just added
   return item;
 }
 
 NSMenu *g_base_menu = nil;
+NSMenu *g_base_services = nil;
 
 void install_menu(tureen_window *w) {
   if (!g_menus_used) return;
   if (!g_base_menu) {
     g_base_menu = [NSMenu new];
-    [g_base_menu addItem:app_menu_item()];
+    [g_base_menu addItem:app_menu_item(nullptr, nullptr, &g_base_services)];
   }
   NSApp.mainMenu = (w && w->menu) ? w->menu : g_base_menu;
+  NSApp.servicesMenu = (w && w->menu) ? w->services : g_base_services;
 }
 
 // ---- notifications ----
@@ -757,8 +909,14 @@ tureen_status tureen_pal_window_set_menu(tureen_window *w, const tureen_menu_ite
   } else {
     NSMenu *bar = [NSMenu new];
     bar.autoenablesItems = NO;
-    [bar addItem:app_menu_item()];
-    fill_menu(bar, items, count, w, false, nullptr);
+    const tureen_menu_item *app_role = nullptr;
+    for (size_t i = 0; i < count; i++)
+      if (items[i].role && std::strcmp(items[i].role, "app") == 0) {
+        app_role = &items[i];
+        break;
+      }
+    [bar addItem:app_menu_item(app_role, w, &w->services)];
+    fill_menu(bar, items, count, w, false, nullptr, true);
     w->menu = bar;
   }
   // The menu bar belongs to the key window; without one, to the last window

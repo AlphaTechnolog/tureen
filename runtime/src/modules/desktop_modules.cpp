@@ -48,22 +48,32 @@ bool bool_arg(const Request &r, const char *k) {
   return v && v->is_bool() && v->as_bool();
 }
 
-// ---- menus: JSON items -> tureen_menu_item trees that own their strings ----
+// ---- menus: JSON items -> a model that can be mutated, then to PAL trees ----
 
-struct MenuTree {
-  std::vector<std::unique_ptr<std::string>> strings;
-  std::vector<std::unique_ptr<std::vector<tureen_menu_item>>> levels;
-  std::vector<tureen_menu_item> *root = nullptr;
-  size_t total = 0;
+const std::set<std::string> &menu_roles() {
+  static const std::set<std::string> roles = {
+      "about", "services", "hide", "hideOthers", "showAll", "quit", "close", "minimize",
+      "zoom",  "fullscreen", "undo", "redo",    "cut",     "copy", "paste", "selectAll",
+      "app",
+  };
+  return roles;
+}
 
-  const char *keep(const std::string &s) {
-    strings.push_back(std::make_unique<std::string>(s));
-    return strings.back()->c_str();
-  }
+// One parsed menu item. The window menu keeps this per window so that
+// menu.setItem and menu.setSubmenuItems can change it and rebuild through the
+// PAL without losing the rest of the tree.
+struct MenuNode {
+  std::string id, label, accelerator, role;
+  bool enabled = true;
+  int checked = -1;  // -1: not a check item; 0 or 1: check item
+  bool submenu = false;  // the item had an `items` array (possibly empty)
+  std::vector<MenuNode> items;
 };
 
-bool build_menu(MenuTree &t, const json::Value &items, int depth, std::vector<tureen_menu_item> *&out,
-                std::string &error, std::set<std::string> *ids) {
+// `top_level` is true only for the items of the window menu bar: the `app`
+// role belongs there. `total` and `ids` are shared by the whole tree.
+bool parse_menu(const json::Value &items, int depth, bool top_level, std::vector<MenuNode> &out, size_t &total,
+                std::set<std::string> *ids, std::string &error) {
   if (!items.is_array()) {
     error = "items: expected an array";
     return false;
@@ -72,10 +82,9 @@ bool build_menu(MenuTree &t, const json::Value &items, int depth, std::vector<tu
     error = "items: at most 4 levels";
     return false;
   }
-  t.levels.push_back(std::make_unique<std::vector<tureen_menu_item>>());
-  out = t.levels.back().get();
+  int app_menus = 0;
   for (const auto &it : items.items()) {
-    if (++t.total > 512) {
+    if (++total > 512) {
       error = "items: at most 512 items in a menu";
       return false;
     }
@@ -83,47 +92,155 @@ bool build_menu(MenuTree &t, const json::Value &items, int depth, std::vector<tu
       error = "items: expected objects";
       return false;
     }
-    tureen_menu_item m{};
-    m.enabled = 1;
-    m.checked = -1;
-    std::string label;
+    MenuNode m;
+    bool checked_given = false;
     for (const auto &f : it.fields()) {
       const std::string &k = f.first;
       const json::Value &v = f.second;
       if (k == "label" && v.is_string() && v.text().size() <= 256) {
-        label = v.text();
-        m.label = t.keep(v.text());
+        m.label = v.text();
       } else if (k == "id" && v.is_string() && !v.text().empty() && v.text().size() <= 64) {
-        m.id = t.keep(v.text());
-        if (ids) ids->insert(v.text());
+        m.id = v.text();
+        if (ids && !ids->insert(m.id).second) {
+          error = "items: duplicate id \"" + m.id + "\"";
+          return false;
+        }
       } else if (k == "enabled" && v.is_bool()) {
         m.enabled = v.as_bool();
       } else if (k == "checked" && v.is_bool()) {
         m.checked = v.as_bool();
+        checked_given = true;
       } else if (k == "accelerator" && v.is_string() && v.text().size() <= 32) {
-        m.accelerator = t.keep(v.text());
+        m.accelerator = v.text();
+      } else if (k == "role" && v.is_string() && v.text().size() <= 32) {
+        m.role = v.text();
       } else if (k == "items") {
-        std::vector<tureen_menu_item> *sub = nullptr;
-        if (!build_menu(t, v, depth + 1, sub, error, ids)) return false;
-        m.items = sub->data();
-        m.count = sub->size();
+        if (!parse_menu(v, depth + 1, false, m.items, total, ids, error)) return false;
+        m.submenu = true;
       } else {
         error = "items: invalid property \"" + k + "\"";
         return false;
       }
     }
-    if (!m.label) {
+    if (m.label.empty()) {
       error = "items: every item needs a label";
       return false;
     }
-    for (char c : label)
+    for (char c : m.label)
       if (static_cast<unsigned char>(c) < 0x20) {
         error = "items: control characters in a label";
         return false;
       }
-    out->push_back(m);
+    if (m.label == "-") {
+      if (!m.id.empty() || !m.role.empty() || m.submenu || checked_given || !m.accelerator.empty()) {
+        error = "items: a separator cannot have an id, role, items, checked or accelerator";
+        return false;
+      }
+      out.push_back(std::move(m));
+      continue;
+    }
+    if (!m.role.empty()) {
+      if (!menu_roles().count(m.role)) {
+        error = "items: unknown role \"" + m.role + "\"";
+        return false;
+      }
+      if (!m.id.empty()) {
+        error = "items: a role item cannot have an id";
+        return false;
+      }
+      if (!m.accelerator.empty()) {
+        error = "items: a role item cannot have an accelerator";
+        return false;
+      }
+      if (checked_given) {
+        error = "items: a role item cannot be a check item";
+        return false;
+      }
+      if (m.role == "app") {
+        if (!top_level || depth != 1) {
+          error = "items: the app role is only valid as a top-level window menu item";
+          return false;
+        }
+        if (++app_menus > 1) {
+          error = "items: at most one app role item";
+          return false;
+        }
+        m.submenu = true;  // an app menu without custom items is still a menu
+      } else if (m.submenu) {
+        error = "items: a role item cannot have items";
+        return false;
+      }
+    }
+    out.push_back(std::move(m));
   }
   return true;
+}
+
+struct MenuTree {
+  std::vector<std::unique_ptr<std::string>> strings;
+  std::vector<std::unique_ptr<std::vector<tureen_menu_item>>> levels;
+
+  const char *keep(const std::string &s) {
+    strings.push_back(std::make_unique<std::string>(s));
+    return strings.back()->c_str();
+  }
+};
+
+void emit_menu(MenuTree &t, const std::vector<MenuNode> &nodes, std::vector<tureen_menu_item> *&out) {
+  static const tureen_menu_item kEmptySubmenu{};
+  t.levels.push_back(std::make_unique<std::vector<tureen_menu_item>>());
+  out = t.levels.back().get();
+  for (const MenuNode &n : nodes) {
+    tureen_menu_item m{};
+    m.label = t.keep(n.label);
+    if (!n.id.empty()) m.id = t.keep(n.id);
+    if (!n.accelerator.empty()) m.accelerator = t.keep(n.accelerator);
+    if (!n.role.empty()) m.role = t.keep(n.role);
+    m.enabled = n.enabled ? 1 : 0;
+    m.checked = n.checked;
+    if (n.submenu) {
+      std::vector<tureen_menu_item> *sub = nullptr;
+      emit_menu(t, n.items, sub);
+      m.items = sub->empty() ? &kEmptySubmenu : sub->data();
+      m.count = sub->size();
+    }
+    out->push_back(m);
+  }
+}
+
+// Builds one PAL tree from JSON (popups and tray menus, which are not kept).
+bool build_menu(MenuTree &t, const json::Value &items, std::vector<tureen_menu_item> *&out, std::string &error) {
+  std::vector<MenuNode> nodes;
+  size_t total = 0;
+  std::set<std::string> ids;
+  if (!parse_menu(items, 1, false, nodes, total, &ids, error)) return false;
+  emit_menu(t, nodes, out);
+  return true;
+}
+
+MenuNode *find_menu_node(std::vector<MenuNode> &nodes, const std::string &id, int *depth = nullptr, int here = 1) {
+  for (MenuNode &n : nodes) {
+    if (n.id == id) {
+      if (depth) *depth = here;
+      return &n;
+    }
+    if (MenuNode *found = find_menu_node(n.items, id, depth, here + 1)) return found;
+  }
+  return nullptr;
+}
+
+size_t count_menu_nodes(const std::vector<MenuNode> &nodes) {
+  size_t n = nodes.size();
+  for (const MenuNode &x : nodes) n += count_menu_nodes(x.items);
+  return n;
+}
+
+void collect_menu_ids(const std::vector<MenuNode> &nodes, const MenuNode *skip, std::set<std::string> &ids) {
+  for (const MenuNode &n : nodes) {
+    if (&n == skip) continue;
+    if (!n.id.empty()) ids.insert(n.id);
+    collect_menu_ids(n.items, skip, ids);
+  }
 }
 
 // ---- base64 for http responseType "base64" ----
@@ -222,7 +339,7 @@ struct Desktop {
   std::map<uint64_t, std::string> drop_grants;  // window -> none|session|persistent
   std::map<uint64_t, uint64_t> notifications;  // notification id -> window id
   uint64_t tray_owner = 0;
-  std::set<std::string> menu_ids;  // ids of the current window menus (not checked; for debugging)
+  std::map<uint64_t, std::vector<MenuNode>> menus;  // window -> parsed menu bar
 
   ~Desktop() { tureen_pal_set_module_callbacks(nullptr); }
 };
@@ -314,6 +431,7 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
   };
   tureen_pal_set_module_callbacks(&cb);
   rt.on_window_closed([d](uint64_t wid) {
+    d->menus.erase(wid);
     d->drop_windows.erase(wid);
     d->drop_grants.erase(wid);
     for (auto it = d->notifications.begin(); it != d->notifications.end();)
@@ -536,16 +654,106 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
   });
 
   // ---- menu ----
-  rt.register_op("menu.setWindowMenu", {}, [&rt](Request &r) {
+  auto rebuild_menu = [&rt](uint64_t wid, const std::vector<MenuNode> &model) {
+    tureen_window *w = rt.native_window(wid);
+    if (!w) return TUREEN_INVALID_ARGUMENT;
+    MenuTree t;
+    std::vector<tureen_menu_item> *items = nullptr;
+    emit_menu(t, model, items);
+    return tureen_pal_window_set_menu(w, items ? items->data() : nullptr, items ? items->size() : 0);
+  };
+  rt.register_op("menu.setWindowMenu", {}, [&rt, d, rebuild_menu](Request &r) {
     tureen_window *w = rt.native_window(r.window_id);
     if (!w) return r.responder.respond(Result::error(code::kNotFound, "the window is gone"));
-    MenuTree t;
+    std::vector<MenuNode> model;
+    size_t total = 0;
+    std::set<std::string> ids;
     std::string error;
-    std::vector<tureen_menu_item> *items = nullptr;
-    if (!build_menu(t, *r.args.get("items"), 1, items, error, nullptr))
+    if (!parse_menu(*r.args.get("items"), 1, true, model, total, &ids, error))
       return r.responder.respond(Result::error(code::kInvalidArgument, error));
-    tureen_status s = tureen_pal_window_set_menu(w, items->data(), items->size());
-    r.responder.respond(s == TUREEN_OK ? Result::ok() : failed(s, "window menus"));
+    tureen_status s = rebuild_menu(r.window_id, model);
+    if (s != TUREEN_OK) return r.responder.respond(failed(s, "window menus"));
+    d->menus[r.window_id] = std::move(model);
+    r.responder.respond(Result::ok());
+  });
+  rt.register_op("menu.setItem", {}, [&rt, d, rebuild_menu](Request &r) {
+    tureen_window *w = rt.native_window(r.window_id);
+    if (!w) return r.responder.respond(Result::error(code::kNotFound, "the window is gone"));
+    const json::Value *idv = r.args.get("id");
+    if (!idv || !idv->is_string() || idv->text().empty() || idv->text().size() > 64)
+      return r.responder.respond(Result::error(code::kInvalidArgument, "id: expected 1-64 characters"));
+    auto it = d->menus.find(r.window_id);
+    if (it == d->menus.end())
+      return r.responder.respond(Result::error(code::kNotFound, "no window menu is set"));
+    MenuNode *node = find_menu_node(it->second, idv->text());
+    if (!node)
+      return r.responder.respond(Result::error(code::kNotFound, "no menu item with id \"" + idv->text() + "\""));
+    if (!node->role.empty())
+      return r.responder.respond(Result::error(code::kInvalidArgument, "a role item cannot be changed by id"));
+    if (node->submenu)
+      return r.responder.respond(
+          Result::error(code::kInvalidArgument, "a submenu parent cannot be changed by menu.setItem; use menu.setSubmenuItems"));
+    MenuNode old = *node;
+    MenuNode updated = old;
+    for (const auto &f : r.args.fields()) {
+      const std::string &k = f.first;
+      const json::Value &v = f.second;
+      if (k == "id") continue;
+      if (k == "label" && v.is_string() && v.text().size() <= 256 && v.text() != "-") {
+        for (char c : v.text())
+          if (static_cast<unsigned char>(c) < 0x20)
+            return r.responder.respond(Result::error(code::kInvalidArgument, "label: control characters"));
+        updated.label = v.text();
+      } else if (k == "enabled" && v.is_bool()) {
+        updated.enabled = v.as_bool();
+      } else if (k == "checked" && v.is_bool() && node->checked >= 0) {
+        updated.checked = v.as_bool();
+      } else if (k == "accelerator" && v.is_string() && v.text().size() <= 32) {
+        updated.accelerator = v.text();
+      } else {
+        return r.responder.respond(Result::error(code::kInvalidArgument, "invalid field \"" + k + "\""));
+      }
+    }
+    *node = std::move(updated);
+    tureen_status s = rebuild_menu(r.window_id, it->second);
+    if (s != TUREEN_OK) {
+      *node = std::move(old);
+      r.responder.respond(failed(s, "window menus"));
+      return;
+    }
+    r.responder.respond(Result::ok());
+  });
+  rt.register_op("menu.setSubmenuItems", {}, [&rt, d, rebuild_menu](Request &r) {
+    tureen_window *w = rt.native_window(r.window_id);
+    if (!w) return r.responder.respond(Result::error(code::kNotFound, "the window is gone"));
+    const json::Value *idv = r.args.get("id");
+    if (!idv || !idv->is_string() || idv->text().empty() || idv->text().size() > 64)
+      return r.responder.respond(Result::error(code::kInvalidArgument, "id: expected 1-64 characters"));
+    auto it = d->menus.find(r.window_id);
+    if (it == d->menus.end())
+      return r.responder.respond(Result::error(code::kNotFound, "no window menu is set"));
+    int depth = 0;
+    MenuNode *node = find_menu_node(it->second, idv->text(), &depth);
+    if (!node)
+      return r.responder.respond(Result::error(code::kNotFound, "no menu item with id \"" + idv->text() + "\""));
+    if (!node->submenu)
+      return r.responder.respond(Result::error(code::kInvalidArgument, "the item is not a submenu"));
+    std::vector<MenuNode> replacement;
+    size_t total = count_menu_nodes(it->second) - count_menu_nodes(node->items);
+    std::set<std::string> ids;
+    collect_menu_ids(it->second, node, ids);
+    if (!node->id.empty()) ids.insert(node->id);
+    std::string error;
+    if (!parse_menu(*r.args.get("items"), depth + 1, false, replacement, total, &ids, error))
+      return r.responder.respond(Result::error(code::kInvalidArgument, error));
+    std::vector<MenuNode> old = std::move(node->items);
+    node->items = std::move(replacement);
+    tureen_status s = rebuild_menu(r.window_id, it->second);
+    if (s != TUREEN_OK) {
+      node->items = std::move(old);
+      return r.responder.respond(failed(s, "window menus"));
+    }
+    r.responder.respond(Result::ok());
   });
   rt.register_op("menu.popup", kInteractive, [&rt](Request &r) {
     tureen_window *w = rt.native_window(r.window_id);
@@ -553,7 +761,7 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
     auto t = std::make_unique<MenuTree>();
     std::string error;
     std::vector<tureen_menu_item> *items = nullptr;
-    if (!build_menu(*t, *r.args.get("items"), 1, items, error, nullptr))
+    if (!build_menu(*t, *r.args.get("items"), items, error))
       return r.responder.respond(Result::error(code::kInvalidArgument, error));
     struct Call {
       Responder resp;
@@ -606,7 +814,7 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
     std::vector<tureen_menu_item> *items = nullptr;
     json::Value none = json::Value::array();
     const json::Value *it = r.args.get("items");
-    if (!build_menu(t, it ? *it : none, 1, items, error, nullptr))
+    if (!build_menu(t, it ? *it : none, items, error))
       return r.responder.respond(Result::error(code::kInvalidArgument, error));
     std::string tooltip = str_arg(r, "tooltip");
     tureen_status s = tureen_pal_tray_set(tooltip.c_str(),

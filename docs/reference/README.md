@@ -14,7 +14,7 @@ Generated from the operation definitions in [`runtime/ops/`](../../runtime/ops/)
 | [`fs`](fs.md) | std | 13 | Read and write files and directories inside the paths granted by the fs scope. Paths are absolute; symlinks are resolved and the resolved path must be in scope too. |
 | [`http`](http.md) | opt | 1 | HTTP requests from native code for URLs in the http scope, without CORS. Redirects are followed only to URLs in scope. |
 | [`log`](log.md) | opt | 1 | Structured logs: JSON lines in the app log directory (rotated at 4 MiB) and on standard error. |
-| [`menu`](menu.md) | std | 2 | Window menu bars and context menus. Item clicks arrive as menu.click events in the window that owns the menu. |
+| [`menu`](menu.md) | std | 4 | Window menu bars and context menus. Item clicks arrive as menu.click events in the window that owns the menu. |
 | [`notification`](notification.md) | std | 2 | Show desktop notifications. |
 | [`os`](os.md) | core | 2 | Information about the operating system and the features the runtime supports on it. |
 | [`path`](path.md) | core | 10 | Resolve well-known directories. Returns paths only; it does not create, read or write files. |

@@ -16,7 +16,7 @@
     "fs:write": "Create, write, rename, copy and remove files and directories in scope.",
     "http:fetch": "Send HTTP requests to URLs in scope.",
     "log:write": "Write log records.",
-    "menu:set": "Set or remove the menu bar of the calling window and show context menus.",
+    "menu:set": "Set or remove the menu bar of the calling window, show context menus and change menu items.",
     "notification:show": "Show notifications and read whether they are allowed.",
     "os:read": "Read the platform, architecture, OS version and locale.",
     "path:read": "Resolve well-known directories.",
@@ -1448,6 +1448,29 @@
                   "description": "Shortcut shown in the menu, such as \"Ctrl+S\" (window menus only).",
                   "maxLength": 32
                 },
+                "role": {
+                  "type": "string",
+                  "description": "Native role. The platform maps it to its standard action; the item has no id and emits no menu.click. app is only valid at the top level and merges its items with the standard application menu.",
+                  "enum": [
+                    "about",
+                    "services",
+                    "hide",
+                    "hideOthers",
+                    "showAll",
+                    "quit",
+                    "close",
+                    "minimize",
+                    "zoom",
+                    "fullscreen",
+                    "undo",
+                    "redo",
+                    "cut",
+                    "copy",
+                    "paste",
+                    "selectAll",
+                    "app"
+                  ]
+                },
                 "items": {
                   "type": "array",
                   "description": "Submenu items, same shape, at most 4 levels.",
@@ -1463,6 +1486,148 @@
           }
         },
         "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    {
+      "op": "menu.setItem",
+      "module": "menu",
+      "summary": "Change one item of the current window menu and rebuild the menu. Fields that are not given keep their value. A role item or a submenu parent is rejected.",
+      "permission": "menu:set",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "since": "0.7.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The id of the item to change.",
+            "maxLength": 64
+          },
+          "label": {
+            "type": "string",
+            "description": "New text; \"-\" is not allowed.",
+            "maxLength": 256
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "checked": {
+            "type": "boolean",
+            "description": "Only for items that were created as check items."
+          },
+          "accelerator": {
+            "type": "string",
+            "description": "New shortcut; an empty string removes it.",
+            "maxLength": 32
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    {
+      "op": "menu.setSubmenuItems",
+      "module": "menu",
+      "summary": "Replace the items of a submenu of the current window menu and rebuild the menu, keeping the other items. The app role is not allowed here.",
+      "permission": "menu:set",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "since": "0.7.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The id of the submenu to fill.",
+            "maxLength": 64
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Returned in menu.click events. Items without an id are labels for submenus.",
+                  "maxLength": 64
+                },
+                "label": {
+                  "type": "string",
+                  "description": "Text; \"-\" for a separator.",
+                  "maxLength": 256
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Default true."
+                },
+                "checked": {
+                  "type": "boolean",
+                  "description": "Shows a check mark when set."
+                },
+                "accelerator": {
+                  "type": "string",
+                  "description": "Shortcut shown in the menu, such as \"Ctrl+S\".",
+                  "maxLength": 32
+                },
+                "role": {
+                  "type": "string",
+                  "description": "Native role. The platform maps it to its standard action; the item has no id and emits no menu.click.",
+                  "enum": [
+                    "about",
+                    "services",
+                    "hide",
+                    "hideOthers",
+                    "showAll",
+                    "quit",
+                    "close",
+                    "minimize",
+                    "zoom",
+                    "fullscreen",
+                    "undo",
+                    "redo",
+                    "cut",
+                    "copy",
+                    "paste",
+                    "selectAll"
+                  ]
+                },
+                "items": {
+                  "type": "array",
+                  "description": "Submenu items, same shape, at most 4 levels.",
+                  "maxItems": 64,
+                  "items": {}
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
           "items"
         ],
         "additionalProperties": false
@@ -1514,6 +1679,28 @@
                   "type": "string",
                   "description": "Shortcut shown in the menu, such as \"Ctrl+S\" (window menus only).",
                   "maxLength": 32
+                },
+                "role": {
+                  "type": "string",
+                  "description": "Native role. The platform maps it to its standard action; the item has no id and emits no menu.click.",
+                  "enum": [
+                    "about",
+                    "services",
+                    "hide",
+                    "hideOthers",
+                    "showAll",
+                    "quit",
+                    "close",
+                    "minimize",
+                    "zoom",
+                    "fullscreen",
+                    "undo",
+                    "redo",
+                    "cut",
+                    "copy",
+                    "paste",
+                    "selectAll"
+                  ]
                 },
                 "items": {
                   "type": "array",
@@ -2488,6 +2675,28 @@
                   "description": "Shortcut shown in the menu, such as \"Ctrl+S\" (window menus only).",
                   "maxLength": 32
                 },
+                "role": {
+                  "type": "string",
+                  "description": "Native role for a macOS tray menu item; other platforms show the label without an action. The item has no id.",
+                  "enum": [
+                    "about",
+                    "services",
+                    "hide",
+                    "hideOthers",
+                    "showAll",
+                    "quit",
+                    "close",
+                    "minimize",
+                    "zoom",
+                    "fullscreen",
+                    "undo",
+                    "redo",
+                    "cut",
+                    "copy",
+                    "paste",
+                    "selectAll"
+                  ]
+                },
                 "items": {
                   "type": "array",
                   "description": "Submenu items, same shape, at most 4 levels.",
@@ -3236,7 +3445,7 @@
     {
       "event": "menu.click",
       "module": "menu",
-      "summary": "The user picked an item of the window menu.",
+      "summary": "The user picked a custom item of the window menu. Role items do not emit this event.",
       "payload": {
         "type": "object",
         "properties": {

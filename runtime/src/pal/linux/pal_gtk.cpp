@@ -297,6 +297,14 @@ gboolean on_configure(GtkWidget *widget, GdkEvent *event, gpointer data) {
 
 bool tureen_gtk_known(tureen_window *w) { return known(w); }
 
+int tureen_gtk_request_quit(void) {
+  if (!g_cb.on_quit_request) {
+    tureen_pal_quit(0);
+    return 1;
+  }
+  return g_cb.on_quit_request(g_cb.ctx);
+}
+
 extern "C" {
 
 tureen_status tureen_pal_init(const tureen_pal_callbacks *cb) {

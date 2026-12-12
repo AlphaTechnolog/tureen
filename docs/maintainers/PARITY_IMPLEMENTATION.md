@@ -80,8 +80,8 @@ runtime features must be usable by any app.
 | P4b | Cancellable window close guard | P4a | done |
 | P5a | Window chrome and state restore | P4b | done |
 | P5b | Custom-titlebar `startDragging` | P5a | done |
-| P6a | Menu roles, item and submenu updates, event routing | P5b | next |
-| P6b | Drag events, accent, open/reveal, Tauri detection | P6a | pending |
+| P6a | Menu roles, item and submenu updates, event routing | P5b | done |
+| P6b | Drag events, accent, open/reveal, Tauri detection | P6a | next |
 | P7 | macOS distribution and migration mappings | P3b, P6b | pending |
 | P8 | Integration, regeneration, docs checks, review | all | pending |
 

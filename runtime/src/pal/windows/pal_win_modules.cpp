@@ -179,9 +179,33 @@ bool parse_accel(const char *a, tureen_win_accel &out, std::string &shown) {
   return true;
 }
 
+// Roles without a direct Win32 action stay visible but unavailable; they must
+// not run a different command.
+bool win_role_supported(const char *role) {
+  return role && (std::strcmp(role, "quit") == 0 || std::strcmp(role, "close") == 0 ||
+                  std::strcmp(role, "minimize") == 0 || std::strcmp(role, "zoom") == 0);
+}
+
+bool win_run_role(tureen_window *w, const std::string &role) {
+  if (!w || !tureen_win_known(w)) return false;
+  if (role == "quit") {
+    tureen_win_request_quit();
+  } else if (role == "close") {
+    PostMessageW(w->hwnd, WM_CLOSE, 0, 0);  // the P4b gate
+  } else if (role == "minimize") {
+    ShowWindow(w->hwnd, SW_MINIMIZE);
+  } else if (role == "zoom") {
+    ShowWindow(w->hwnd, IsZoomed(w->hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+  } else {
+    return false;
+  }
+  return true;
+}
+
 // Fills `menu` from `items`; command ids start at `next`.
-void fill_menu(HMENU menu, const tureen_menu_item *items, size_t count, std::map<UINT, tureen_win_command> &cmds,
-               std::vector<tureen_win_accel> *accels, UINT &next, std::wstring *mnemonics) {
+void fill_menu(HMENU menu, const tureen_menu_item *items, size_t count, tureen_window *w,
+               std::map<UINT, tureen_win_command> &cmds, std::vector<tureen_win_accel> *accels, UINT &next,
+               std::wstring *mnemonics) {
   for (size_t i = 0; i < count; i++) {
     const tureen_menu_item &m = items[i];
     if (m.label && std::strcmp(m.label, "-") == 0) {
@@ -192,22 +216,29 @@ void fill_menu(HMENU menu, const tureen_menu_item *items, size_t count, std::map
     wchar_t mn = 0;
     std::wstring text = menu_text(m.label, mnemonics ? &mn : nullptr);
     if (mn && mnemonics) *mnemonics += mn;
-    if (m.count) {
+    if (m.items) {
+      // A non-null items pointer is a submenu even when it is empty. The
+      // `app` role is a plain container on Windows.
       HMENU sub = CreatePopupMenu();
-      fill_menu(sub, m.items, m.count, cmds, accels, next, nullptr);
+      fill_menu(sub, m.items, m.count, w, cmds, accels, next, nullptr);
       AppendMenuW(menu, flags | MF_POPUP, reinterpret_cast<UINT_PTR>(sub), text.c_str());
       continue;
     }
     UINT cmd = 0;
-    if (m.id && *m.id && next < 0xF000) {
-      cmd = next++;
-      cmds[cmd] = tureen_win_command{m.id, m.checked >= 0};
-      tureen_win_accel a;
-      std::string shown;
-      if (accels && m.accelerator && parse_accel(m.accelerator, a, shown)) {
-        a.command = cmd;
-        accels->push_back(a);
-        text += L"\t" + widen(shown);
+    const bool role = m.role && *m.role;
+    if (role && !win_role_supported(m.role)) flags |= MF_GRAYED;
+    if ((role && win_role_supported(m.role)) || (!role && m.id && *m.id)) {
+      if (next < 0xF000) {
+        cmd = next++;
+        cmds[cmd] = tureen_win_command{role ? std::string() : std::string(m.id), m.checked >= 0,
+                                       role ? std::string(m.role) : std::string()};
+        tureen_win_accel a;
+        std::string shown;
+        if (!role && accels && m.accelerator && parse_accel(m.accelerator, a, shown)) {
+          a.command = cmd;
+          accels->push_back(a);
+          text += L"\t" + widen(shown);
+        }
       }
     }
     AppendMenuW(menu, flags, cmd, text.c_str());
@@ -717,6 +748,11 @@ void tureen_win_window_destroyed(tureen_window *w) {
 bool tureen_win_menu_command(tureen_window *w, UINT id) {
   auto it = w->commands.find(id);
   if (it == w->commands.end()) return false;
+  if (!it->second.role.empty()) {
+    std::string role = it->second.role;  // the handler may replace the menu
+    win_run_role(w, role);
+    return true;
+  }
   std::string picked = it->second.id;  // the handler may replace the menu
   if (it->second.check && w->menu) {
     UINT state = GetMenuState(w->menu, id, MF_BYCOMMAND);
@@ -1054,7 +1090,7 @@ tureen_status tureen_pal_window_set_menu(tureen_window *w, const tureen_menu_ite
   if (count) {
     bar = CreateMenu();
     UINT next = 1;
-    fill_menu(bar, items, count, w->commands, &w->accels, next, &w->mnemonics);
+    fill_menu(bar, items, count, w, w->commands, &w->accels, next, &w->mnemonics);
   }
   w->menu = bar;
   SetMenu(w->hwnd, bar);  // the client area changes: WM_SIZE resizes the WebView
@@ -1083,7 +1119,7 @@ tureen_status tureen_pal_window_popup_menu(tureen_window *w, const tureen_menu_i
   };
   auto *p = new Popup{w, CreatePopupMenu(), {}, done, ctx, {}, false};
   UINT next = 1;
-  fill_menu(p->menu, items, count, p->cmds, nullptr, next, nullptr);
+  fill_menu(p->menu, items, count, w, p->cmds, nullptr, next, nullptr);
   p->pending.attach(w, [p] {
     p->finish(TUREEN_ERROR, "");
     EndMenu();  // ends TrackPopupMenuEx if it runs
@@ -1094,7 +1130,9 @@ tureen_status tureen_pal_window_popup_menu(tureen_window *w, const tureen_menu_i
       GetCursorPos(&pt);
       UINT cmd = track_menu(p->menu, p->w->hwnd, pt.x, pt.y);
       auto it = p->cmds.find(cmd);
+      std::string role = it == p->cmds.end() ? std::string() : it->second.role;
       p->finish(TUREEN_OK, it == p->cmds.end() ? std::string() : it->second.id);
+      if (!role.empty()) win_run_role(p->w, role);  // after finish: close may fail the pending call
     }
     DestroyMenu(p->menu);
     delete p;

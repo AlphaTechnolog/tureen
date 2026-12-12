@@ -212,260 +212,290 @@ const Schema S204 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 256,
 const Schema S205 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Default true."};
 const Schema S206 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Shows a check mark when set."};
 const Schema S207 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 32, 0, nullptr, nullptr, 0, nullptr, 0, "Shortcut shown in the menu, such as \"Ctrl+S\" (window menus only)."};
-const Schema S208 = {Type::Any, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S209 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S208, nullptr, 0, nullptr, 0, "Submenu items, same shape, at most 4 levels."};
-const Field F210[] = {{"id", &S203, false}, {"label", &S204, true}, {"enabled", &S205, false}, {"checked", &S206, false}, {"accelerator", &S207, false}, {"items", &S209, false}};
-const Schema S211 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F210, 6, nullptr, 0, nullptr};
-const Schema S212 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 32, &S211, nullptr, 0, nullptr, 0, nullptr};
-const Field F213[] = {{"items", &S212, true}};
-const Schema S214 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F213, 1, nullptr, 0, nullptr};
-const Schema S215 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S216 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, "Returned in menu.click events. Items without an id are labels for submenus."};
-const Schema S217 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 256, 0, nullptr, nullptr, 0, nullptr, 0, "Text; \"-\" for a separator."};
-const Schema S218 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Default true."};
-const Schema S219 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Shows a check mark when set."};
-const Schema S220 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 32, 0, nullptr, nullptr, 0, nullptr, 0, "Shortcut shown in the menu, such as \"Ctrl+S\" (window menus only)."};
-const Schema S221 = {Type::Any, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S222 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S221, nullptr, 0, nullptr, 0, "Submenu items, same shape, at most 4 levels."};
-const Field F223[] = {{"id", &S216, false}, {"label", &S217, true}, {"enabled", &S218, false}, {"checked", &S219, false}, {"accelerator", &S220, false}, {"items", &S222, false}};
-const Schema S224 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F223, 6, nullptr, 0, nullptr};
-const Schema S225 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S224, nullptr, 0, nullptr, 0, nullptr};
-const Field F226[] = {{"items", &S225, true}};
-const Schema S227 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F226, 1, nullptr, 0, nullptr};
-const Schema S228 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S229 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const char *const E230[] = {"granted", "denied", "unavailable"};
-const Schema S231 = {Type::String, nullptr, E230, 3, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S232 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 256, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S233 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 4096, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Field F234[] = {{"title", &S232, true}, {"body", &S233, false}};
-const Schema S235 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F234, 2, nullptr, 0, nullptr};
-const Schema S236 = {Type::Integer, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S237 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const char *const E238[] = {"linux", "windows", "macos", "android", "ios"};
-const Schema S239 = {Type::String, nullptr, E238, 5, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const char *const E240[] = {"x64", "arm64", "unknown"};
-const Schema S241 = {Type::String, nullptr, E240, 3, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S242 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S243 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Field F244[] = {{"platform", &S239, true}, {"arch", &S241, true}, {"version", &S242, true}, {"locale", &S243, true}};
-const Schema S245 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F244, 4, nullptr, 0, nullptr};
-const Schema S246 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 128, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Field F247[] = {{"op", &S246, true}};
-const Schema S248 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F247, 1, nullptr, 0, nullptr};
-const Schema S249 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S250 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S251 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S252 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S253 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S254 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S255 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S256 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S257 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S258 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S259 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S260 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S261 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S262 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S263 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S264 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S265 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S266 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S267 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S268 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S269 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S270 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S271 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 8192, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S272 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 1024, &S271, nullptr, 0, nullptr, 0, "Values for the top-level variable items of the command, in order. Literals, groups and blocks come from tureen.json."};
-const Schema S273 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 8192, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S274 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S273, nullptr, 0, nullptr, 0, nullptr};
-const Schema S275 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 128, &S274, nullptr, 0, nullptr, 0, nullptr};
-const Schema S276 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, &S275, 32, "Rows for each repeated group, keyed by group name. Each row holds the values of the group's variable items."};
-const Schema S277 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 8192, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S278 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S277, nullptr, 0, nullptr, 0, nullptr};
-const Schema S279 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, &S278, 32, "One row of values for each optional block, keyed by block name. An absent key skips the block; a required block must be present."};
-const Schema S280 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Text written to standard input. Without it the command reads /dev/null."};
-const Schema S281 = {Type::String, "tureen-path", nullptr, 0, false, false, 0, 0, 4096, 0, nullptr, nullptr, 0, nullptr, 0, "Absolute path that receives standard output; needs fs:write. stdout is then empty in the result and the bytes are not decoded as UTF-8."};
-const Schema S282 = {Type::Integer, nullptr, nullptr, 0, true, true, 1, 3600000, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Field F283[] = {{"command", &S270, true}, {"args", &S272, false}, {"groups", &S276, false}, {"blocks", &S279, false}, {"stdin", &S280, false}, {"stdoutFile", &S281, false}, {"timeoutMs", &S282, false}};
-const Schema S284 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F283, 7, nullptr, 0, nullptr};
-const Schema S285 = {Type::Integer, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Exit code; -1 if killed by a signal or the timeout."};
-const Schema S286 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Captured standard output; empty when stdoutFile was given."};
-const Schema S287 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Path that received standard output, when stdoutFile was given."};
-const Schema S288 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S289 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Field F290[] = {{"code", &S285, true}, {"stdout", &S286, true}, {"stdoutFile", &S287, false}, {"stderr", &S288, true}, {"timedOut", &S289, true}};
-const Schema S291 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F290, 5, nullptr, 0, nullptr};
-const Schema S292 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S293 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 8192, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S294 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 1024, &S293, nullptr, 0, nullptr, 0, "Values for the top-level variable items of the command, in order. Literals, groups and blocks come from tureen.json."};
-const Schema S295 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 8192, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S296 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S295, nullptr, 0, nullptr, 0, nullptr};
-const Schema S297 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 128, &S296, nullptr, 0, nullptr, 0, nullptr};
-const Schema S298 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, &S297, 32, "Rows for each repeated group, keyed by group name. Each row holds the values of the group's variable items."};
+const char *const E208[] = {"about", "services", "hide", "hideOthers", "showAll", "quit", "close", "minimize", "zoom", "fullscreen", "undo", "redo", "cut", "copy", "paste", "selectAll", "app"};
+const Schema S209 = {Type::String, nullptr, E208, 17, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Native role. The platform maps it to its standard action; the item has no id and emits no menu.click. app is only valid at the top level and merges its items with the standard application menu."};
+const Schema S210 = {Type::Any, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S211 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S210, nullptr, 0, nullptr, 0, "Submenu items, same shape, at most 4 levels."};
+const Field F212[] = {{"id", &S203, false}, {"label", &S204, true}, {"enabled", &S205, false}, {"checked", &S206, false}, {"accelerator", &S207, false}, {"role", &S209, false}, {"items", &S211, false}};
+const Schema S213 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F212, 7, nullptr, 0, nullptr};
+const Schema S214 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 32, &S213, nullptr, 0, nullptr, 0, nullptr};
+const Field F215[] = {{"items", &S214, true}};
+const Schema S216 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F215, 1, nullptr, 0, nullptr};
+const Schema S217 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S218 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, "The id of the item to change."};
+const Schema S219 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 256, 0, nullptr, nullptr, 0, nullptr, 0, "New text; \"-\" is not allowed."};
+const Schema S220 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S221 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Only for items that were created as check items."};
+const Schema S222 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 32, 0, nullptr, nullptr, 0, nullptr, 0, "New shortcut; an empty string removes it."};
+const Field F223[] = {{"id", &S218, true}, {"label", &S219, false}, {"enabled", &S220, false}, {"checked", &S221, false}, {"accelerator", &S222, false}};
+const Schema S224 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F223, 5, nullptr, 0, nullptr};
+const Schema S225 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S226 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, "The id of the submenu to fill."};
+const Schema S227 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, "Returned in menu.click events. Items without an id are labels for submenus."};
+const Schema S228 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 256, 0, nullptr, nullptr, 0, nullptr, 0, "Text; \"-\" for a separator."};
+const Schema S229 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Default true."};
+const Schema S230 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Shows a check mark when set."};
+const Schema S231 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 32, 0, nullptr, nullptr, 0, nullptr, 0, "Shortcut shown in the menu, such as \"Ctrl+S\"."};
+const char *const E232[] = {"about", "services", "hide", "hideOthers", "showAll", "quit", "close", "minimize", "zoom", "fullscreen", "undo", "redo", "cut", "copy", "paste", "selectAll"};
+const Schema S233 = {Type::String, nullptr, E232, 16, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Native role. The platform maps it to its standard action; the item has no id and emits no menu.click."};
+const Schema S234 = {Type::Any, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S235 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S234, nullptr, 0, nullptr, 0, "Submenu items, same shape, at most 4 levels."};
+const Field F236[] = {{"id", &S227, false}, {"label", &S228, true}, {"enabled", &S229, false}, {"checked", &S230, false}, {"accelerator", &S231, false}, {"role", &S233, false}, {"items", &S235, false}};
+const Schema S237 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F236, 7, nullptr, 0, nullptr};
+const Schema S238 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S237, nullptr, 0, nullptr, 0, nullptr};
+const Field F239[] = {{"id", &S226, true}, {"items", &S238, true}};
+const Schema S240 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F239, 2, nullptr, 0, nullptr};
+const Schema S241 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S242 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, "Returned in menu.click events. Items without an id are labels for submenus."};
+const Schema S243 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 256, 0, nullptr, nullptr, 0, nullptr, 0, "Text; \"-\" for a separator."};
+const Schema S244 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Default true."};
+const Schema S245 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Shows a check mark when set."};
+const Schema S246 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 32, 0, nullptr, nullptr, 0, nullptr, 0, "Shortcut shown in the menu, such as \"Ctrl+S\" (window menus only)."};
+const char *const E247[] = {"about", "services", "hide", "hideOthers", "showAll", "quit", "close", "minimize", "zoom", "fullscreen", "undo", "redo", "cut", "copy", "paste", "selectAll"};
+const Schema S248 = {Type::String, nullptr, E247, 16, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Native role. The platform maps it to its standard action; the item has no id and emits no menu.click."};
+const Schema S249 = {Type::Any, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S250 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S249, nullptr, 0, nullptr, 0, "Submenu items, same shape, at most 4 levels."};
+const Field F251[] = {{"id", &S242, false}, {"label", &S243, true}, {"enabled", &S244, false}, {"checked", &S245, false}, {"accelerator", &S246, false}, {"role", &S248, false}, {"items", &S250, false}};
+const Schema S252 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F251, 7, nullptr, 0, nullptr};
+const Schema S253 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S252, nullptr, 0, nullptr, 0, nullptr};
+const Field F254[] = {{"items", &S253, true}};
+const Schema S255 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F254, 1, nullptr, 0, nullptr};
+const Schema S256 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S257 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const char *const E258[] = {"granted", "denied", "unavailable"};
+const Schema S259 = {Type::String, nullptr, E258, 3, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S260 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 256, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S261 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 4096, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Field F262[] = {{"title", &S260, true}, {"body", &S261, false}};
+const Schema S263 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F262, 2, nullptr, 0, nullptr};
+const Schema S264 = {Type::Integer, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S265 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const char *const E266[] = {"linux", "windows", "macos", "android", "ios"};
+const Schema S267 = {Type::String, nullptr, E266, 5, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const char *const E268[] = {"x64", "arm64", "unknown"};
+const Schema S269 = {Type::String, nullptr, E268, 3, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S270 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S271 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Field F272[] = {{"platform", &S267, true}, {"arch", &S269, true}, {"version", &S270, true}, {"locale", &S271, true}};
+const Schema S273 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F272, 4, nullptr, 0, nullptr};
+const Schema S274 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 128, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Field F275[] = {{"op", &S274, true}};
+const Schema S276 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F275, 1, nullptr, 0, nullptr};
+const Schema S277 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S278 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S279 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S280 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S281 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S282 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S283 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S284 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S285 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S286 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S287 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S288 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S289 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S290 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S291 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S292 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S293 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S294 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S295 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S296 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S297 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S298 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
 const Schema S299 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 8192, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S300 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S299, nullptr, 0, nullptr, 0, nullptr};
-const Schema S301 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, &S300, 32, "One row of values for each optional block, keyed by block name. An absent key skips the block; a required block must be present."};
-const Field F302[] = {{"command", &S292, true}, {"args", &S294, false}, {"groups", &S298, false}, {"blocks", &S301, false}};
-const Schema S303 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F302, 4, nullptr, 0, nullptr};
-const Schema S304 = {Type::Integer, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Process handle."};
-const Schema S305 = {Type::Integer, nullptr, nullptr, 0, true, false, 1, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S306 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S307 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Close the pipe so the command sees end-of-file."};
-const Field F308[] = {{"handle", &S305, true}, {"data", &S306, false}, {"close", &S307, false}};
-const Schema S309 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F308, 3, nullptr, 0, nullptr};
-const Schema S310 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S311 = {Type::Integer, nullptr, nullptr, 0, true, false, 1, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const char *const E312[] = {"term", "kill"};
-const Schema S313 = {Type::String, nullptr, E312, 2, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Signal sent to the process group. Default: kill."};
-const Field F314[] = {{"handle", &S311, true}, {"signal", &S313, false}};
-const Schema S315 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F314, 2, nullptr, 0, nullptr};
-const Schema S316 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S317 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S318 = {Type::String, "tureen-path", nullptr, 0, false, false, 0, 0, 4096, 0, nullptr, nullptr, 0, nullptr, 0, "Absolute path of the executable to use."};
-const Field F319[] = {{"command", &S317, true}, {"path", &S318, true}};
-const Schema S320 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F319, 2, nullptr, 0, nullptr};
-const Schema S321 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S322 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Field F323[] = {{"command", &S322, true}};
-const Schema S324 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F323, 1, nullptr, 0, nullptr};
-const Schema S325 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S326 = {Type::String, "url", nullptr, 0, false, false, 0, 0, 8192, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Field F327[] = {{"url", &S326, true}};
-const Schema S328 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F327, 1, nullptr, 0, nullptr};
-const Schema S329 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S330 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 256, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S331 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, "Store name. Default \"default\"."};
-const Field F332[] = {{"key", &S330, true}, {"store", &S331, false}};
-const Schema S333 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F332, 2, nullptr, 0, nullptr};
-const Schema S334 = {Type::Any, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S335 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 256, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S336 = {Type::Any, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S337 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Field F338[] = {{"key", &S335, true}, {"value", &S336, true}, {"store", &S337, false}};
-const Schema S339 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F338, 3, nullptr, 0, nullptr};
-const Schema S340 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S341 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 256, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S342 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Field F343[] = {{"key", &S341, true}, {"store", &S342, false}};
-const Schema S344 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F343, 2, nullptr, 0, nullptr};
-const Schema S345 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S346 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Field F347[] = {{"store", &S346, false}};
-const Schema S348 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F347, 1, nullptr, 0, nullptr};
-const Schema S349 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S350 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, &S349, nullptr, 0, nullptr, 0, nullptr};
-const Schema S351 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Field F352[] = {{"store", &S351, false}};
-const Schema S353 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F352, 1, nullptr, 0, nullptr};
-const Schema S354 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S355 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 256, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S356 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, "Returned in menu.click events. Items without an id are labels for submenus."};
-const Schema S357 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 256, 0, nullptr, nullptr, 0, nullptr, 0, "Text; \"-\" for a separator."};
-const Schema S358 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Default true."};
-const Schema S359 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Shows a check mark when set."};
-const Schema S360 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 32, 0, nullptr, nullptr, 0, nullptr, 0, "Shortcut shown in the menu, such as \"Ctrl+S\" (window menus only)."};
-const Schema S361 = {Type::Any, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S362 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S361, nullptr, 0, nullptr, 0, "Submenu items, same shape, at most 4 levels."};
-const Field F363[] = {{"id", &S356, false}, {"label", &S357, true}, {"enabled", &S358, false}, {"checked", &S359, false}, {"accelerator", &S360, false}, {"items", &S362, false}};
-const Schema S364 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F363, 6, nullptr, 0, nullptr};
-const Schema S365 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S364, nullptr, 0, nullptr, 0, nullptr};
-const Field F366[] = {{"tooltip", &S355, false}, {"items", &S365, false}};
-const Schema S367 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F366, 2, nullptr, 0, nullptr};
+const Schema S300 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 1024, &S299, nullptr, 0, nullptr, 0, "Values for the top-level variable items of the command, in order. Literals, groups and blocks come from tureen.json."};
+const Schema S301 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 8192, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S302 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S301, nullptr, 0, nullptr, 0, nullptr};
+const Schema S303 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 128, &S302, nullptr, 0, nullptr, 0, nullptr};
+const Schema S304 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, &S303, 32, "Rows for each repeated group, keyed by group name. Each row holds the values of the group's variable items."};
+const Schema S305 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 8192, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S306 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S305, nullptr, 0, nullptr, 0, nullptr};
+const Schema S307 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, &S306, 32, "One row of values for each optional block, keyed by block name. An absent key skips the block; a required block must be present."};
+const Schema S308 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Text written to standard input. Without it the command reads /dev/null."};
+const Schema S309 = {Type::String, "tureen-path", nullptr, 0, false, false, 0, 0, 4096, 0, nullptr, nullptr, 0, nullptr, 0, "Absolute path that receives standard output; needs fs:write. stdout is then empty in the result and the bytes are not decoded as UTF-8."};
+const Schema S310 = {Type::Integer, nullptr, nullptr, 0, true, true, 1, 3600000, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Field F311[] = {{"command", &S298, true}, {"args", &S300, false}, {"groups", &S304, false}, {"blocks", &S307, false}, {"stdin", &S308, false}, {"stdoutFile", &S309, false}, {"timeoutMs", &S310, false}};
+const Schema S312 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F311, 7, nullptr, 0, nullptr};
+const Schema S313 = {Type::Integer, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Exit code; -1 if killed by a signal or the timeout."};
+const Schema S314 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Captured standard output; empty when stdoutFile was given."};
+const Schema S315 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Path that received standard output, when stdoutFile was given."};
+const Schema S316 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S317 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Field F318[] = {{"code", &S313, true}, {"stdout", &S314, true}, {"stdoutFile", &S315, false}, {"stderr", &S316, true}, {"timedOut", &S317, true}};
+const Schema S319 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F318, 5, nullptr, 0, nullptr};
+const Schema S320 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S321 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 8192, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S322 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 1024, &S321, nullptr, 0, nullptr, 0, "Values for the top-level variable items of the command, in order. Literals, groups and blocks come from tureen.json."};
+const Schema S323 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 8192, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S324 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S323, nullptr, 0, nullptr, 0, nullptr};
+const Schema S325 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 128, &S324, nullptr, 0, nullptr, 0, nullptr};
+const Schema S326 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, &S325, 32, "Rows for each repeated group, keyed by group name. Each row holds the values of the group's variable items."};
+const Schema S327 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 8192, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S328 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S327, nullptr, 0, nullptr, 0, nullptr};
+const Schema S329 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, &S328, 32, "One row of values for each optional block, keyed by block name. An absent key skips the block; a required block must be present."};
+const Field F330[] = {{"command", &S320, true}, {"args", &S322, false}, {"groups", &S326, false}, {"blocks", &S329, false}};
+const Schema S331 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F330, 4, nullptr, 0, nullptr};
+const Schema S332 = {Type::Integer, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Process handle."};
+const Schema S333 = {Type::Integer, nullptr, nullptr, 0, true, false, 1, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S334 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S335 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Close the pipe so the command sees end-of-file."};
+const Field F336[] = {{"handle", &S333, true}, {"data", &S334, false}, {"close", &S335, false}};
+const Schema S337 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F336, 3, nullptr, 0, nullptr};
+const Schema S338 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S339 = {Type::Integer, nullptr, nullptr, 0, true, false, 1, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const char *const E340[] = {"term", "kill"};
+const Schema S341 = {Type::String, nullptr, E340, 2, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Signal sent to the process group. Default: kill."};
+const Field F342[] = {{"handle", &S339, true}, {"signal", &S341, false}};
+const Schema S343 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F342, 2, nullptr, 0, nullptr};
+const Schema S344 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S345 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S346 = {Type::String, "tureen-path", nullptr, 0, false, false, 0, 0, 4096, 0, nullptr, nullptr, 0, nullptr, 0, "Absolute path of the executable to use."};
+const Field F347[] = {{"command", &S345, true}, {"path", &S346, true}};
+const Schema S348 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F347, 2, nullptr, 0, nullptr};
+const Schema S349 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S350 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Field F351[] = {{"command", &S350, true}};
+const Schema S352 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F351, 1, nullptr, 0, nullptr};
+const Schema S353 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S354 = {Type::String, "url", nullptr, 0, false, false, 0, 0, 8192, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Field F355[] = {{"url", &S354, true}};
+const Schema S356 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F355, 1, nullptr, 0, nullptr};
+const Schema S357 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S358 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 256, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S359 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, "Store name. Default \"default\"."};
+const Field F360[] = {{"key", &S358, true}, {"store", &S359, false}};
+const Schema S361 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F360, 2, nullptr, 0, nullptr};
+const Schema S362 = {Type::Any, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S363 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 256, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S364 = {Type::Any, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S365 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Field F366[] = {{"key", &S363, true}, {"value", &S364, true}, {"store", &S365, false}};
+const Schema S367 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F366, 3, nullptr, 0, nullptr};
 const Schema S368 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S369 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S370 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S371 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S372 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S373 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S374 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Field F375[] = {{"available", &S372, true}, {"version", &S373, true}, {"notes", &S374, true}};
-const Schema S376 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F375, 3, nullptr, 0, nullptr};
-const Schema S377 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S378 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S379 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Field F380[] = {{"version", &S378, true}, {"restartRequired", &S379, true}};
-const Schema S381 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F380, 2, nullptr, 0, nullptr};
-const Schema S382 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S383 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S384 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S385 = {Type::Integer, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S386 = {Type::Integer, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S387 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Field F388[] = {{"label", &S383, true}, {"title", &S384, true}, {"width", &S385, true}, {"height", &S386, true}, {"visible", &S387, true}};
-const Schema S389 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F388, 5, nullptr, 0, nullptr};
-const Schema S390 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, &S389, nullptr, 0, nullptr, 0, nullptr};
-const Schema S391 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window."};
-const Field F392[] = {{"label", &S391, false}};
-const Schema S393 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F392, 1, nullptr, 0, nullptr};
-const Schema S394 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S395 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S396 = {Type::Integer, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S397 = {Type::Integer, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S398 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "False after window.hide or when the window was opened hidden, until it is shown."};
-const Field F399[] = {{"label", &S394, true}, {"title", &S395, true}, {"width", &S396, true}, {"height", &S397, true}, {"visible", &S398, true}};
-const Schema S400 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F399, 5, nullptr, 0, nullptr};
-const Schema S401 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Unique label of the new window."};
-const Schema S402 = {Type::String, "app-url", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Path inside the app, for example \"/settings.html\". Default \"/index.html\"."};
-const Schema S403 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 1024, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S404 = {Type::Integer, nullptr, nullptr, 0, true, true, 100, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S405 = {Type::Integer, nullptr, nullptr, 0, true, true, 100, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S406 = {Type::Integer, nullptr, nullptr, 0, true, true, 0, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Content minimum width in logical pixels. 0: no minimum. Default 0."};
-const Schema S407 = {Type::Integer, nullptr, nullptr, 0, true, true, 0, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Content minimum height in logical pixels. 0: no minimum. Default 0."};
-const Schema S408 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "False opens the window hidden; window.show shows it. Default true."};
-const Schema S409 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Center the window on its screen. Ignored when a saved window state restores a position. Default true."};
-const Schema S410 = {Type::String, "color", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "\"#RRGGBB\" or \"#RRGGBBAA\" behind the page. Default: the platform background."};
-const char *const E411[] = {"visible", "hidden", "overlay"};
-const Schema S412 = {Type::String, nullptr, E411, 3, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "macOS: hidden and overlay draw the content under a transparent title bar. GTK and Windows return E_UNSUPPORTED for hidden and overlay. Default visible."};
-const Schema S413 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Hide the title text. macOS only; GTK and Windows return E_UNSUPPORTED. Default false."};
-const char *const E414[] = {"system", "light", "dark"};
-const Schema S415 = {Type::String, nullptr, E414, 3, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Window appearance. Default system. GTK approximates dark with the global application preference; Windows returns E_UNSUPPORTED for light and dark."};
-const Schema S416 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Persist x, y, width, height and maximized under the label in $APPDATA/window-state.json and restore them at start. Default false."};
-const Schema S417 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Keep the window inside the visible screen. Default true."};
-const Field F418[] = {{"label", &S401, true}, {"url", &S402, false}, {"title", &S403, false}, {"width", &S404, false}, {"height", &S405, false}, {"minWidth", &S406, false}, {"minHeight", &S407, false}, {"visible", &S408, false}, {"center", &S409, false}, {"backgroundColor", &S410, false}, {"titleBarStyle", &S412, false}, {"hiddenTitle", &S413, false}, {"theme", &S415, false}, {"state", &S416, false}, {"preventOverflow", &S417, false}};
-const Schema S419 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F418, 15, nullptr, 0, nullptr};
-const Schema S420 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S369 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 256, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S370 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Field F371[] = {{"key", &S369, true}, {"store", &S370, false}};
+const Schema S372 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F371, 2, nullptr, 0, nullptr};
+const Schema S373 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S374 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Field F375[] = {{"store", &S374, false}};
+const Schema S376 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F375, 1, nullptr, 0, nullptr};
+const Schema S377 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S378 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, &S377, nullptr, 0, nullptr, 0, nullptr};
+const Schema S379 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Field F380[] = {{"store", &S379, false}};
+const Schema S381 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F380, 1, nullptr, 0, nullptr};
+const Schema S382 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S383 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 256, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S384 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 64, 0, nullptr, nullptr, 0, nullptr, 0, "Returned in menu.click events. Items without an id are labels for submenus."};
+const Schema S385 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 256, 0, nullptr, nullptr, 0, nullptr, 0, "Text; \"-\" for a separator."};
+const Schema S386 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Default true."};
+const Schema S387 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Shows a check mark when set."};
+const Schema S388 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 32, 0, nullptr, nullptr, 0, nullptr, 0, "Shortcut shown in the menu, such as \"Ctrl+S\" (window menus only)."};
+const char *const E389[] = {"about", "services", "hide", "hideOthers", "showAll", "quit", "close", "minimize", "zoom", "fullscreen", "undo", "redo", "cut", "copy", "paste", "selectAll"};
+const Schema S390 = {Type::String, nullptr, E389, 16, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Native role for a macOS tray menu item; other platforms show the label without an action. The item has no id."};
+const Schema S391 = {Type::Any, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S392 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S391, nullptr, 0, nullptr, 0, "Submenu items, same shape, at most 4 levels."};
+const Field F393[] = {{"id", &S384, false}, {"label", &S385, true}, {"enabled", &S386, false}, {"checked", &S387, false}, {"accelerator", &S388, false}, {"role", &S390, false}, {"items", &S392, false}};
+const Schema S394 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F393, 7, nullptr, 0, nullptr};
+const Schema S395 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 64, &S394, nullptr, 0, nullptr, 0, nullptr};
+const Field F396[] = {{"tooltip", &S383, false}, {"items", &S395, false}};
+const Schema S397 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F396, 2, nullptr, 0, nullptr};
+const Schema S398 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S399 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S400 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S401 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S402 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S403 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S404 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Field F405[] = {{"available", &S402, true}, {"version", &S403, true}, {"notes", &S404, true}};
+const Schema S406 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F405, 3, nullptr, 0, nullptr};
+const Schema S407 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S408 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S409 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Field F410[] = {{"version", &S408, true}, {"restartRequired", &S409, true}};
+const Schema S411 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F410, 2, nullptr, 0, nullptr};
+const Schema S412 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S413 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S414 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S415 = {Type::Integer, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S416 = {Type::Integer, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S417 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Field F418[] = {{"label", &S413, true}, {"title", &S414, true}, {"width", &S415, true}, {"height", &S416, true}, {"visible", &S417, true}};
+const Schema S419 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F418, 5, nullptr, 0, nullptr};
+const Schema S420 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, &S419, nullptr, 0, nullptr, 0, nullptr};
 const Schema S421 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window."};
-const Schema S422 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Close even when a close guard is enabled. Default false."};
-const Field F423[] = {{"label", &S421, false}, {"force", &S422, false}};
-const Schema S424 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F423, 2, nullptr, 0, nullptr};
-const Schema S425 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S426 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window."};
-const Schema S427 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Field F428[] = {{"label", &S426, false}, {"enabled", &S427, true}};
-const Schema S429 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F428, 2, nullptr, 0, nullptr};
-const Schema S430 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S431 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window."};
-const Field F432[] = {{"label", &S431, false}};
-const Schema S433 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F432, 1, nullptr, 0, nullptr};
-const Schema S434 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S435 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window."};
-const Field F436[] = {{"label", &S435, false}};
-const Schema S437 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F436, 1, nullptr, 0, nullptr};
-const Schema S438 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S439 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window."};
-const Schema S440 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 1024, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Field F441[] = {{"label", &S439, false}, {"title", &S440, true}};
-const Schema S442 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F441, 2, nullptr, 0, nullptr};
-const Schema S443 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S444 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window."};
-const Schema S445 = {Type::Integer, nullptr, nullptr, 0, true, true, 100, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S446 = {Type::Integer, nullptr, nullptr, 0, true, true, 100, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Field F447[] = {{"label", &S444, false}, {"width", &S445, true}, {"height", &S446, true}};
-const Schema S448 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F447, 3, nullptr, 0, nullptr};
-const Schema S449 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S450 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window."};
-const Field F451[] = {{"label", &S450, false}};
-const Schema S452 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F451, 1, nullptr, 0, nullptr};
-const Schema S453 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S454 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window."};
-const Field F455[] = {{"label", &S454, false}};
-const Schema S456 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F455, 1, nullptr, 0, nullptr};
-const Schema S457 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
-const Schema S458 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window."};
-const Field F459[] = {{"label", &S458, false}};
-const Schema S460 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F459, 1, nullptr, 0, nullptr};
-const Schema S461 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Field F422[] = {{"label", &S421, false}};
+const Schema S423 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F422, 1, nullptr, 0, nullptr};
+const Schema S424 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S425 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S426 = {Type::Integer, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S427 = {Type::Integer, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S428 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "False after window.hide or when the window was opened hidden, until it is shown."};
+const Field F429[] = {{"label", &S424, true}, {"title", &S425, true}, {"width", &S426, true}, {"height", &S427, true}, {"visible", &S428, true}};
+const Schema S430 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F429, 5, nullptr, 0, nullptr};
+const Schema S431 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Unique label of the new window."};
+const Schema S432 = {Type::String, "app-url", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Path inside the app, for example \"/settings.html\". Default \"/index.html\"."};
+const Schema S433 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 1024, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S434 = {Type::Integer, nullptr, nullptr, 0, true, true, 100, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S435 = {Type::Integer, nullptr, nullptr, 0, true, true, 100, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S436 = {Type::Integer, nullptr, nullptr, 0, true, true, 0, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Content minimum width in logical pixels. 0: no minimum. Default 0."};
+const Schema S437 = {Type::Integer, nullptr, nullptr, 0, true, true, 0, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Content minimum height in logical pixels. 0: no minimum. Default 0."};
+const Schema S438 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "False opens the window hidden; window.show shows it. Default true."};
+const Schema S439 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Center the window on its screen. Ignored when a saved window state restores a position. Default true."};
+const Schema S440 = {Type::String, "color", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "\"#RRGGBB\" or \"#RRGGBBAA\" behind the page. Default: the platform background."};
+const char *const E441[] = {"visible", "hidden", "overlay"};
+const Schema S442 = {Type::String, nullptr, E441, 3, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "macOS: hidden and overlay draw the content under a transparent title bar. GTK and Windows return E_UNSUPPORTED for hidden and overlay. Default visible."};
+const Schema S443 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Hide the title text. macOS only; GTK and Windows return E_UNSUPPORTED. Default false."};
+const char *const E444[] = {"system", "light", "dark"};
+const Schema S445 = {Type::String, nullptr, E444, 3, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Window appearance. Default system. GTK approximates dark with the global application preference; Windows returns E_UNSUPPORTED for light and dark."};
+const Schema S446 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Persist x, y, width, height and maximized under the label in $APPDATA/window-state.json and restore them at start. Default false."};
+const Schema S447 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Keep the window inside the visible screen. Default true."};
+const Field F448[] = {{"label", &S431, true}, {"url", &S432, false}, {"title", &S433, false}, {"width", &S434, false}, {"height", &S435, false}, {"minWidth", &S436, false}, {"minHeight", &S437, false}, {"visible", &S438, false}, {"center", &S439, false}, {"backgroundColor", &S440, false}, {"titleBarStyle", &S442, false}, {"hiddenTitle", &S443, false}, {"theme", &S445, false}, {"state", &S446, false}, {"preventOverflow", &S447, false}};
+const Schema S449 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F448, 15, nullptr, 0, nullptr};
+const Schema S450 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S451 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window."};
+const Schema S452 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Close even when a close guard is enabled. Default false."};
+const Field F453[] = {{"label", &S451, false}, {"force", &S452, false}};
+const Schema S454 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F453, 2, nullptr, 0, nullptr};
+const Schema S455 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S456 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window."};
+const Schema S457 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Field F458[] = {{"label", &S456, false}, {"enabled", &S457, true}};
+const Schema S459 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F458, 2, nullptr, 0, nullptr};
+const Schema S460 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S461 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window."};
+const Field F462[] = {{"label", &S461, false}};
+const Schema S463 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F462, 1, nullptr, 0, nullptr};
+const Schema S464 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S465 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window."};
+const Field F466[] = {{"label", &S465, false}};
+const Schema S467 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F466, 1, nullptr, 0, nullptr};
+const Schema S468 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S469 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window."};
+const Schema S470 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 1024, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Field F471[] = {{"label", &S469, false}, {"title", &S470, true}};
+const Schema S472 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F471, 2, nullptr, 0, nullptr};
+const Schema S473 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S474 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window."};
+const Schema S475 = {Type::Integer, nullptr, nullptr, 0, true, true, 100, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S476 = {Type::Integer, nullptr, nullptr, 0, true, true, 100, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Field F477[] = {{"label", &S474, false}, {"width", &S475, true}, {"height", &S476, true}};
+const Schema S478 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F477, 3, nullptr, 0, nullptr};
+const Schema S479 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S480 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window."};
+const Field F481[] = {{"label", &S480, false}};
+const Schema S482 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F481, 1, nullptr, 0, nullptr};
+const Schema S483 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S484 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window."};
+const Field F485[] = {{"label", &S484, false}};
+const Schema S486 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F485, 1, nullptr, 0, nullptr};
+const Schema S487 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
+const Schema S488 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window."};
+const Field F489[] = {{"label", &S488, false}};
+const Schema S490 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F489, 1, nullptr, 0, nullptr};
+const Schema S491 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr};
 }  // namespace
 
 const OpSpec kOps[] = {
@@ -502,52 +532,54 @@ const OpSpec kOps[] = {
     {"fs.unwatch", "fs", "Stop a watch started by this window.", "fs:read", {}, &S176, &S177, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
     {"http.fetch", "http", "Send a request and return the response. The body is text, or base64 with responseType \"base64\".", "http:fetch", {"http", "url", "url", true}, &S189, &S195, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
     {"log.write", "log", "Write a log record.", "log:write", {}, &S201, &S202, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
-    {"menu.setWindowMenu", "menu", "Set the menu bar of the calling window; an empty array removes it. Top-level items are menus with submenus.", "menu:set", {}, &S214, &S215, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
-    {"menu.popup", "menu", "Show a context menu at the pointer in the calling window. Returns the id of the clicked item, or an empty string if the menu was dismissed.", "menu:set", {}, &S227, &S228, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
-    {"notification.permissionState", "notification", "Return whether notifications can be shown: granted, denied, or unavailable when no notification service runs.", "notification:show", {}, &S229, &S231, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
-    {"notification.show", "notification", "Show a notification. Returns its id; a click arrives as a notification.click event.", "notification:show", {}, &S235, &S236, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
-    {"os.info", "os", "Return the platform, CPU architecture, OS version and user locale.", "os:read", {}, &S237, &S245, kLinux | kWindows | kMacos | kAndroid, false, false, "0.3.0", "experimental"},
-    {"os.supports", "os", "Return whether an operation is available on this platform, for example \"window.setSize\".", "os:read", {}, &S248, &S249, kLinux | kWindows | kMacos | kAndroid, false, false, "0.3.0", "experimental"},
-    {"path.appDataDir", "path", "Per-app data directory: $XDG_DATA_HOME/<id> on Linux, %APPDATA%\\<id> on Windows, ~/Library/Application Support/<id> on macOS.", "path:read", {}, &S250, &S251, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"path.appConfigDir", "path", "Per-app configuration directory: $XDG_CONFIG_HOME/<id> on Linux, %APPDATA%\\<id> on Windows, ~/Library/Application Support/<id> on macOS.", "path:read", {}, &S252, &S253, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"path.appCacheDir", "path", "Per-app cache directory: $XDG_CACHE_HOME/<id> on Linux, %LOCALAPPDATA%\\<id> on Windows, ~/Library/Caches/<id> on macOS.", "path:read", {}, &S254, &S255, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"path.appLogDir", "path", "Per-app log directory: $XDG_DATA_HOME/<id>/logs on Linux, %LOCALAPPDATA%\\<id>\\logs on Windows, ~/Library/Logs/<id> on macOS.", "path:read", {}, &S256, &S257, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"path.homeDir", "path", "The user's home directory.", "path:read", {}, &S258, &S259, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"path.tempDir", "path", "The temporary directory.", "path:read", {}, &S260, &S261, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"path.resourceDir", "path", "The directory that contains the app executable and its resources.", "path:read", {}, &S262, &S263, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"path.executableDir", "path", "The directory of the running executable: Contents/MacOS inside a macOS app bundle.", "path:read", {}, &S264, &S265, kLinux | kWindows | kMacos, false, false, "0.7.0", "experimental"},
-    {"path.documentDir", "path", "The user's documents directory.", "path:read", {}, &S266, &S267, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"path.downloadDir", "path", "The user's downloads directory.", "path:read", {}, &S268, &S269, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"process.run", "process", "Run a declared command, wait for it and return its exit code and output (each captured stream at most 16 MiB). Without stdin the command reads /dev/null; with stdoutFile the raw output bytes go to that file and stdout is empty.", "process:run", {"process", "value", "command", true}, &S284, &S291, kLinux | kMacos, false, false, "0.6.0", "experimental"},
-    {"process.spawn", "process", "Start a declared command. Output arrives as process.output events and the end as a process.exit event in the calling window. The command reads stdin until the page writes and closes it with process.write close: true.", "process:spawn", {"process", "value", "command", true}, &S303, &S304, kLinux | kMacos, false, false, "0.6.0", "experimental"},
-    {"process.write", "process", "Write text to the standard input of a spawned process; close it with close: true. A command that reads standard input blocks until the page writes or closes the pipe.", "process:spawn", {}, &S309, &S310, kLinux | kMacos, false, false, "0.6.0", "experimental"},
-    {"process.kill", "process", "Send SIGTERM or SIGKILL (default) to the process group of a spawned process.", "process:spawn", {}, &S315, &S316, kLinux | kMacos, false, false, "0.6.0", "experimental"},
-    {"process.setProgramOverride", "process", "Point a command declared with allowOverride at an absolute executable. The path must be a regular, executable file; the runtime follows symlinks, stores the canonical path in a private file and prefers it over the manifest program candidates. Needs process:configure.", "process:configure", {}, &S320, &S321, kLinux | kMacos, false, false, "0.6.0", "experimental"},
-    {"process.clearProgramOverride", "process", "Remove the program override of a declared command, so process.run and process.spawn use the manifest program candidates again. Clearing a command without an override succeeds. Needs process:configure.", "process:configure", {}, &S324, &S325, kLinux | kMacos, false, false, "0.6.0", "experimental"},
-    {"shell.open", "shell", "Open a URL (http, https, mailto) or a file:// URL with the default handler. The URL must match the shell scope.", "shell:open", {"shell", "url", "url", true}, &S328, &S329, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
-    {"store.get", "store", "Return the value of a key, or null.", "store:read", {"store", "value", "store", false}, &S333, &S334, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
-    {"store.set", "store", "Set a key to a JSON value and save the store (at most 8 MiB per store).", "store:write", {"store", "value", "store", false}, &S339, &S340, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
-    {"store.delete", "store", "Delete a key. Returns false if it did not exist.", "store:write", {"store", "value", "store", false}, &S344, &S345, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
-    {"store.keys", "store", "List the keys of a store.", "store:read", {"store", "value", "store", false}, &S348, &S350, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
-    {"store.clear", "store", "Delete every key of a store.", "store:write", {"store", "value", "store", false}, &S353, &S354, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
-    {"tray.set", "tray", "Show the tray icon or update it. The icon is PNG bytes (at most 1 MiB) or empty to keep the current one; menu clicks arrive as tray.menu events and icon clicks as tray.click events in the calling window.", "tray:set", {}, &S367, &S368, kLinux | kMacos | kWindows, false, true, "0.6.0", "experimental"},
-    {"tray.remove", "tray", "Remove the tray icon.", "tray:set", {}, &S369, &S370, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
-    {"updater.check", "updater", "Fetch and verify the update manifest. available is false and version is empty when there is none.", "updater:check", {}, &S371, &S376, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
-    {"updater.install", "updater", "Download the update, verify every file and install it next to the running app, keeping the current version for rollback. The new version runs after a restart.", "updater:install", {}, &S377, &S381, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
-    {"window.list", "window", "List open windows, hidden ones included.", "window:read", {}, &S382, &S390, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"window.getInfo", "window", "Return the label, title, size and visibility of a window.", "window:read", {"window", "value", "label", false}, &S393, &S400, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"window.create", "window", "Open a new window on a page of the app.", "window:create", {"window", "value", "label", false}, &S419, &S420, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"window.close", "window", "Close a window. With a close guard enabled, the runtime emits window.close-requested and keeps the window open unless force is true.", "window:close", {"window", "value", "label", false}, &S424, &S425, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"window.setCloseGuard", "window", "Ask the page before the window closes. With the guard on, the native close button, window.close without force, Cmd+W and app quit emit window.close-requested and keep the window open. The page answers by calling window.close with force true or window.cancelClose. Enabling a guard that is already on does nothing; disabling clears a pending request.", "window:close", {"window", "value", "label", false}, &S429, &S430, kLinux | kWindows | kMacos, false, false, "0.7.0", "experimental"},
-    {"window.cancelClose", "window", "Cancel a pending close request and keep the window open. Does nothing when no close request is pending.", "window:close", {"window", "value", "label", false}, &S433, &S434, kLinux | kWindows | kMacos, false, false, "0.7.0", "experimental"},
-    {"window.startDragging", "window", "Start moving a window with the mouse. Call it from a mousedown handler: where the platform needs the current mouse event, the operation returns E_UNSUPPORTED outside one. WKWebView reports no support for -webkit-app-region, so custom title bars call this or use data-tauri-drag-region.", "window:modify", {"window", "value", "label", false}, &S437, &S438, kLinux | kWindows | kMacos, false, false, "0.7.0", "experimental"},
-    {"window.setTitle", "window", "Set the title of a window.", "window:modify", {"window", "value", "label", false}, &S442, &S443, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"window.setSize", "window", "Set the size of a window's content area in logical pixels.", "window:modify", {"window", "value", "label", false}, &S448, &S449, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"window.focus", "window", "Show a window and bring it to the front.", "window:modify", {"window", "value", "label", false}, &S452, &S453, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"window.show", "window", "Show a hidden window. window.focus also brings it to the front. Showing a visible window does nothing.", "window:modify", {"window", "value", "label", false}, &S456, &S457, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
-    {"window.hide", "window", "Hide a window. The window and its page stay open; window.show or window.focus shows it again.", "window:modify", {"window", "value", "label", false}, &S460, &S461, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
+    {"menu.setWindowMenu", "menu", "Set the menu bar of the calling window; an empty array removes it. Top-level items are menus with submenus.", "menu:set", {}, &S216, &S217, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
+    {"menu.setItem", "menu", "Change one item of the current window menu and rebuild the menu. Fields that are not given keep their value. A role item or a submenu parent is rejected.", "menu:set", {}, &S224, &S225, kLinux | kMacos | kWindows, false, false, "0.7.0", "experimental"},
+    {"menu.setSubmenuItems", "menu", "Replace the items of a submenu of the current window menu and rebuild the menu, keeping the other items. The app role is not allowed here.", "menu:set", {}, &S240, &S241, kLinux | kMacos | kWindows, false, false, "0.7.0", "experimental"},
+    {"menu.popup", "menu", "Show a context menu at the pointer in the calling window. Returns the id of the clicked item, or an empty string if the menu was dismissed.", "menu:set", {}, &S255, &S256, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
+    {"notification.permissionState", "notification", "Return whether notifications can be shown: granted, denied, or unavailable when no notification service runs.", "notification:show", {}, &S257, &S259, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
+    {"notification.show", "notification", "Show a notification. Returns its id; a click arrives as a notification.click event.", "notification:show", {}, &S263, &S264, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
+    {"os.info", "os", "Return the platform, CPU architecture, OS version and user locale.", "os:read", {}, &S265, &S273, kLinux | kWindows | kMacos | kAndroid, false, false, "0.3.0", "experimental"},
+    {"os.supports", "os", "Return whether an operation is available on this platform, for example \"window.setSize\".", "os:read", {}, &S276, &S277, kLinux | kWindows | kMacos | kAndroid, false, false, "0.3.0", "experimental"},
+    {"path.appDataDir", "path", "Per-app data directory: $XDG_DATA_HOME/<id> on Linux, %APPDATA%\\<id> on Windows, ~/Library/Application Support/<id> on macOS.", "path:read", {}, &S278, &S279, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"path.appConfigDir", "path", "Per-app configuration directory: $XDG_CONFIG_HOME/<id> on Linux, %APPDATA%\\<id> on Windows, ~/Library/Application Support/<id> on macOS.", "path:read", {}, &S280, &S281, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"path.appCacheDir", "path", "Per-app cache directory: $XDG_CACHE_HOME/<id> on Linux, %LOCALAPPDATA%\\<id> on Windows, ~/Library/Caches/<id> on macOS.", "path:read", {}, &S282, &S283, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"path.appLogDir", "path", "Per-app log directory: $XDG_DATA_HOME/<id>/logs on Linux, %LOCALAPPDATA%\\<id>\\logs on Windows, ~/Library/Logs/<id> on macOS.", "path:read", {}, &S284, &S285, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"path.homeDir", "path", "The user's home directory.", "path:read", {}, &S286, &S287, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"path.tempDir", "path", "The temporary directory.", "path:read", {}, &S288, &S289, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"path.resourceDir", "path", "The directory that contains the app executable and its resources.", "path:read", {}, &S290, &S291, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"path.executableDir", "path", "The directory of the running executable: Contents/MacOS inside a macOS app bundle.", "path:read", {}, &S292, &S293, kLinux | kWindows | kMacos, false, false, "0.7.0", "experimental"},
+    {"path.documentDir", "path", "The user's documents directory.", "path:read", {}, &S294, &S295, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"path.downloadDir", "path", "The user's downloads directory.", "path:read", {}, &S296, &S297, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"process.run", "process", "Run a declared command, wait for it and return its exit code and output (each captured stream at most 16 MiB). Without stdin the command reads /dev/null; with stdoutFile the raw output bytes go to that file and stdout is empty.", "process:run", {"process", "value", "command", true}, &S312, &S319, kLinux | kMacos, false, false, "0.6.0", "experimental"},
+    {"process.spawn", "process", "Start a declared command. Output arrives as process.output events and the end as a process.exit event in the calling window. The command reads stdin until the page writes and closes it with process.write close: true.", "process:spawn", {"process", "value", "command", true}, &S331, &S332, kLinux | kMacos, false, false, "0.6.0", "experimental"},
+    {"process.write", "process", "Write text to the standard input of a spawned process; close it with close: true. A command that reads standard input blocks until the page writes or closes the pipe.", "process:spawn", {}, &S337, &S338, kLinux | kMacos, false, false, "0.6.0", "experimental"},
+    {"process.kill", "process", "Send SIGTERM or SIGKILL (default) to the process group of a spawned process.", "process:spawn", {}, &S343, &S344, kLinux | kMacos, false, false, "0.6.0", "experimental"},
+    {"process.setProgramOverride", "process", "Point a command declared with allowOverride at an absolute executable. The path must be a regular, executable file; the runtime follows symlinks, stores the canonical path in a private file and prefers it over the manifest program candidates. Needs process:configure.", "process:configure", {}, &S348, &S349, kLinux | kMacos, false, false, "0.6.0", "experimental"},
+    {"process.clearProgramOverride", "process", "Remove the program override of a declared command, so process.run and process.spawn use the manifest program candidates again. Clearing a command without an override succeeds. Needs process:configure.", "process:configure", {}, &S352, &S353, kLinux | kMacos, false, false, "0.6.0", "experimental"},
+    {"shell.open", "shell", "Open a URL (http, https, mailto) or a file:// URL with the default handler. The URL must match the shell scope.", "shell:open", {"shell", "url", "url", true}, &S356, &S357, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
+    {"store.get", "store", "Return the value of a key, or null.", "store:read", {"store", "value", "store", false}, &S361, &S362, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
+    {"store.set", "store", "Set a key to a JSON value and save the store (at most 8 MiB per store).", "store:write", {"store", "value", "store", false}, &S367, &S368, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
+    {"store.delete", "store", "Delete a key. Returns false if it did not exist.", "store:write", {"store", "value", "store", false}, &S372, &S373, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
+    {"store.keys", "store", "List the keys of a store.", "store:read", {"store", "value", "store", false}, &S376, &S378, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
+    {"store.clear", "store", "Delete every key of a store.", "store:write", {"store", "value", "store", false}, &S381, &S382, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
+    {"tray.set", "tray", "Show the tray icon or update it. The icon is PNG bytes (at most 1 MiB) or empty to keep the current one; menu clicks arrive as tray.menu events and icon clicks as tray.click events in the calling window.", "tray:set", {}, &S397, &S398, kLinux | kMacos | kWindows, false, true, "0.6.0", "experimental"},
+    {"tray.remove", "tray", "Remove the tray icon.", "tray:set", {}, &S399, &S400, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
+    {"updater.check", "updater", "Fetch and verify the update manifest. available is false and version is empty when there is none.", "updater:check", {}, &S401, &S406, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
+    {"updater.install", "updater", "Download the update, verify every file and install it next to the running app, keeping the current version for rollback. The new version runs after a restart.", "updater:install", {}, &S407, &S411, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
+    {"window.list", "window", "List open windows, hidden ones included.", "window:read", {}, &S412, &S420, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"window.getInfo", "window", "Return the label, title, size and visibility of a window.", "window:read", {"window", "value", "label", false}, &S423, &S430, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"window.create", "window", "Open a new window on a page of the app.", "window:create", {"window", "value", "label", false}, &S449, &S450, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"window.close", "window", "Close a window. With a close guard enabled, the runtime emits window.close-requested and keeps the window open unless force is true.", "window:close", {"window", "value", "label", false}, &S454, &S455, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"window.setCloseGuard", "window", "Ask the page before the window closes. With the guard on, the native close button, window.close without force, Cmd+W and app quit emit window.close-requested and keep the window open. The page answers by calling window.close with force true or window.cancelClose. Enabling a guard that is already on does nothing; disabling clears a pending request.", "window:close", {"window", "value", "label", false}, &S459, &S460, kLinux | kWindows | kMacos, false, false, "0.7.0", "experimental"},
+    {"window.cancelClose", "window", "Cancel a pending close request and keep the window open. Does nothing when no close request is pending.", "window:close", {"window", "value", "label", false}, &S463, &S464, kLinux | kWindows | kMacos, false, false, "0.7.0", "experimental"},
+    {"window.startDragging", "window", "Start moving a window with the mouse. Call it from a mousedown handler: where the platform needs the current mouse event, the operation returns E_UNSUPPORTED outside one. WKWebView reports no support for -webkit-app-region, so custom title bars call this or use data-tauri-drag-region.", "window:modify", {"window", "value", "label", false}, &S467, &S468, kLinux | kWindows | kMacos, false, false, "0.7.0", "experimental"},
+    {"window.setTitle", "window", "Set the title of a window.", "window:modify", {"window", "value", "label", false}, &S472, &S473, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"window.setSize", "window", "Set the size of a window's content area in logical pixels.", "window:modify", {"window", "value", "label", false}, &S478, &S479, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"window.focus", "window", "Show a window and bring it to the front.", "window:modify", {"window", "value", "label", false}, &S482, &S483, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"window.show", "window", "Show a hidden window. window.focus also brings it to the front. Showing a visible window does nothing.", "window:modify", {"window", "value", "label", false}, &S486, &S487, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
+    {"window.hide", "window", "Hide a window. The window and its page stay open; window.show or window.focus shows it again.", "window:modify", {"window", "value", "label", false}, &S490, &S491, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
 };
-const size_t kOpCount = 77;
+const size_t kOpCount = 79;
 
 const PermissionSpec kPermissions[] = {
     {"app:read", "app", "Read the app id, name and versions."},
@@ -565,7 +597,7 @@ const PermissionSpec kPermissions[] = {
     {"fs:write", "fs", "Create, write, rename, copy and remove files and directories in scope."},
     {"http:fetch", "http", "Send HTTP requests to URLs in scope."},
     {"log:write", "log", "Write log records."},
-    {"menu:set", "menu", "Set or remove the menu bar of the calling window and show context menus."},
+    {"menu:set", "menu", "Set or remove the menu bar of the calling window, show context menus and change menu items."},
     {"notification:show", "notification", "Show notifications and read whether they are allowed."},
     {"os:read", "os", "Read the platform, architecture, OS version and locale."},
     {"path:read", "path", "Resolve well-known directories."},

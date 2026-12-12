@@ -414,6 +414,79 @@ Platform behavior:
   otherwise. **UNVERIFIED**.
 - Android and iOS return `E_UNSUPPORTED`.
 
+### Menus (P6a)
+
+`menu.setWindowMenu` stores the parsed menu tree per window after it reaches
+the PAL. The stored tree keeps each item's `id`, label, enabled and checked
+state, accelerator, role and submenu items, and it is cleared when the window
+closes. `menu.setItem` and `menu.setSubmenuItems` change the stored tree,
+rebuild the window menu through the PAL and keep every other item. A rebuild
+that the PAL rejects leaves the stored tree unchanged.
+
+**Roles.** A menu item may carry `role` instead of an id:
+
+| Role | AppKit action (target) |
+| --- | --- |
+| `about` | `orderFrontStandardAboutPanel:` (`NSApp`) |
+| `services` | the application Services menu |
+| `hide` | `hide:` (`NSApp`) |
+| `hideOthers` | `hideOtherApplications:` (`NSApp`) |
+| `showAll` | `unhideAllApplications:` (`NSApp`) |
+| `quit` | `terminate:` (`NSApp`), through the P4b quit gate |
+| `close` | `performClose:` (first responder), through the P4b close gate |
+| `minimize` | `performMiniaturize:` (first responder) |
+| `zoom` | `performZoom:` (first responder) |
+| `fullscreen` | `toggleFullScreen:` (first responder) |
+| `undo`, `redo` | `undo:`, `redo:` (first responder) |
+| `cut`, `copy`, `paste`, `selectAll` | the matching editing selector (first responder) |
+
+A role item has no id, cannot be a check item, cannot carry an accelerator or
+submenu items, and never emits `menu.click`. `app` is the exception: it is
+only valid at the top level of a window menu, at most once. Its items are
+merged with the standard About, Services, hide/show, Close and Quit items, so
+the runtime never prepends a second application menu. A caller-provided role
+replaces the matching standard item instead of duplicating it.
+
+GTK maps `about`, `quit`, `close`, `minimize`, `zoom`, `fullscreen`,
+`undo`, `redo`, `cut`, `copy`, `paste` and `selectAll` to the matching GTK or
+WebKitGTK action; `services`, `hide`, `hideOthers` and `showAll` have no GTK
+equivalent and appear disabled. Windows maps `quit`, `close`, `minimize` and
+`zoom`; the other roles appear disabled. On both platforms a role with no
+direct action is shown with its label and never runs a different command.
+Tray menus accept the same roles; macOS maps them, while GTK and Windows
+tray menus show the label without an action (a documented gap).
+
+**Mutation.** `menu.setItem({ id, label?, enabled?, checked?, accelerator? })`
+(`menu:set`) changes one item by id and returns `E_NOT_FOUND` for an unknown
+id. A role item and a submenu parent are rejected, and `checked` only applies
+to an item created as a check item. An empty accelerator removes the shortcut.
+
+`menu.setSubmenuItems({ id, items })` (`menu:set`) replaces the items of one
+submenu, which is the Open Recent path. It applies the same caps as
+`menu.setWindowMenu` (4 levels, 512 items in the tree, unique ids) and allows
+an empty array, so removing the last entry keeps an empty submenu instead of
+turning it into a clickable leaf.
+
+Custom items still emit `menu.click` through their id. The Tauri shim maps
+`About`, `Services`, `Hide`, `HideOthers`, `ShowAll`, `Quit`, `CloseWindow`,
+`Minimize`, `Maximize`, `Fullscreen`, `Undo`, `Redo`, `Cut`, `Copy`, `Paste`,
+`SelectAll` and `Separator` to roles instead of page-side actions.
+`Menu.setAsAppMenu` sends one top-level `app` role item, item setters call
+`menu.setItem`, and a role or submenu property change re-sets the menu.
+`Container` mutations call `menu.setSubmenuItems` (or re-set the menu at the
+top level). The Rust `on_menu_event`/menu-action bridge
+of a Tauri app is a port-side change; the shim dispatches `menu.click` by id
+to the item `action` callbacks.
+
+**VERIFIED** by [`test_modules`](../../runtime/tests/test_modules.cpp)
+(role trees, mutation of each field, unknown id, role and parent rejection,
+Open Recent replacement, caps, app role) and
+[`test_pal_cocoa`](../../runtime/tests/test_pal_cocoa.mm) (role selectors and
+key equivalents, copy and paste in a text field, dynamic label/enabled/
+checked, Open Recent, merged application menu, Close/Quit gate selectors).
+GTK and Windows role dispatch and the merged application menu are
+**UNVERIFIED** beyond cross-compilation.
+
 ## Configuration
 
 A single `tureen.json` (JSONC accepted) validated by a published JSON Schema,

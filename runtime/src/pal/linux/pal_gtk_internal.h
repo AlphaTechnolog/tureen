@@ -33,6 +33,9 @@ struct tureen_window {
 
 bool tureen_gtk_known(tureen_window *w);
 void tureen_gtk_window_destroyed(tureen_window *w);
+/* Asks the core for permission to quit (the P4b gate); the core quits when
+   it allows. Returns the callback result, 1 when there is no callback. */
+int tureen_gtk_request_quit(void);
 void tureen_gtk_drag_data_received(GtkWidget *view, GdkDragContext *ctx, gint x, gint y, GtkSelectionData *data,
                                    guint info, guint time, gpointer w);
 

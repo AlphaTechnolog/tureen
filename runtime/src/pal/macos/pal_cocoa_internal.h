@@ -31,6 +31,7 @@ struct tureen_window {
   // with an error and remove themselves.
   std::set<std::function<void()> *> pending;
   NSMenu *menu = nil;  // menu module: the menu bar while this window is key
+  NSMenu *services = nil;  // the Services submenu of this window's app menu
   bool drop_enabled = false;
 };
 

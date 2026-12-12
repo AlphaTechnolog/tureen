@@ -92,6 +92,14 @@ std::vector<std::string> opened_uris();
 void set_notification_state(int state);
 std::vector<std::string> notifications();  // "title|body"
 void click_notification(uint64_t id);
+struct MenuItemView {
+  std::string id, label, accelerator, role;
+  bool enabled = true;
+  int checked = -1;
+  bool submenu = false;
+  std::vector<MenuItemView> items;
+};
+std::vector<MenuItemView> menu_tree(tureen_window *w);  // the last menu set on the window
 size_t menu_size(tureen_window *w);         // top-level items, 0: none
 void click_menu(tureen_window *w, const std::string &id);  // w null: tray
 bool drop_enabled(tureen_window *w);

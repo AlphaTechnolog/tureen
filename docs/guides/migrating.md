@@ -211,6 +211,45 @@ windows of `tureen.json` and the windows that `window.create` opens. Mobile
 runtimes have one full-screen window: they ignore `visible`, and
 `window.show` and `window.hide` return `E_UNSUPPORTED`.
 
+### Menus, roles and Open Recent
+
+`PredefinedMenuItem` emits a native `role` instead of a page-side action:
+`About`, `Services`, `Hide`, `HideOthers`, `ShowAll`, `Quit`,
+`CloseWindow`, `Minimize`, `Maximize` (the macOS zoom), `Fullscreen`,
+`Undo`, `Redo`, `Cut`, `Copy`, `Paste`, `SelectAll` and `Separator`. On
+macOS the roles use the AppKit selectors and key equivalents, so Copy and
+Paste work in the focused text field; the old `document.execCommand` shim is
+gone. Quit and Close still go through the close guard and quit gate.
+`Menu.setAsAppMenu()` sends one top-level `app` role menu. The runtime merges
+the menu's custom items (Settings, About, ...) with the standard About,
+Services, hide/show, Close and Quit items and never adds a second
+application menu.
+
+After `Menu.setAsWindowMenu()` or `setAsAppMenu()`, item changes are live:
+`MenuItem.setText/setEnabled/setAccelerator` and
+`CheckMenuItem.setChecked` call `menu.setItem`, while a submenu label or
+enabled change re-sets the menu; `append`, `prepend`, `insert`,
+`remove` and `removeAt` on a submenu call `menu.setSubmenuItems`, which is
+how an Open Recent list updates without rebuilding the whole menu bar. A
+role item has no id, so the shim re-sets the menu to change its label or
+enabled state. Calls made before the menu is set, or on an item that the
+runtime no longer knows, warn once and do not fail the app.
+
+Only custom items emit `menu.click`, delivered with their id. The shim
+subscribes once and dispatches the event to the item's `action` callback.
+A Tauri app that handled menu events in Rust through `on_menu_event` or its
+own `menu-action` bridge must port that handler to the page: either pass an
+`action` function when creating the item or subscribe with
+`menu.onClick` from `@tureen/api` and route on the id. Role items never
+reach that handler. Context menus (`popup`) keep the same routing.
+
+macOS maps every role. GTK maps About, Quit, Close, Minimize, Zoom,
+Fullscreen and the editing roles, and shows Services, Hide, HideOthers and
+ShowAll disabled. Windows maps Quit, Close, Minimize and Zoom and shows the
+other roles disabled. Neither platform runs a different command for a role
+it cannot provide, and neither dispatches an application menu (the window
+menu bar is used).
+
 ### Inline scripts and CSP
 
 Tauri adds hashes of inline scripts to the CSP at build time. Tureen does
@@ -272,7 +311,7 @@ Highlights:
 | `event` | `listen`, `once`, `emit`; `/` in names becomes `.` |
 | `window`, `webviewWindow` | Title, size, focus, close, destroy, onCloseRequested, fullscreen, info; `new Window(label, options)` passes the chrome fields; other controls warn once and do nothing |
 | `path` | Directories, `join`, `resolve`, `BaseDirectory` |
-| `menu`, `tray` | Classes over `menu.setWindowMenu`, `menu.popup` and `tray.set` |
+| `menu`, `tray` | Classes over `menu.setWindowMenu`, `menu.setItem`, `menu.setSubmenuItems`, `menu.popup` and `tray.set`; predefined items are native roles, and item/submenu mutations update the set menu |
 | `plugin-fs` | Calls with `baseDir`, file handles and `watch` over the fs module |
 | `plugin-store` | `Store`, `LazyStore`, `load`; the store name is the file name without extension |
 | `plugin-http` | `fetch` returns a `Response` over `http.fetch` |

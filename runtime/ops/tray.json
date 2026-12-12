@@ -44,6 +44,28 @@
                   "maxLength": 32,
                   "description": "Shortcut shown in the menu, such as \"Ctrl+S\" (window menus only)."
                 },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "about",
+                    "services",
+                    "hide",
+                    "hideOthers",
+                    "showAll",
+                    "quit",
+                    "close",
+                    "minimize",
+                    "zoom",
+                    "fullscreen",
+                    "undo",
+                    "redo",
+                    "cut",
+                    "copy",
+                    "paste",
+                    "selectAll"
+                  ],
+                  "description": "Native role for a macOS tray menu item; other platforms show the label without an action. The item has no id."
+                },
                 "items": {
                   "type": "array",
                   "items": {},

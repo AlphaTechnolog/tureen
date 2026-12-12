@@ -158,11 +158,53 @@ std::string gtk_accel(const char *a) {
 struct ItemData {
   tureen_window *w;  // null: tray
   std::string id;
+  std::string role;
   std::string *popup_choice;  // popups: where the picked id goes
 };
 
+bool gtk_role_supported(const std::string &role) {
+  return role == "about" || role == "quit" || role == "close" || role == "minimize" || role == "zoom" ||
+         role == "fullscreen" || role == "undo" || role == "redo" || role == "cut" || role == "copy" ||
+         role == "paste" || role == "selectAll";
+}
+
+void run_role(ItemData *d) {
+  tureen_window *w = d->w;
+  if (!w || !tureen_gtk_known(w)) return;
+  const std::string &r = d->role;
+  auto edit = [w](const char *command) {
+    if (w->view) webkit_web_view_execute_editing_command(w->view, command);
+  };
+  if (r == "undo") edit("Undo");
+  else if (r == "redo") edit("Redo");
+  else if (r == "cut") edit("Cut");
+  else if (r == "copy") edit("Copy");
+  else if (r == "paste") edit("Paste");
+  else if (r == "selectAll") edit("SelectAll");
+  else if (r == "about") {
+    const char *name = g_get_application_name();
+    if (!name) name = g_get_prgname();
+    gtk_show_about_dialog(GTK_WINDOW(w->win), "program-name", name ? name : "Tureen", nullptr);
+  } else if (r == "quit") {
+    tureen_gtk_request_quit();
+  } else if (r == "close") {
+    gtk_window_close(GTK_WINDOW(w->win));  // emits delete-event: the P4b gate
+  } else if (r == "minimize") {
+    gtk_window_iconify(GTK_WINDOW(w->win));
+  } else if (r == "zoom") {
+    if (gtk_window_is_maximized(GTK_WINDOW(w->win))) gtk_window_unmaximize(GTK_WINDOW(w->win));
+    else gtk_window_maximize(GTK_WINDOW(w->win));
+  } else if (r == "fullscreen") {
+    gtk_window_fullscreen(GTK_WINDOW(w->win));
+  }
+}
+
 void on_item_activate(GtkMenuItem *, gpointer p) {
   auto *d = static_cast<ItemData *>(p);
+  if (!d->role.empty()) {
+    run_role(d);
+    return;
+  }
   if (d->popup_choice) {
     *d->popup_choice = d->id;
     return;
@@ -181,17 +223,27 @@ void fill_menu(GtkMenuShell *shell, const tureen_menu_item *items, size_t count,
       item = m.checked >= 0 ? gtk_check_menu_item_new_with_mnemonic(m.label) : gtk_menu_item_new_with_mnemonic(m.label);
       if (m.checked >= 0) gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(item), m.checked ? TRUE : FALSE);
       gtk_widget_set_sensitive(item, m.enabled ? TRUE : FALSE);
-      if (m.count) {
+      const bool role = m.role && *m.role && std::strcmp(m.role, "app") != 0;
+      if (m.items) {
+        // A non-null items pointer is a submenu even when it is empty.
         GtkWidget *sub = gtk_menu_new();
         if (accel) gtk_menu_set_accel_group(GTK_MENU(sub), accel);
         fill_menu(GTK_MENU_SHELL(sub), m.items, m.count, w, accel, choice);
         gtk_menu_item_set_submenu(GTK_MENU_ITEM(item), sub);
+      } else if (role && !gtk_role_supported(m.role)) {
+        // No direct GTK action: show the label, visibly unavailable, rather
+        // than triggering something else.
+        gtk_widget_set_sensitive(item, FALSE);
+      } else if (role) {
+        auto *d = new ItemData{w, std::string(), m.role, nullptr};
+        g_signal_connect_data(item, "activate", G_CALLBACK(on_item_activate), d,
+                              [](gpointer p, GClosure *) { delete static_cast<ItemData *>(p); }, GConnectFlags(0));
       } else if (m.id && *m.id) {
-        auto *d = new ItemData{w, m.id, choice};
+        auto *d = new ItemData{w, m.id, std::string(), choice};
         g_signal_connect_data(item, "activate", G_CALLBACK(on_item_activate), d,
                               [](gpointer p, GClosure *) { delete static_cast<ItemData *>(p); }, GConnectFlags(0));
       }
-      if (accel && m.accelerator) {
+      if (accel && !role && m.accelerator) {
         guint key = 0;
         GdkModifierType mods{};
         std::string a = gtk_accel(m.accelerator);

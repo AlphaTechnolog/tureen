@@ -92,13 +92,21 @@ tureen_status tureen_pal_notification_show(const char *title, const char *body, 
 /* ---- menus -------------------------------------------------------------- */
 
 typedef struct tureen_menu_item {
-  const char *id;          /* NULL or "": no click event (submenu parents) */
+  const char *id;          /* NULL or "": no click event (submenu parents, roles) */
   const char *label;       /* "-" is a separator */
   int enabled;
   int checked;             /* -1: not a check item; 0 or 1: check item */
   const char *accelerator; /* NULL or "Ctrl+S" style */
-  const struct tureen_menu_item *items;
+  const struct tureen_menu_item *items; /* non-NULL even when count is 0: a submenu */
   size_t count;
+  /* Standard menu role, or NULL for an application item. The roles are
+     about, services, hide, hideOthers, showAll, quit, close, minimize, zoom,
+     fullscreen, undo, redo, cut, copy, paste, selectAll and app. A role item
+     has no id and emits no menu click; the platform maps it to its native
+     action (or leaves it without an action where the platform has none).
+     `app` is only valid as a top-level item of a window menu: it builds the
+     application menu and merges its items with the standard ones. */
+  const char *role;
 } tureen_menu_item;
 
 /* count 0 removes the menu bar. */

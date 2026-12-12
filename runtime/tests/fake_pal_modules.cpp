@@ -21,7 +21,7 @@ std::vector<std::string> g_uris;
 int g_note_state = 1;
 std::vector<std::string> g_notes;
 uint64_t g_next_note = 1;
-std::map<tureen_window *, size_t> g_menus;
+std::map<tureen_window *, std::vector<fake::MenuItemView>> g_menus;
 std::map<tureen_window *, bool> g_drop;
 bool g_tray = false;
 std::string g_tray_tip;
@@ -83,7 +83,26 @@ std::vector<std::string> notifications() { return g_notes; }
 void click_notification(uint64_t id) {
   if (g_mcb.on_notification_click) g_mcb.on_notification_click(g_mcb.ctx, id);
 }
-size_t menu_size(tureen_window *w) { return g_menus.count(w) ? g_menus[w] : 0; }
+namespace {
+void copy_menu_items(const tureen_menu_item *items, size_t count, std::vector<fake::MenuItemView> &out) {
+  for (size_t i = 0; i < count; i++) {
+    fake::MenuItemView v;
+    v.id = items[i].id ? items[i].id : "";
+    v.label = items[i].label ? items[i].label : "";
+    v.accelerator = items[i].accelerator ? items[i].accelerator : "";
+    v.role = items[i].role ? items[i].role : "";
+    v.enabled = items[i].enabled != 0;
+    v.checked = items[i].checked;
+    v.submenu = items[i].items != nullptr;
+    if (v.submenu) copy_menu_items(items[i].items, items[i].count, v.items);
+    out.push_back(std::move(v));
+  }
+}
+}  // namespace
+std::vector<fake::MenuItemView> menu_tree(tureen_window *w) {
+  return g_menus.count(w) ? g_menus[w] : std::vector<fake::MenuItemView>{};
+}
+size_t menu_size(tureen_window *w) { return g_menus.count(w) ? g_menus[w].size() : 0; }
 void click_menu(tureen_window *w, const std::string &id) {
   if (g_mcb.on_menu) g_mcb.on_menu(g_mcb.ctx, w, id.c_str());
 }
@@ -198,7 +217,9 @@ tureen_status tureen_pal_notification_show(const char *title, const char *body, 
 
 tureen_status tureen_pal_window_set_menu(tureen_window *w, const tureen_menu_item *items, size_t count) {
   if (!w || (!items && count)) return TUREEN_INVALID_ARGUMENT;
-  g_menus[w] = count;
+  std::vector<fake::MenuItemView> tree;
+  fake::copy_menu_items(items, count, tree);
+  g_menus[w] = std::move(tree);
   return TUREEN_OK;
 }
 

@@ -18,6 +18,8 @@ export interface SetParams {
     checked?: boolean;
     /** Shortcut shown in the menu, such as "Ctrl+S" (window menus only). */
     accelerator?: string;
+    /** Native role for a macOS tray menu item; other platforms show the label without an action. The item has no id. */
+    role?: "about" | "services" | "hide" | "hideOthers" | "showAll" | "quit" | "close" | "minimize" | "zoom" | "fullscreen" | "undo" | "redo" | "cut" | "copy" | "paste" | "selectAll";
     /** Submenu items, same shape, at most 4 levels. */
     items?: unknown[];
   }[];
