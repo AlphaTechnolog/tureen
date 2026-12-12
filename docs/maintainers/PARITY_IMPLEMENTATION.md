@@ -71,19 +71,24 @@ runtime features must be usable by any app.
 | Phase | Scope | Depends on | Status |
 |---|---|---|---|
 | P0 | Branch, worktree, CodeGraph, baseline build, this plan | — | done |
-| P1 | Process templates, binary output, signals, cwd, env | P0 | next |
-| P2 | Asset protocol with Range and PAL request headers | P0 | next |
-| P3 | Bundling, resources, `$EXEDIR`, program override | P1 | pending |
-| P4 | Persistent grants and close guard | P2 | pending |
-| P5 | Window chrome, state restore, start dragging | P4 | pending |
-| P6 | Menu parity, drag events, accent, open/reveal, detection | P5 | pending |
-| P7 | macOS distribution and migration mappings | P3, P6 | pending |
+| P1 | Process templates, binary output, signals, cwd, env | P0 | done |
+| P2 | Asset protocol with Range and PAL request headers | P0 | in progress |
+| P2b | Dev-only asset fallback for media on the Vite origin | P2 | pending |
+| P3a | Bundle manifest, resources, icon/plist, `$EXEDIR`, doctor | P1 | in progress |
+| P3b | Program candidates and the user program override | P3a | pending |
+| P4a | Persistent grants and drop grants | P2 | pending |
+| P4b | Cancellable window close guard | P4a | pending |
+| P5a | Window chrome and state restore | P4b | pending |
+| P5b | Custom-titlebar `startDragging` | P5a | pending |
+| P6a | Menu roles, item and submenu updates, event routing | P5b | pending |
+| P6b | Drag events, accent, open/reveal, Tauri detection | P6a | pending |
+| P7 | macOS distribution and migration mappings | P3b, P6b | pending |
 | P8 | Integration, regeneration, docs checks, review | all | pending |
 
-P1 and P2 can run in parallel: their primary files do not overlap. P3 starts
-after P1. P4 starts after P2. P5 starts after P4. P6 starts after P5. P7
-starts after P3 and P6. The orchestrator serializes `generate`, full builds
-and commits.
+P2 and P3a can run in parallel: their primary files do not overlap. P2b
+follows P2. P3b follows P3a. P4a follows P2; P4b follows P4a. P5a follows
+P4b; P5b follows P5a. P6a follows P5b; P6b follows P6a. P7 follows P3b and
+P6b. The orchestrator serializes `generate`, full builds and commits.
 
 ## P1 — Process command templates and I/O
 
@@ -245,6 +250,31 @@ Primary:
   socket.
 - CSP documentation says `media-src 'self'` and `img-src 'self'` must remain.
 
+## P2b — Dev-only asset fallback
+
+The macOS test in P2 established that a page on `http://127.0.0.1:<port>`
+can load `tureen://` images, but the WebView's media loader does not request
+`<video>` or `<audio>` across schemes. Production pages are on the app
+origin and work. Development preview needs a fallback.
+
+Design:
+
+- `tureen-dev-runtime` starts a loopback HTTP listener bound to
+  `127.0.0.1:0` with a random port. It serves `GET` and `HEAD`
+  `/__tureen/file?path=...` with the same Range, MIME and `fs:read` checks
+  as the scheme route. The listener exists only in the dev runtime;
+  production opens no socket.
+- The listener accepts only requests carrying a random per-session token in
+  a header or path prefix. A loopback port is reachable by any local
+  process, so the token is the authorization boundary in addition to
+  `fs:read`.
+- The injected dev bridge exposes the asset origin and token to the page.
+  `assetUrl(path)` returns the loopback URL in dev and the `tureen://app`
+  URL in production.
+- Allow the Vite origin in CORS and `Cross-Origin-Resource-Policy`.
+- Tests: dev asset route with Range, denied path, missing token; a
+  production build has no listener.
+
 ## P3 — Bundling, resources and program override
 
 ### Goal
@@ -296,7 +326,7 @@ Primary:
 - `runtime/src/core/app_dirs.cpp`, `app_dirs.h`
 - `runtime/src/modules/std_modules.h`, `std_modules.cpp`, `process_module.cpp`
 - `runtime/ops/process.json`, `runtime/ops/path.json`
-- `cli/src/build.cpp`, `cli/src/doctor.cpp`
+- `cli/src/build.cpp`, `cli/src/commands.cpp` (`doctor_main`)
 - `runtime/tests/test_modules.cpp`, `runtime/tests/cli/`
 - `specs/product/FEATURE_PARITY.md`
 - `docs/guides/configuration.md`, `docs/guides/packaging.md`,

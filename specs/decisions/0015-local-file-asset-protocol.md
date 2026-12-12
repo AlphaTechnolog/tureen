@@ -57,10 +57,13 @@ headers, but the exact API differs.
    supplies its own CSP must keep `'self'` for those directives.
 6. **Dev origin.** A page served from `http://127.0.0.1:<port>` may load a
    `tureen://` subresource or may not, depending on the WebView. Test it
-   before building a fallback. Any fallback is dev-only and backed by the
-   CLI control socket; production opens no listener.
-7. **No rangeless whole-file response above 16 MiB.** Require a Range
-   header or use a chunked response. Test the actual WebView behavior.
+   before building a fallback. Any fallback is dev-only: either a loopback
+   listener with a random port and a per-session token, or a Vite middleware
+   backed by the CLI control socket. Production opens no listener.
+7. **Bounded responses.** A rangeless response above 16 MiB is refused with
+   `416`. Any single `206` body is also capped at 16 MiB; `Content-Range`
+   and `Content-Length` name the slice that is sent, and the client asks for
+   the next slice.
 
 ## Consequences
 
