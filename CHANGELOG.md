@@ -129,6 +129,15 @@ once releases begin.
   checks and a JSON `summary`, build steps and download progress on
   stderr, and a live status view for `tureen dev` on a terminal
   (`--no-status` to turn it off).
+- macOS distribution: `tureen build --format dmg` (a UDZO image made with
+  `hdiutil`), `--codesign` for nested Mach-O files and nested `.app`/`.xpc`
+  bundles before the app with the hardened runtime and without `--deep`, and
+  `--notarize` through `notarytool` plus `stapler` for the zipped `.app` and
+  the DMG. `runtime/ci/macos.sh`, `release_outputs.sh`, `release_prepare.py`
+  and the release workflow collect `macos-arm64` or `macos-x64` artifacts.
+  Layout, signing-order and DMG tests run in `ctest`; signing with a real
+  Developer ID, notarization and Gatekeeper are **UNVERIFIED** without an
+  identity.
 - Tauri port support: `tureen migrate --report` (read-only inventory of
   commands, invoke calls, events, plugins, capabilities, imports and native
   Rust, each marked mapped, partial, manual or not implemented, with

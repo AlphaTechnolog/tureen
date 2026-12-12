@@ -137,9 +137,9 @@ reference machine (methodology in
 
 | OS | Format | Can be produced from any host? | Notes |
 |---|---|---|---|
-| macOS | `.app`, `.zip` | Yes (bundle layout is files) | Must be signed to run without warnings; ad-hoc signing for local testing |
-| macOS | `.dmg` | To be verified | Native tooling needs macOS; cross-host tools exist but need evaluation |
-| macOS | Signing + notarization | Needs Apple Developer credentials; feasibility from non-macOS hosts via open-source signers to be verified | Otherwise performed on a macOS worker |
+| macOS | `.app`, `.zip` | Yes (bundle layout is files) | `tureen build --format app` writes the zipped bundle; must be signed or ad-hoc signed to run on other machines |
+| macOS | `.dmg` | macOS host with `hdiutil` | `tureen build --format dmg` writes a UDZO image; creation, mount and checksum **VERIFIED** on macOS 27 arm64, app launch and reproducibility **UNVERIFIED** |
+| macOS | Signing + notarization | macOS host, a Developer ID and a notary keychain profile | `--codesign` signs nested targets first and the app last (hardened runtime, timestamp, no `--deep`); `--notarize` submits and staples. The tool contract is **VERIFIED** with a fake signer; real credentials, notarization and Gatekeeper are **UNVERIFIED** |
 | Windows | portable `.exe`, `.zip` | Yes | |
 | Windows | NSIS installer | Yes, if the NSIS compiler is available | |
 | Windows | MSI / MSIX | To be verified from non-Windows hosts | Otherwise performed on a Windows worker |
@@ -246,16 +246,21 @@ above:
   the store (downloading it if needed and recording it in `tureen.lock`),
   stages a private directory under `.tureen/build/`, runs `--sign-command`
   on the staged executable or `.app`, and writes an archive to `release/`.
-  The defaults are
-  `.tar.gz` for Linux, `.zip` for Windows, a zipped `.app` with
+  On macOS, `--codesign` and `--notarize` replace the generic hook. The
+  defaults are `.tar.gz` for Linux, `.zip` for Windows, a zipped `.app` with
   `Info.plist` for macOS. Archives have sorted entries, fixed owners and a
   fixed time (`SOURCE_DATE_EPOCH`, else 0), so the same inputs give the
-  same bytes. The staging directory is removed after a successful build.
-  The Windows and macOS layouts are produced on Linux but have not run on
-  those systems (**UNVERIFIED**). For installers, see below.
+  same bytes; a DMG is not reproducible because `hdiutil` adds metadata and
+  reads no epoch. The staging directory is removed after a successful build.
+  The Windows layout is produced on Linux and has not run there
+  (**UNVERIFIED**). The macOS bundle staging, the full store-to-app flow with
+  a throwaway origin and fake signer tools, and the DMG helpers are covered
+  by `test_modules`/local runs on macOS; the release workflow itself is
+  **UNVERIFIED** until it runs for a tag.
 - **Platforms.** Linux **VERIFIED**. The store and `tureen build` need
   OpenSSL 3 and zlib and are POSIX code; the Windows CLI returns
-  `E_UNSUPPORTED` for them. The generic runtime builds for Windows.
+  `E_UNSUPPORTED` for them. The generic runtime builds for Windows and
+  macOS; the CLI builds and packages on macOS with Apple clang.
 
 ### Building additional desktop formats
 
@@ -271,6 +276,7 @@ not the finished installer.
 | Linux x64/arm64 | `appimage` | `mksquashfs`, `readelf` and a trusted target-matched [type-2 runtime](https://github.com/AppImage/type2-runtime). Set `TUREEN_APPIMAGE_RUNTIME` to its absolute path. WebKitGTK 4.1 remains a system dependency. |
 | Windows | `nsis` | `makensis`. Per-user installer; creates a Start Menu shortcut. |
 | Windows x64 | `msi` | Python 3 and [wixl](https://wiki.gnome.org/msitools/). Per-machine installer. Requires a numeric three-part MSI version. |
+| macOS arm64/x64 | `dmg` | `hdiutil` on a macOS host. UDZO image of the staged `.app`; `--notarize` submits the image and staples it. |
 
 The AppImage packager uses the supplied runtime unchanged. Set
 `TUREEN_APPIMAGE_NOTICES` to the absolute path of its accompanying license
@@ -284,10 +290,21 @@ external installer tools is **UNVERIFIED**.
 formats without installing them on the host. Four extracted Linux apps
 passed the WebView self-test. The three Windows payloads matched the test
 fixture ([results](../../runtime/results/linux/packages.txt)). Native Windows
-installation and WebView2 execution are **UNVERIFIED**. A zipped macOS
-`.app` layout already exists; native launch, signing and notarization
-need a macOS worker. DMG, MSIX, Flatpak and mobile installer generation
-are **not implemented** by this command.
+installation and WebView2 execution are **UNVERIFIED**.
+
+**VERIFIED** on macOS 27 arm64: `test_modules` stages the `.app` layout with
+a fake runtime, checks the plist keys, notices and executable bits, signs
+Mach-O files and a nested `.app` through a fake signer in deepest-first
+order, and creates and mounts a UDZO DMG with `hdiutil`. A full
+`tureen build --format app` and `--format dmg` run with a throwaway origin
+and fake signer/notary tools (real `hdiutil`) produced the JSON fields, the
+zipped `.app`, a verified `.dmg`, and the expected failure codes
+([results](../../runtime/results/macos/p7a.txt)). Signing with a real
+Developer ID, notarization, stapling against Apple's service and Gatekeeper
+acceptance need credentials and are **UNVERIFIED**; the release workflow
+produces unsigned `macos-arm64` artifacts unless `MACOS_SIGN_IDENTITY` and
+`MACOS_NOTARY_PROFILE` are configured. App Store submission, MSIX, Flatpak
+and mobile installer generation are **not implemented** by this command.
 
 ## Acceptance criteria (Phase 5)
 

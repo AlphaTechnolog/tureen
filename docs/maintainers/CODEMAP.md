@@ -61,6 +61,7 @@ cheaper than opening whole files.
 | Symbol or file | Use it for |
 |---|---|
 | `cli/src/build.cpp` | `.app` staging, Info.plist, asset pack, archive |
+| `cli/src/macos_build.h` | macOS app layout, Mach-O signing order, DMG creation and notarization |
 | `cli/src/migrate.cpp` | Tauri/Electron migration report and manifest mapping |
 | `cli/src/migrate_tauri.cpp` | Rust source scan, plugin table, capability mapping |
 | `cli/shims/tauri/src/window.ts` | Window API shim; no-op list lives here |

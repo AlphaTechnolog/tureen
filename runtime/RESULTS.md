@@ -162,6 +162,7 @@ These runs use a hosted runner, not a Windows desktop or a user device.
 | Binary size, arm64 release (unstripped / stripped) | See the table below | **VERIFIED** (hosted runner) | [sizes.txt](results/macos/sizes.txt) |
 | Phase 6 services in the Cocoa PAL (`src/pal/macos/pal_cocoa_modules.mm`) | `test_pal_cocoa` drives the real AppKit objects: 12 of 12 cases pass (window hide and show with `orderOut:` and `orderFront:`; clipboard text, HTML and PNG; `shell.open` refusals; notifications without a bundle; menu bar and key equivalents; popup menus; message sheets; file panel set-up, cancel and confirm; dialogs that fail when their window closes; file drops; status item tray; `http.fetch` status, headers, no redirect following, `maxBytes`, timeout, POST body, no cookies, cancel) | **VERIFIED** (hosted runner) | [pal-cocoa.txt](results/macos/pal-cocoa.txt) |
 | Phase 6 module tests with the fake PAL | `test_modules`: 20 of 20 cases pass, including the dialog, clipboard, shell, notification, menu, tray, drag and drop and `http.fetch` cases | **VERIFIED** (hosted runner) | [modules.txt](results/macos/modules.txt) |
+| P7a `.app` staging, signing order and DMG | `test_modules` stages a fake-runtime `.app` (layout, icon, plist keys, notices, `0755`), signs Mach-O files and a nested `.app` through a fake signer in deepest-first order with hardened-runtime flags and no `--deep`, rejects a failing signer and a tool without `status: Accepted`, and creates, verifies and mounts a UDZO `.dmg`. A full `tureen build --format app`/`dmg` run with a throwaway origin and fake signer tools (real `hdiutil`) produced the JSON fields, the app zip and a verified DMG, and rejected failing codesign and notarytool paths. `ctest` passes 42 of 42 | **VERIFIED** on this Mac (macOS 27.0.1 arm64) for staging, the build flow with fake signers and DMG creation; Developer ID signing, notarization, stapling and Gatekeeper acceptance **UNVERIFIED** (0 code-signing identities) | [p7a.txt](results/macos/p7a.txt) |
 | Phase 6 services with a user | Keys typed into a WKWebView window, choosing a file in the panel (the panel runs out of process and the test ends its sheet), drops from Finder, notifications from an `.app` bundle and their clicks, a user click on the status item, `http.fetch` to remote hosts: not run | **UNVERIFIED** | — |
 | `updater` | Slots, trial start and rollback, and the module with OpenSSL from Homebrew | **VERIFIED** (hosted runner) | [Updater on Windows and macOS](#updater-on-windows-and-macos) |
 | Single-instance forwarding | Not available on macOS | **not implemented** | [Phase 6](#phase-6) |
@@ -357,8 +358,10 @@ hosted runner when the CLI is built with `-DTUREEN_WIN_STORE=ON`
 ([Windows dev loop](#windows-dev-loop)); without it they return
 `E_UNSUPPORTED` (exit 4). The Windows `.zip` built on Windows has been
 extracted and its executable run with `--version`; the packaged app was
-not started with its WebView there (**UNVERIFIED**). macOS `.app` layouts
-have not run on macOS (**UNVERIFIED**).
+not started with its WebView there (**UNVERIFIED**). The macOS `.app`
+staging helper, signing order (fake signer) and DMG creation are
+**VERIFIED** on macOS in [P7a](#macos); launching that bundle and
+Gatekeeper are **UNVERIFIED**.
 
 ## Phase 6
 

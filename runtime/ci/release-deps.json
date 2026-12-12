@@ -1,6 +1,6 @@
 {
-  "zstd": {"version": "1.5.7", "license": "BSD-3-Clause", "for": ["runtime", "app", "linux-cli"]},
-  "BLAKE3": {"version": "1.8.9", "license": "CC0-1.0", "for": ["linux-cli", "linux-full"]},
+  "zstd": {"version": "1.5.7", "license": "BSD-3-Clause", "for": ["runtime", "app", "linux-cli", "macos-cli"]},
+  "BLAKE3": {"version": "1.8.9", "license": "CC0-1.0", "for": ["linux-cli", "linux-full", "macos-cli"]},
   "Microsoft.Web.WebView2": {"versionEnv": "WV2_VERSION", "for": ["windows-runtime", "windows-app"]},
   "libcrypto": {"pkgConfig": "libcrypto", "for": ["linux-cli", "linux-full"]},
   "libssl": {"pkgConfig": "libssl", "for": ["linux-cli"]},

@@ -30,6 +30,7 @@
 // Bundle staging is header-only so this test shares it with `tureen build`
 // without linking the CLI's distribution library (no CMake target change).
 #include "../../cli/src/bundle.h"
+#include "../../cli/src/macos_build.h"
 
 using namespace tureen;
 namespace fsys = std::filesystem;
@@ -3068,5 +3069,273 @@ TEST(bundle_staging) {
   fsys::remove_all(fsys::u8path(stage), ignored);
   fsys::remove_all(fsys::u8path(flat), ignored);
 }
+
+// P7a: stage a complete .app through the production helper with a fake
+// runtime artifact. The layout, plist keys, notices and modes are the same
+// ones `tureen build --format app` writes.
+TEST(macos_app_staging) {
+  const std::string project = temp_dir(), stage = temp_dir();
+  CHECK(!project.empty() && !stage.empty());
+  if (project.empty() || stage.empty()) return;
+  const fsys::path root = fsys::u8path(project);
+  auto put = [&](const std::string &rel, const std::string &text) {
+    fsys::path p = root / fsys::u8path(rel);
+    std::error_code ec;
+    fsys::create_directories(p.parent_path(), ec);
+    write_file(p.u8string(), text);
+  };
+  put("bin/ffmpeg", "#!/bin/sh\n");
+  put("assets/models/a.json", "{}");
+  put("icons/icon.icns", "icns");
+  put("fake-runtime", "fake runtime bytes");
+  std::string error;
+  auto m = parse_manifest(R"({
+    "app": {"id": "dev.tureen.tests.macos", "name": "Bundle/Test", "version": "1.2.3"},
+    "bundle": {
+      "externalBin": ["bin/ffmpeg"],
+      "resources": ["assets"],
+      "icon": "icons/icon.icns",
+      "copyright": "Copyright 2026 Tureen",
+      "macos": {"minimumSystemVersion": "13.0", "category": "public.app-category.video"}
+    }
+  })", error);
+  CHECK(m.has_value());
+  if (!m) {
+    std::error_code ignored;
+    fsys::remove_all(root, ignored);
+    fsys::remove_all(fsys::u8path(stage), ignored);
+    return;
+  }
+  const auto layout = cli::macos_build::app_layout(*m, "bundle-test");
+  CHECK_EQ(layout.top, std::string("Bundle-Test.app"));  // '/' is not a path separator in a name
+  CHECK_EQ(layout.exe_rel, std::string("Bundle-Test.app/Contents/MacOS/bundle-test"));
+  CHECK_EQ(layout.pack_rel, std::string("Bundle-Test.app/Contents/Resources/bundle-test.tpak"));
+  cli::Error staging;
+  const std::string runtime = (root / "fake-runtime").u8string();
+  bool staged = cli::macos_build::stage_app(*m, project, stage, layout, runtime, "PACK", "NOTICES", staging);
+  if (!staged) std::printf("  staging: %s\n", staging.message.c_str());
+  CHECK(staged);
+  const fsys::path app = fsys::u8path(stage) / fsys::u8path(layout.top);
+  const auto file = [&](const char *rel) { return (app / rel).u8string(); };
+  CHECK(fsys::is_regular_file(file("Contents/MacOS/bundle-test")));
+  CHECK(fsys::is_regular_file(file("Contents/MacOS/ffmpeg")));
+  CHECK(fsys::is_regular_file(file("Contents/Resources/assets/models/a.json")));
+  CHECK(fsys::is_regular_file(file("Contents/Resources/icon.icns")));
+  CHECK(fsys::is_regular_file(file("Contents/Resources/THIRD_PARTY_NOTICES.txt")));
+  CHECK_EQ(read_text(file("Contents/MacOS/bundle-test")), std::string("fake runtime bytes"));
+  CHECK_EQ(read_text(file("Contents/Resources/bundle-test.tpak")), std::string("PACK"));
+  CHECK_EQ(read_text(file("Contents/Resources/THIRD_PARTY_NOTICES.txt")), std::string("NOTICES"));
+  const std::string plist = read_text(file("Contents/Info.plist"));
+  CHECK(contains(plist, "<key>CFBundleExecutable</key><string>bundle-test</string>"));
+  CHECK(contains(plist, "<key>CFBundleIdentifier</key><string>dev.tureen.tests.macos</string>"));
+  CHECK(contains(plist, "<key>CFBundleDisplayName</key><string>Bundle/Test</string>"));
+  CHECK(contains(plist, "<key>CFBundleIconFile</key><string>icon.icns</string>"));
+  CHECK(contains(plist, "<key>LSMinimumSystemVersion</key><string>13.0</string>"));
+  CHECK(contains(plist, "<key>LSApplicationCategoryType</key><string>public.app-category.video</string>"));
+  CHECK(contains(plist, "<key>NSHumanReadableCopyright</key><string>Copyright 2026 Tureen</string>"));
+#if !defined(_WIN32)
+  struct stat sb {};
+  CHECK(::stat(file("Contents/MacOS/bundle-test").c_str(), &sb) == 0);
+  CHECK_EQ(static_cast<unsigned>(sb.st_mode & 0777), 0755u);
+  CHECK(::stat(file("Contents/MacOS/ffmpeg").c_str(), &sb) == 0);
+  CHECK_EQ(static_cast<unsigned>(sb.st_mode & 0777), 0755u);
+#endif
+  // A missing bundle entry surfaces as E_BUNDLE through the same helper.
+  auto missing = parse_manifest(R"({"bundle":{"externalBin":["bin/missing"]}})", error);
+  CHECK(missing.has_value());
+  if (missing) {
+    const std::string missing_stage = temp_dir();
+    cli::Error bad;
+    CHECK(!cli::macos_build::stage_app(*missing, project, missing_stage, layout, runtime, "PACK", "", bad));
+    CHECK_EQ(bad.code, std::string("E_BUNDLE"));
+    std::error_code remove_ec;
+    fsys::remove_all(fsys::u8path(missing_stage), remove_ec);
+  }
+  std::error_code ignored;
+  fsys::remove_all(root, ignored);
+  fsys::remove_all(fsys::u8path(stage), ignored);
+}
+
+#if !defined(_WIN32)
+// P7a: sign every nested Mach-O and nested bundle deepest first, then the
+// app, never with --deep. A failing signer must not report success.
+TEST(macos_codesign_order) {
+  const std::string app = temp_dir(), fake = temp_dir(), outside = temp_dir();
+  CHECK(!app.empty() && !fake.empty() && !outside.empty());
+  if (app.empty() || fake.empty() || outside.empty()) return;
+  auto put = [&](const std::string &rel, const std::string &text) {
+    fsys::path p = fsys::u8path(app) / fsys::u8path(rel);
+    std::error_code ec;
+    fsys::create_directories(p.parent_path(), ec);
+    write_file(p.u8string(), text);
+  };
+  const std::string macho = std::string("\xCF\xFA\xED\xFE\x07\x00\x00\x01", 8) + std::string(64, '\0');
+  put("Contents/MacOS/app", macho);
+  put("Contents/MacOS/helper", macho);
+  put("Contents/Frameworks/libx.dylib", macho);
+  put("Contents/Frameworks/Helper.app/Contents/MacOS/helper", macho);
+  put("Contents/Resources/data.txt", "not Mach-O");
+  write_file((fsys::u8path(outside) / "linked").u8string(), macho);
+  std::error_code ec;
+  fsys::create_symlink(fsys::u8path(outside) / "linked", fsys::u8path(app) / "Contents/MacOS/link", ec);
+  const auto targets = cli::macos_build::sign_targets(app);
+  CHECK_EQ(targets.size(), 5u);  // 4 Mach-O files + the nested Helper.app
+  bool nested_bundle = false;
+  for (const auto &t : targets) nested_bundle = nested_bundle || t.rel == "Contents/Frameworks/Helper.app";
+  CHECK(nested_bundle);
+  const std::string log = fake + "/order.log";
+  write_file(fake + "/codesign", "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + log + "'\nexit 0\n");
+  CHECK(::chmod((fake + "/codesign").c_str(), 0755) == 0);
+  const std::string old_path = env_utf8("PATH");
+  CHECK(setenv("PATH", (fake + ":" + old_path).c_str(), 1) == 0);
+  int binaries = 0, bundles = 0;
+  std::string error;
+  bool signed_ok = cli::macos_build::codesign_app(app, "Developer ID Test", binaries, bundles, error);
+  CHECK(setenv("PATH", old_path.c_str(), 1) == 0);
+  if (!signed_ok) std::printf("  codesign: %s\n", error.c_str());
+  CHECK(signed_ok);
+  CHECK_EQ(binaries, 4);
+  CHECK_EQ(bundles, 1);
+  const std::string order = read_text(log);
+  std::vector<std::string> lines;
+  for (size_t at = 0; at < order.size();) {
+    size_t end = order.find('\n', at);
+    if (end == std::string::npos) end = order.size();
+    if (end > at) lines.push_back(order.substr(at, end - at));
+    at = end + 1;
+  }
+  CHECK_EQ(lines.size(), 6u);
+  for (const auto &line : lines) {
+    CHECK(contains(line, "--force --options runtime --timestamp --sign Developer ID Test "));
+    CHECK(!contains(line, "--deep"));
+  }
+  if (lines.size() == 6) {
+    CHECK(contains(lines[0], "Helper.app/Contents/MacOS/helper"));
+    CHECK(contains(lines[1], "Contents/Frameworks/Helper.app"));
+    CHECK(contains(lines[5], app));
+  }
+  CHECK(!contains(order, "linked"));  // a symbolic link is not followed
+  // A signer failure is E_SIGN_FAILED and signs nothing further.
+  write_file(fake + "/codesign", "#!/bin/sh\nexit 5\n");
+  CHECK(::chmod((fake + "/codesign").c_str(), 0755) == 0);
+  CHECK(setenv("PATH", (fake + ":" + old_path).c_str(), 1) == 0);
+  error.clear();
+  CHECK(!cli::macos_build::codesign_app(app, "Developer ID Test", binaries, bundles, error));
+  CHECK(setenv("PATH", old_path.c_str(), 1) == 0);
+  CHECK(contains(error, "exit 5"));
+  std::error_code ignored;
+  fsys::remove_all(fsys::u8path(app), ignored);
+  fsys::remove_all(fsys::u8path(fake), ignored);
+  fsys::remove_all(fsys::u8path(outside), ignored);
+}
+
+// P7a: notarytool must report "status: Accepted"; stapling validates. A tool
+// that exits 0 without a decision or is missing cannot silently pass.
+TEST(macos_notarize_tools) {
+  const std::string fake = temp_dir();
+  CHECK(!fake.empty());
+  if (fake.empty()) return;
+  const std::string log = fake + "/xcrun.log";
+  write_file(fake + "/xcrun",
+             "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + log + "'\n"
+             "if [ \"$1\" = notarytool ]; then echo 'status: Accepted'; exit 0; fi\n"
+             "if [ \"$1\" = stapler ]; then echo 'ok'; exit 0; fi\n"
+             "exit 2\n");
+  CHECK(::chmod((fake + "/xcrun").c_str(), 0755) == 0);
+  const std::string old_path = env_utf8("PATH");
+  CHECK(setenv("PATH", (fake + ":" + old_path).c_str(), 1) == 0);
+  std::string error;
+  CHECK(cli::macos_build::notarize("/tmp/p7a.zip", "tureen-test", error));
+  CHECK(cli::macos_build::staple("/tmp/P7a.app", error));
+  CHECK(setenv("PATH", old_path.c_str(), 1) == 0);
+  const std::string calls = read_text(log);
+  CHECK(contains(calls, "notarytool submit /tmp/p7a.zip --wait --keychain-profile tureen-test"));
+  CHECK(contains(calls, "stapler staple /tmp/P7a.app"));
+  CHECK(contains(calls, "stapler validate /tmp/P7a.app"));
+  // Exit 0 with an Invalid status is not a notarization.
+  write_file(fake + "/xcrun", "#!/bin/sh\nif [ \"$1\" = notarytool ]; then echo 'status: Invalid'; exit 0; fi\nexit 0\n");
+  CHECK(::chmod((fake + "/xcrun").c_str(), 0755) == 0);
+  CHECK(setenv("PATH", (fake + ":" + old_path).c_str(), 1) == 0);
+  error.clear();
+  CHECK(!cli::macos_build::notarize("/tmp/p7a.zip", "tureen-test", error));
+  CHECK(contains(error, "status: Accepted"));
+  // A rejected submission is an error.
+  write_file(fake + "/xcrun", "#!/bin/sh\nexit 1\n");
+  CHECK(::chmod((fake + "/xcrun").c_str(), 0755) == 0);
+  CHECK(setenv("PATH", (fake + ":" + old_path).c_str(), 1) == 0);
+  error.clear();
+  CHECK(!cli::macos_build::notarize("/tmp/p7a.zip", "tureen-test", error));
+  CHECK(contains(error, "notarization failed"));
+  // A missing xcrun is reported, not ignored.
+  CHECK(setenv("PATH", "/nonexistent", 1) == 0);
+  error.clear();
+  CHECK(!cli::macos_build::notarize("/tmp/p7a.zip", "tureen-test", error));
+  CHECK(contains(error, "xcrun is not available"));
+  CHECK(setenv("PATH", old_path.c_str(), 1) == 0);
+  std::error_code ignored;
+  fsys::remove_all(fsys::u8path(fake), ignored);
+}
+
+// P7a: the `signing` object in `tureen build --json` names the steps that
+// ran and omits the others.
+TEST(macos_signing_report) {
+  const std::string full = json::write(
+      cli::macos_build::signing_report(true, "Developer ID Test", 4, 1, false, true, "tureen-notary"));
+  CHECK(contains(full, "\"codesign\":\"Developer ID Test\""));
+  CHECK(contains(full, "\"binaries\":4"));
+  CHECK(contains(full, "\"nestedBundles\":1"));
+  CHECK(contains(full, "\"notarized\":true"));
+  CHECK(contains(full, "\"profile\":\"tureen-notary\""));
+  CHECK(contains(full, "\"stapled\":true"));
+  CHECK(!contains(full, "signCommand"));
+  const std::string hook = json::write(cli::macos_build::signing_report(false, "", 0, 0, true, false, ""));
+  CHECK(contains(hook, "\"signCommand\":true"));
+  CHECK(!contains(hook, "codesign"));
+  CHECK(!contains(hook, "notarized"));
+  CHECK(!contains(hook, "binaries"));
+}
+
+#if defined(__APPLE__)
+// P7a: a real hdiutil DMG from a staged .app. The image must verify, carry the
+// volume name and contain the app. Skipped where hdiutil is missing.
+TEST(macos_dmg) {
+  if (::access("/usr/bin/hdiutil", X_OK) != 0) {
+    std::printf("  macos_dmg: skipped, no /usr/bin/hdiutil\n");
+    return;
+  }
+  const std::string work = temp_dir();
+  CHECK(!work.empty());
+  if (work.empty()) return;
+  const std::string app = work + "/P7a Test.app";
+  std::error_code ec;
+  fsys::create_directories(fsys::u8path(app) / "Contents/MacOS", ec);
+  write_file(app + "/Contents/MacOS/p7a", "payload");
+  const std::string dmg = work + "/p7a.dmg";
+  std::string error;
+  bool made = cli::macos_build::make_dmg(app, "P7a Test", dmg, error);
+  if (!made) std::printf("  dmg: %s\n", error.c_str());
+  CHECK(made);
+  CHECK(fsys::is_regular_file(dmg));
+  const std::string bytes = read_text(dmg);
+  CHECK(bytes.size() > 512);
+  CHECK(bytes.substr(bytes.size() > 512 ? bytes.size() - 512 : 0).find("koly") != std::string::npos);
+  CHECK(std::system(("hdiutil verify \"" + dmg + "\" >/dev/null 2>&1").c_str()) == 0);
+  const std::string mount = work + "/mount";
+  fsys::create_directories(mount, ec);
+  const std::string inspect = "hdiutil attach -nobrowse -readonly -mountpoint \"" + mount + "\" \"" + dmg +
+                              "\" >/dev/null 2>&1 && test -f \"" + mount +
+                              "/P7a Test.app/Contents/MacOS/p7a\"; rc=$?; hdiutil detach \"" + mount +
+                              "\" >/dev/null 2>&1; exit $rc";
+  CHECK(std::system(inspect.c_str()) == 0);
+  error.clear();
+  CHECK(!cli::macos_build::make_dmg(app + "/missing", "P7a Test", work + "/missing.dmg", error));
+  error.clear();
+  CHECK(!cli::macos_build::make_dmg(app, "P7a Test", work + "/no-extension", error));
+  CHECK(contains(error, ".dmg"));
+  std::error_code ignored;
+  fsys::remove_all(fsys::u8path(work), ignored);
+}
+#endif
+#endif
 
 TEST_MAIN

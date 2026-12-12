@@ -1,7 +1,7 @@
-# Package an app on Linux
+# Package an app
 
-Use a distribution-enabled Linux CLI with the public key for your signed
-runtime origin pinned at build time. You need a release runtime matching
+On Linux, use a distribution-enabled Linux CLI with the public key for your
+signed runtime origin pinned at build time. You need a release runtime matching
 the version, target and profile; the dev binary is not a substitute.
 From the project root, set `TUREEN_RELEASE_ORIGIN` to your signed origin
 directory or HTTPS URL, then run:
@@ -23,12 +23,78 @@ places the pack next to the release executable. The default output directory
 is `release/`. Extract the Linux archive and launch the executable
 alongside its matching `.tpak`.
 
-Linux output is a tar.gz; the other layouts are a Windows zip and a
-zipped macOS app. Native execution of those layouts is **UNVERIFIED**
-in the [packaging results](../../runtime/RESULTS.md#phase-5). Signing the
-runtime manifest is distinct from OS package signing.
+The Linux output is a tar.gz; Windows produces a zip. Native execution of
+those layouts is **UNVERIFIED** in the [packaging results](../../runtime/RESULTS.md#phase-5).
+Signing the runtime manifest is distinct from OS package signing.
 Maintainers producing the signed runtime origin follow
 [releasing](releasing.md).
+
+## macOS app and DMG
+
+On macOS, `tureen build --format app` (the default) produces a zipped `.app`
+and `tureen build --format dmg` produces a compressed UDZO disk image with
+`hdiutil create -volname <name> -srcfolder <app> -ov -format UDZO`. DMG
+creation needs a macOS build host; elsewhere `--format dmg` returns
+`E_UNSUPPORTED`. `--json` reports the final `format` (`app` or `dmg`), the
+`artifact` path, `bytes` and `blake3`.
+
+Both formats stage the same layout:
+
+- `Contents/MacOS` holds the runtime and every `bundle.externalBin` entry.
+- `Contents/Resources` holds the asset pack, the `.icns`, the declared
+  resources and `THIRD_PARTY_NOTICES.txt`.
+- `Contents/Info.plist` carries the bundle identifier, display name, version,
+  icon, minimum system version, category and copyright.
+
+The `.dmg` is not bit-for-bit reproducible: `hdiutil` does not take
+`SOURCE_DATE_EPOCH` and writes its own metadata. The zipped `.app` uses the
+same deterministic archive code as the other formats; signed bytes still
+depend on `codesign` and its timestamp.
+
+### Code signing
+
+`--codesign <identity>` signs the staged `.app` before it is zipped or put in
+the DMG. It signs every Mach-O file and every nested `.app`/`.xpc` bundle
+inside the app, deepest first (`Contents/MacOS`, `Contents/Frameworks`,
+frameworks, dylibs, helpers), then the app bundle itself. Every invocation uses
+`codesign --force --options runtime --timestamp --sign <identity>`, which
+enables the hardened runtime. `--deep` is never used. Any failure returns
+`E_SIGN_FAILED` and no artifact is written; a partly signed staging directory
+is removed.
+
+`--sign-command <cmd>` remains the generic post-stage hook for Linux, Windows
+and worker builds. It is mutually exclusive with `--codesign`.
+
+### Notarization
+
+`--notarize <keychain-profile>` needs `--codesign <identity>` and a profile
+created with `xcrun notarytool store-credentials`. It supports `app` and `dmg`
+only:
+
+- `app`: the CLI zips the signed `.app`, submits that zip with `xcrun
+  notarytool submit --wait --keychain-profile <profile>`, staples the staged
+  `.app` with `xcrun stapler staple`, validates the ticket, then rebuilds the
+  zip. The shipped zip therefore contains the stapled app.
+- `dmg`: the CLI creates the DMG, submits it, then staples and validates the
+  DMG itself.
+
+A missing `xcrun`, a missing or invalid credential, a rejected submission or
+a failed staple returns `E_UNSUPPORTED` or `E_SIGN_FAILED`; the CLI never
+reports success without `status: Accepted` and a validated ticket.
+
+**Evidence.** `--format dmg` creation, the nested-binary signing order with a
+fake signer, the plist/layout checks and the notarization tool contract are
+**VERIFIED** on macOS 27 arm64 by `test_modules`. A full `tureen build
+--format app`/`dmg` run with a throwaway origin and fake `codesign`/`xcrun`
+tools (real `hdiutil`) produced the app zip and a verified DMG, and returned
+`E_SIGN_FAILED` for a failing signer, a failing notarytool and a missing
+`status: Accepted`. Signing with a real Developer ID, submission to Apple's
+notary service and Gatekeeper acceptance are **UNVERIFIED**: this machine
+has no code-signing identity (`security find-identity -v -p codesigning`
+returns 0), and `codesign --timestamp` additionally needs network access to
+Apple. A Developer ID Application certificate and a notary keychain profile
+are required for that evidence; an unsigned build is not expected to pass
+Gatekeeper.
 
 ## Bundle executables and resources
 

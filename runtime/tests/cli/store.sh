@@ -61,6 +61,19 @@ for fmt in nsis msi; do
 done
 [ "$(code "$T" build --project "$dir/app" --format msi --json)" = 4 ] || fail "unsupported format"
 [ "$(code "$T" build --project "$dir/app" --target plan9-x64 --json)" = 2 ] || fail "unknown target"
+# macOS distribution flags are explicit; failures never reach the store.
+[ "$(code "$T" build --project "$dir/app" --target linux-x64 --format dmg --offline --json)" = 4 ] ||
+  fail "dmg on a Linux target"
+grep -q '"code":"E_UNSUPPORTED"' "$dir/out" || fail "dmg E_UNSUPPORTED"
+[ "$(code "$T" build --project "$dir/app" --target linux-x64 --codesign DeveloperID --offline --json)" = 4 ] ||
+  fail "codesign on a Linux target"
+[ "$(code "$T" build --project "$dir/app" --target macos-arm64 --notarize profile --offline --json)" = 2 ] ||
+  fail "notarize without codesign"
+grep -q '"code":"E_USAGE"' "$dir/out" || fail "notarize E_USAGE"
+[ "$(code "$T" build --project "$dir/app" --target macos-arm64 --codesign X --sign-command true --offline --json)" = 2 ] ||
+  fail "codesign with sign-command"
+[ "$(code "$T" build --project "$dir/app" --target macos-arm64 --format dmg --offline --json)" != 2 ] ||
+  fail "dmg target parsed as a usage error"
 echo '{"lockfileVersion": 7}' >"$dir/app/tureen.lock"
 [ "$(code "$T" build --project "$dir/app" --offline --json)" = 3 ] || fail "invalid lockfile"
 rm "$dir/app/tureen.lock"

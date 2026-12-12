@@ -258,8 +258,12 @@ use that origin.
 
 ### E_SIGN_FAILED
 
-Exit 1. The `--sign-command` of `tureen build` failed or left a symbolic
-link in the staged app.
+Exit 1. A signing or notarization step of `tureen build` failed: the
+`--sign-command` exited non-zero or left a symbolic link in the staged app;
+`--codesign` failed on a nested Mach-O file, a nested `.app`/`.xpc` bundle or
+the app; `notarytool` did not report `status: Accepted`; or `stapler` could
+not staple or validate the ticket. No signed artifact is written. A missing
+tool or platform returns `E_UNSUPPORTED` instead.
 
 ### E_STALE_REF
 

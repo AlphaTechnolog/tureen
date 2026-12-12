@@ -480,6 +480,10 @@ if(TUREEN_CLI AND TUREEN_TESTS)
   set_tests_properties(cli_list PROPERTIES PASS_REGULAR_EXPRESSION "\"permission\":\"window:close\".*\"effect\":\"deny\"")
   add_test(NAME cli_version COMMAND tureen version --json)
   set_tests_properties(cli_version PROPERTIES PASS_REGULAR_EXPRESSION "\"version\":\"0\\.6\\.0\"")
+  if(TUREEN_DIST)
+    add_test(NAME cli_build_help COMMAND tureen build --help)
+    set_tests_properties(cli_build_help PROPERTIES PASS_REGULAR_EXPRESSION "--notarize <profile>")
+  endif()
   # Human and machine output (specs/product/DEVELOPER_EXPERIENCE.md#human-output).
   add_test(NAME cli_help_json COMMAND tureen help --json)
   set_tests_properties(cli_help_json PROPERTIES PASS_REGULAR_EXPRESSION
