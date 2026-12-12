@@ -55,11 +55,21 @@ headers, but the exact API differs.
 5. **CSP.** The default CSP keeps `media-src 'self'` and `img-src 'self'`
    (plus `blob:`), so the route works without a custom CSP. An app that
    supplies its own CSP must keep `'self'` for those directives.
-6. **Dev origin.** A page served from `http://127.0.0.1:<port>` may load a
-   `tureen://` subresource or may not, depending on the WebView. Test it
-   before building a fallback. Any fallback is dev-only: either a loopback
-   listener with a random port and a per-session token, or a Vite middleware
-   backed by the CLI control socket. Production opens no listener.
+6. **Dev origin.** On macOS 27 a page served from
+   `http://127.0.0.1:<port>` loads `tureen://` images and `<video>`/`<audio>`
+   subresources, and the media loader sends `Range` from the first request
+   (**VERIFIED** in
+   [test_pal_cocoa](../../runtime/tests/test_pal_cocoa.mm)). GTK and WebView2
+   are **UNVERIFIED**, so the fallback is a dev-only listener
+   in `tureen-dev-runtime`, bound to `127.0.0.1:0`. It serves
+   `/<session-token>/__tureen/file?path=...`, where the token is 128 random
+   bits per dev session. A request without the token gets 403; the same
+   `fs:read`, symlink, Range and 16 MiB rules as the scheme route still
+   apply. The runtime injects the origin and token into the dev page, and
+   `assetUrl(path)` uses the loopback URL only when both globals are
+   present. CORS allows the configured `TUREEN_DEV_URL` origin and responses
+   carry `Cross-Origin-Resource-Policy: cross-origin`. Production opens no
+   listener.
 7. **Bounded responses.** A rangeless response above 16 MiB is refused with
    `416`. Any single `206` body is also capped at 16 MiB; `Content-Range`
    and `Content-Length` name the slice that is sent, and the client asks for
@@ -76,5 +86,11 @@ headers, but the exact API differs.
   breaks apps and shims.
 - The asset protocol is not a new permission. It is `fs:read` plus the
   existing scope engine, which keeps one authorization path.
+- The dev loopback listener is the only socket in the asset design. It is
+  limited to `tureen-dev-runtime`, requires the per-session token in addition
+  to `fs:read`, and is never linked into the release runtime or a
+  `tureen build` artifact. The token is visible to the dev page (which
+  already has the app's authority) and is kept out of logs and error
+  messages.
 - Windows and GTK need their own header and file-serving checks; a missing
   implementation returns `E_UNSUPPORTED`, not an unscoped response.

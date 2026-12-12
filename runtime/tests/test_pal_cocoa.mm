@@ -213,7 +213,8 @@ struct Server {
     if (path == "/page")
       return reply(200, "Content-Type: text/html\r\n",
                    "<!doctype html><title>dev origin</title>"
-                   "<img src=\"tureen://app/devprobe.png\">");
+                   "<img src=\"tureen://app/devprobe.png\">"
+                   "<video src=\"tureen://app/mediaprobe.mp4\" autoplay muted playsinline></video>");
     if (path == "/moved") return reply(302, "Location: /data\r\n", "");
     if (path == "/big") return reply(200, "", std::string(5000, 'x'));
     if (path == "/cookie") return reply(200, "Set-Cookie: session=secret; Path=/\r\n", "set");
@@ -774,6 +775,21 @@ TEST(dev_origin_asset_subresource) {
       10);
   std::printf("  dev-origin tureen:// subresource: %s\n", got ? "requested" : "blocked");
   CHECK(got);
+  // The media loader must reach the scheme handler too, and with Range: the
+  // dev page is cross-origin to tureen://app, which is what decides whether
+  // `tureen dev` needs a loopback fallback.
+  bool media = spin(
+      [] {
+        for (const auto &r : g_scheme_ranges)
+          if (r.first.find("mediaprobe") != std::string::npos) return true;
+        return false;
+      },
+      10);
+  std::string media_range = "<none>";
+  for (const auto &r : g_scheme_ranges)
+    if (r.first.find("mediaprobe") != std::string::npos && !r.second.empty()) media_range = r.second;
+  std::printf("  dev-origin tureen:// media: %s (range %s)\n", media ? "requested" : "blocked", media_range.c_str());
+  CHECK(media);
   if (w) tureen_pal_window_close(w);
   settle(0.3);
   [g_w->win makeKeyAndOrderFront:nil];

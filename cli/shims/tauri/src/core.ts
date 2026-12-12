@@ -2,7 +2,7 @@
 // @map invoke mapped - Same call: dispatches app commands to tureen-shim/commands.ts (TypeScript ports) or to native operations named by --stubs; plugin:* commands reject.
 // @map Channel partial - Local object with onmessage; a native operation cannot write to it, use events.
 // @map isTauri mapped - Returns true inside a Tureen window.
-// @map convertFileSrc mapped - Returns assetUrl(path), which the runtime serves from tureen://app/__tureen/file (or https://tureen.localhost on Windows) with Range support.
+// @map convertFileSrc mapped - Returns assetUrl(path), which the runtime serves from tureen://app/__tureen/file (or https://tureen.localhost on Windows, or the loopback dev asset origin in `tureen dev`) with Range support.
 // @map transformCallback not-implemented - Internal Tauri IPC helper with no equivalent.
 // @map addPluginListener not-implemented - Mobile plugin events are not implemented.
 // @map Resource partial - Local class; close() only forgets the id.

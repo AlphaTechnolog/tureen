@@ -92,12 +92,27 @@ same route.
 - The default CSP keeps `media-src 'self' blob:` and
   `img-src 'self' data: blob:`, which cover the route. An app that replaces
   the CSP must keep `'self'` for those directives.
-- In development the page is at `http://127.0.0.1:<port>`. The macOS
-  WebView requests `tureen://` images from that origin, but its media loader
-  does not request `<video>` or `<audio>` across schemes. Production pages
-  are on the app origin, where the media loader sends Range requests
-  (**VERIFIED** in [test_pal_cocoa](../../runtime/tests/test_pal_cocoa.mm)).
-  No production listener is opened for the asset route.
+- In development the page is at `http://127.0.0.1:<port>`. On macOS 27 the
+  WKWebView loads `tureen://` images, `<video>` and `<audio>` subresources
+  from that origin, and the media loader sends `Range` from the first request
+  (**VERIFIED** in
+  [test_pal_cocoa](../../runtime/tests/test_pal_cocoa.mm)). GTK and WebView2
+  are **UNVERIFIED**. Production pages are on the app origin, where the
+  media loader sends Range requests.
+- When `tureen dev` sets `TUREEN_DEV_URL`, `tureen-dev-runtime` also starts
+  a fallback listener bound to `127.0.0.1:0` for engines that block the
+  subresource:
+  `http://127.0.0.1:<port>/<session-token>/__tureen/file?path=<encoded absolute path>`.
+  The token is 128 random bits per dev session and is part of the path. The
+  runtime injects it, with the listener origin, as
+  `window.__TUREEN_DEV_ASSET_ORIGIN` and `window.__TUREEN_DEV_ASSET_TOKEN`;
+  `assetUrl(path)` uses the loopback URL when both are present and the app
+  URL otherwise. The listener serves `GET` and `HEAD` with the same
+  `fs:read`, symlink, MIME, Range and 16 MiB rules as the scheme route, adds
+  `Access-Control-Allow-Origin` for the configured dev origin and
+  `Cross-Origin-Resource-Policy: cross-origin`, and returns 403 for a wrong
+  or missing token. It exists only in `tureen-dev-runtime`: the release
+  runtime, `tureen build` output and the CLI open no listener.
 
 ## Errors
 

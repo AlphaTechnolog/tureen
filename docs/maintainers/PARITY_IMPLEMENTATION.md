@@ -73,9 +73,9 @@ runtime features must be usable by any app.
 | P0 | Branch, worktree, CodeGraph, baseline build, this plan | — | done |
 | P1 | Process templates, binary output, signals, cwd, env | P0 | done |
 | P2 | Asset protocol with Range and PAL request headers | P0 | done |
-| P2b | Dev-only asset fallback for media on the Vite origin | P2 | in progress |
+| P2b | Dev-only asset fallback for media on the Vite origin | P2 | done |
 | P3a | Bundle manifest, resources, icon/plist, `$EXEDIR`, doctor | P1 | done |
-| P3b | Program candidates and the user program override | P3a | pending |
+| P3b | Program candidates and the user program override | P3a | next |
 | P4a | Persistent grants and drop grants | P2 | pending |
 | P4b | Cancellable window close guard | P4a | pending |
 | P5a | Window chrome and state restore | P4b | pending |
@@ -252,10 +252,11 @@ Primary:
 
 ## P2b — Dev-only asset fallback
 
-The macOS test in P2 established that a page on `http://127.0.0.1:<port>`
-can load `tureen://` images, but the WebView's media loader does not request
-`<video>` or `<audio>` across schemes. Production pages are on the app
-origin and work. Development preview needs a fallback.
+The macOS 27 probe in P2 established that a page on
+`http://127.0.0.1:<port>` loads `tureen://` images and `<video>`/`<audio>`
+subresources, with Range from the first media request. GTK and WebView2 are
+unverified, so the dev runtime keeps a fallback for engines that block the
+subresource.
 
 Design:
 

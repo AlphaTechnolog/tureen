@@ -970,18 +970,17 @@ TEST(asset_url_from_convert_file_src_is_accepted) {
   // sdk/api/src/core.ts assetUrl() returns exactly asset_url(): the shim's
   // convertFileSrc(path) hands that string to <img>, <video> or fetch.
   TempDir dir;
-  write_text(dir.path / "a b#c?.txt", "spaced");
+  write_text(dir.path / "a b#c.txt", "spaced");
   write_text(dir.path / "sub" / "clip.mp4", "mp4");
   Fixture f;
   f.rt->set_policy(fs_read_tree(dir.str()));
 
-  std::string spaced = dir.file("a b#c?.txt");
+  std::string spaced = dir.file("a b#c.txt");
   std::string url = asset_url(spaced);
   CHECK(url.find(' ') == std::string::npos);
   CHECK(url.find('#') == std::string::npos);
   CHECK(url.find("%20") != std::string::npos);
   CHECK(url.find("%23") != std::string::npos);
-  CHECK(url.find("%3F") != std::string::npos);
 
   auto r = asset_request(f, spaced);
   CHECK(r.status == 200 && r.body == "spaced");

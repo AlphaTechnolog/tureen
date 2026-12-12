@@ -106,7 +106,7 @@ add_library(tureen_pack STATIC src/core/pack.cpp)
 target_include_directories(tureen_pack PUBLIC src/core)
 
 # ---- core (platform independent) ----
-add_library(tureen_core STATIC src/core/util.cpp src/core/runtime.cpp "${BRIDGE_CPP}")
+add_library(tureen_core STATIC src/core/util.cpp src/core/asset_file.cpp src/core/runtime.cpp "${BRIDGE_CPP}")
 target_include_directories(tureen_core PUBLIC include src/core)
 target_link_libraries(tureen_core PUBLIC tureen_policy Threads::Threads)
 
@@ -244,10 +244,12 @@ if(TUREEN_APPS AND TARGET tureen_pal)
     COMMAND "${CMAKE_COMMAND}" -DOUT=${TEST_DRIVER_CPP} -DSYM=tureen_test_driver_js
             -DFILE=${CMAKE_CURRENT_SOURCE_DIR}/src/js/test_driver.js -P "${EMBED}"
     DEPENDS src/js/test_driver.js "${EMBED}" VERBATIM)
-  add_executable(tureen-dev-runtime apps/devruntime/main.cpp "${DEV_BRIDGE_CPP}" "${TEST_DRIVER_CPP}")
+  add_executable(tureen-dev-runtime apps/devruntime/main.cpp apps/devruntime/dev_asset_server.cpp "${DEV_BRIDGE_CPP}" "${TEST_DRIVER_CPP}")
   target_link_libraries(tureen-dev-runtime PRIVATE tureen_std_modules tureen_pal)
+  target_compile_definitions(tureen-dev-runtime PRIVATE TUREEN_DEV_ASSET_SERVER)
   if(WIN32)
     target_compile_definitions(tureen-dev-runtime PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00)
+    target_link_libraries(tureen-dev-runtime PRIVATE ws2_32)
   endif()
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TUREEN_CLI)
     set(TUREEN_PREVIEW_PROFILE full CACHE STRING "Module profile of the Linux Preview tarball")
@@ -408,6 +410,21 @@ if(TUREEN_TESTS)
   target_link_libraries(test_modules PRIVATE tureen_std_modules tureen_fake_pal)
   target_include_directories(test_modules PRIVATE tests)
   add_test(NAME modules COMMAND test_modules)
+  # Dev-only loopback asset fallback (P2b). The server is compiled into the
+  # dev runtime and this test only, never into the release runtime or the CLI.
+  add_executable(test_dev_asset tests/test_dev_asset.cpp apps/devruntime/dev_asset_server.cpp)
+  target_link_libraries(test_dev_asset PRIVATE tureen_core)
+  target_include_directories(test_dev_asset PRIVATE apps/devruntime tests)
+  if(WIN32)
+    target_link_libraries(test_dev_asset PRIVATE ws2_32)
+  endif()
+  add_test(NAME dev_asset COMMAND test_dev_asset)
+  # assetUrl() lives in TypeScript; Node runs the source directly with type
+  # stripping, so the test exercises the real SDK helper.
+  find_program(TUREEN_NODE node)
+  if(TUREEN_NODE)
+    add_test(NAME asset_url COMMAND ${TUREEN_NODE} --test ${CMAKE_CURRENT_SOURCE_DIR}/tests/asset_url.mjs)
+  endif()
   # Update slots and the launcher, with a stand-in for the packaged runtime.
   add_executable(update_standin tests/update_standin.cpp)
   add_executable(test_update_slots tests/test_update_slots.cpp)

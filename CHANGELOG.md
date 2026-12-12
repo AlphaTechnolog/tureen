@@ -213,10 +213,15 @@ once releases begin.
 - Local-file asset protocol: `tureen://app/__tureen/file` serves
   `GET`/`HEAD` with Range, MIME and `fs:read` checks; one response body is
   capped at 16 MiB; `assetUrl` and the Tauri `convertFileSrc` shim use it.
-  macOS WKWebView routes media ranges in production; the Vite dev origin
-  needs the dev-only fallback
+  macOS 27 WKWebView routes `tureen://` media from the Vite dev origin with
+  Range; GTK and WebView2 are unverified
   ([API design](specs/core/API_DESIGN.md#asset-protocol),
   [security](specs/security/SECURITY_MODEL.md)).
+- Dev asset fallback: when `tureen dev` sets `TUREEN_DEV_URL`,
+  `tureen-dev-runtime` starts a token-gated loopback listener for engines
+  that do not route `tureen://` media from the dev origin; `assetUrl` uses it
+  only after the runtime injects the origin and token. The release runtime
+  and `tureen build` output open no listener.
 - Bundle staging: `bundle.externalBin`, `resources`, icon, copyright and
   the macOS minimum version/category are staged into the app and Info.plist;
   `$EXEDIR` and `path.executableDir` name the executable directory;
