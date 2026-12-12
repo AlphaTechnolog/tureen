@@ -292,6 +292,96 @@ disable, no timeout, in-flight work, quit veto/allow and resume) and
 close button, forced close and terminate veto). GTK `delete-event` and
 Windows `WM_CLOSE` are **UNVERIFIED** in this phase.
 
+### Window chrome and state (P5a)
+
+`tureen.json` `windows[]` and `window.create` accept the same chrome fields,
+with the same validation and defaults:
+
+| Field | Values | Default |
+|---|---|---|
+| `minWidth`, `minHeight` | integers 0–16384; content minimum | `0` (no minimum) |
+| `center` | boolean | `true` (Tureen; Tauri uses `false`) |
+| `backgroundColor` | `#RRGGBB` or `#RRGGBBAA` | platform background |
+| `titleBarStyle` | `visible`, `hidden`, `overlay` | `visible` |
+| `hiddenTitle` | boolean | `false` |
+| `theme` | `system`, `light`, `dark` | `system` |
+| `state` | boolean; persist geometry by label | `false` |
+| `preventOverflow` | boolean; keep the frame on screen | `true` |
+
+macOS maps `hidden` and `overlay` to
+`NSWindowStyleMaskFullSizeContentView`, `titlebarAppearsTransparent` and
+`titleVisibility = Hidden`, so the page draws under the title bar while the
+traffic lights stay. The window `backgroundColor` and the WebView
+`underPageBackgroundColor` use the parsed color, `contentMinSize` carries
+the minimum, `theme` sets the window `NSAppearance`, and `center` or the
+restored position is applied before the first show. `preventOverflow`
+clamps the frame to the visible screen on move, resize, restore and
+`setPosition`.
+
+`state: true` stores `x`, `y`, `width`, `height` and `maximized` per label
+in `$APPDATA/window-state.json`:
+
+```json
+{
+  "version": 1,
+  "windows": {
+    "main": { "x": 120, "y": 80, "width": 1200, "height": 800,
+              "maximized": false, "visible": true,
+              "fullscreen": false, "decorations": true }
+  }
+}
+```
+
+The file is loaded before the first window and applied before the first
+show. Dimensions are content sizes in logical pixels; `x` and `y` are the
+frame's top-left in a virtual screen space whose origin is the primary
+screen's top-left and whose y grows downward (the Cocoa PAL converts).
+`visible`, `fullscreen` and `decorations` are written when the platform can
+report them (Windows has no fullscreen query and omits the field). The
+restore applies geometry and `maximized`; the other three are informational:
+the manifest's `visible` still decides whether a window opens hidden. A
+malformed file or entry is ignored with a log line; a saved rectangle is
+clamped to the visible work area of the nearest screen, and an unusable
+entry leaves `center` in charge. Saving is debounced (`500 ms`) on move and
+resize, and runs immediately on close and quit. A maximized window saves
+its last normal geometry, so the next restore is not the zoomed frame.
+
+The file sits directly in `$APPDATA`, not in the private `.tureen`
+directory: a page with `fs:write` on `$APPDATA/**` may edit it. Every field
+is validated and the geometry is clamped again, because window geometry is
+not a security boundary.
+
+PAL additions used by the core:
+`tureen_pal_window_get_position`, `tureen_pal_window_set_position`,
+`tureen_pal_window_set_maximized`, `tureen_pal_window_get_maximized`,
+`tureen_pal_window_get_fullscreen`, `tureen_pal_window_get_decorations`,
+`tureen_pal_screen_work_area`, and the `on_window_geometry` callback.
+
+Platforms:
+
+- macOS: all chrome fields and state getters/setters are **VERIFIED** by
+  [`test_pal_cocoa`](../../runtime/tests/test_pal_cocoa.mm) (style mask,
+  transparency, title visibility, content minimum, background, appearance,
+  centering, position round trip, maximize, fullscreen, decorations and
+  prevent-overflow).
+- GTK: minimum size, background, centering, position and maximize map to
+  GTK calls; `theme` is approximated with the global
+  `gtk-application-prefer-dark-theme`; `hidden`/`overlay` title bars and
+  `hiddenTitle` return `E_UNSUPPORTED`; prevent-overflow applies at
+  placement, not during a user drag. **UNVERIFIED** in this phase.
+- Windows: minimum size (`WM_GETMINMAXINFO`), background
+  (`ICoreWebView2Controller2::put_DefaultBackgroundColor`), centering,
+  position and maximize map to Win32/WebView2 calls; `hidden`/`overlay`
+  title bars, `hiddenTitle` and non-system themes return `E_UNSUPPORTED`;
+  fullscreen is not reported; prevent-overflow is clamped with the system
+  DPI. **UNVERIFIED** in this phase.
+- Android and iOS return `E_UNSUPPORTED` for position, maximize and chrome.
+
+**VERIFIED** for the state file, restore, clamp, center interaction,
+multi-monitor, maximized, damaged/oversized input, debounce, close and quit
+by [`test_modules`](../../runtime/tests/test_modules.cpp) against the fake
+PAL.
+
 ## Configuration
 
 A single `tureen.json` (JSONC accepted) validated by a published JSON Schema,
@@ -328,16 +418,20 @@ for example `windows[0].label: duplicate "main"`. `plugins` must be an object
 and is loaded by the plugin host.
 
 Windows: each entry of `windows` accepts `label`, `title`, `url`, `width`,
-`height` and `visible` (default `true`). Every entry opens at start, in
+`height`, `visible` (default `true`), and the chrome and state fields of
+[window chrome and state](#window-chrome-and-state-p5a): `minWidth`,
+`minHeight`, `center`, `backgroundColor`, `titleBarStyle`, `hiddenTitle`,
+`theme`, `state` and `preventOverflow`. Every entry opens at start, in
 `tureen dev` and in packaged apps; an entry with `"visible": false` opens
 hidden and loads its page. `window.show` and `window.hide` change the
 visibility without closing the window, and `window.create` accepts
-`visible`. They need `window:modify` (`window:create` for `window.create`)
-with the usual `window` scope of labels; no default grant changes. In
-`tureen dev` with a dev server, `window.create` loads its page from the
-dev server origin, as the `windows` entries do. Mobile runtimes open the
-first entry only and ignore `visible`; `window.show` and `window.hide` are
-desktop operations (`E_UNSUPPORTED` elsewhere).
+`visible` and the same chrome fields. They need `window:modify`
+(`window:create` for `window.create`) with the usual `window` scope of
+labels; no default grant changes. In `tureen dev` with a dev server,
+`window.create` loads its page from the dev server origin, as the `windows`
+entries do. Mobile runtimes open the first entry only and ignore `visible`;
+`window.show` and `window.hide` are desktop operations (`E_UNSUPPORTED`
+elsewhere).
 
 Phase 4 and 5 status: `frontend` accepts `root`, `devServer` (`vite` or
 `none`), `devUrl`, `dist` (a relative path inside the project; default:

@@ -264,6 +264,27 @@ once releases begin.
   [security](specs/security/SECURITY_MODEL.md)). macOS paths are **VERIFIED**
   by unit and native tests; GTK and Windows handlers are **UNVERIFIED** in
   this phase.
+- Window chrome and state: `tureen.json` windows and `window.create` accept
+  `minWidth`, `minHeight`, `center`, `backgroundColor`, `titleBarStyle`
+  (`visible`, `hidden`, `overlay`), `hiddenTitle`, `theme`, `state` and
+  `preventOverflow`. macOS maps the full set to AppKit (full-size content
+  view, transparent title bar, hidden title, content minimum, background,
+  appearance, centering and an on-screen clamp); GTK and Windows map minimum
+  size, background, centering, position and maximize and return
+  `E_UNSUPPORTED` for the title-bar styles and non-system themes (GTK
+  approximates a theme with the global dark preference). With `state: true`
+  the runtime stores `x`, `y`, `width`, `height` and `maximized` per label in
+  `$APPDATA/window-state.json` plus `visible`, `fullscreen` and
+  `decorations` when the platform reports them, restores before the first
+  show, clamps off-screen geometry to the nearest screen and saves after a
+  debounced move/resize, on close and on quit. The file is page-writable and
+  every field is validated. `tureen migrate --from tauri` copies the new
+  options and maps `titleBarStyle: "transparent"` to `hidden`
+  ([API design](specs/core/API_DESIGN.md#window-chrome-and-state-p5a),
+  [configuration](docs/guides/configuration.md),
+  [migrating](docs/guides/migrating.md#window-chrome)). macOS is
+  **VERIFIED** by native and unit tests; GTK and Windows are **UNVERIFIED**
+  in this phase.
 
 ### Changed
 

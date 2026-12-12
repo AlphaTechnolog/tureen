@@ -7,7 +7,9 @@
 #include <libsoup/soup.h>
 #include <webkit2/webkit2.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -204,6 +206,93 @@ gboolean post_fire(gpointer p) {
 
 bool known(tureen_window *w) { return w && g_windows.count(w) && !w->closing; }
 
+// Geometry getters also work while the window closes: the core saves the
+// final state from on_destroy, before the struct is deleted.
+bool present(tureen_window *w) { return w && g_windows.count(w) && w->win; }
+
+// GTK CSS wants rgba(r,g,b,a); the PAL boundary uses "#RRGGBB" or
+// "#RRGGBBAA". Returns an empty string for an invalid value.
+std::string css_color(const char *text) {
+  if (!text || text[0] != '#') return {};
+  size_t n = std::strlen(text);
+  if (n != 7 && n != 9) return {};
+  int v[4] = {0, 0, 0, 255};
+  for (size_t i = 1; i < n; i += 2) {
+    int x = 0;
+    for (size_t j = 0; j < 2; j++) {
+      char c = text[i + j];
+      int d = c >= '0' && c <= '9' ? c - '0'
+              : c >= 'a' && c <= 'f' ? c - 'a' + 10
+              : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                     : -1;
+      if (d < 0) return {};
+      x = x * 16 + d;
+    }
+    v[(i - 1) / 2] = x;
+  }
+  return "rgba(" + std::to_string(v[0]) + "," + std::to_string(v[1]) + "," + std::to_string(v[2]) + "," +
+         std::to_string(v[3] / 255.0) + ")";
+}
+
+// The work area of the monitor with the largest overlap with the rectangle,
+// or the nearest monitor when it lies wholly off-screen.
+bool monitor_work_area(int x, int y, int width, int height, int *ax, int *ay, int *aw, int *ah) {
+  GdkDisplay *display = gdk_display_get_default();
+  if (!display) return false;
+  GdkRectangle want{x, y, width, height};
+  int count = gdk_display_get_n_monitors(display);
+  GdkMonitor *best = nullptr;
+  double best_score = -1e18;
+  for (int i = 0; i < count; i++) {
+    GdkMonitor *monitor = gdk_display_get_monitor(display, i);
+    if (!monitor) continue;
+    GdkRectangle area{};
+    gdk_monitor_get_workarea(monitor, &area);
+    GdkRectangle inter{};
+    bool overlaps = gdk_rectangle_intersect(&area, &want, &inter) != FALSE;
+    double dx = (area.x + area.width / 2.0) - (want.x + want.width / 2.0);
+    double dy = (area.y + area.height / 2.0) - (want.y + want.height / 2.0);
+    double score = overlaps ? static_cast<double>(inter.width) * inter.height : -std::sqrt(dx * dx + dy * dy);
+    if (!best || score > best_score) {
+      best = monitor;
+      best_score = score;
+    }
+  }
+  if (!best) return false;
+  GdkRectangle area{};
+  gdk_monitor_get_workarea(best, &area);
+  *ax = area.x;
+  *ay = area.y;
+  *aw = area.width;
+  *ah = area.height;
+  return true;
+}
+
+// Keeps a requested position inside the visible screen. GTK cannot force the
+// window manager to keep a window on screen during a user drag, so this is a
+// placement-time approximation (documented in the configuration guide).
+void clamp_position(int *x, int *y, int width, int height) {
+  int ax = 0, ay = 0, aw = 0, ah = 0;
+  if (!monitor_work_area(*x, *y, width, height, &ax, &ay, &aw, &ah)) return;
+  if (*x < ax) *x = ax;
+  if (*x > ax + aw - width) *x = std::max(ax, ax + aw - width);
+  if (*y < ay) *y = ay;
+  if (*y > ay + ah - height) *y = std::max(ay, ay + ah - height);
+}
+
+gboolean on_configure(GtkWidget *widget, GdkEvent *event, gpointer data) {
+  auto *w = static_cast<tureen_window *>(data);
+  auto *c = reinterpret_cast<GdkEventConfigure *>(event);
+  if (w && c) {
+    w->last_x = c->x;
+    w->last_y = c->y;
+    w->last_w = c->width;
+    w->last_h = c->height;
+    if (!w->closing && g_cb.on_window_geometry) g_cb.on_window_geometry(g_cb.ctx, w);
+  }
+  return FALSE;  // let GTK handle the event
+}
+
 }  // namespace
 
 bool tureen_gtk_known(tureen_window *w) { return known(w); }
@@ -280,6 +369,12 @@ tureen_status tureen_pal_scheme_register(const char *scheme) {
 
 tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_window **out) {
   if (!g_inited || !d || !out || !d->url) return TUREEN_INVALID_ARGUMENT;
+  // Custom chrome is part of the macOS title bar; GTK cannot draw the page
+  // under a transparent title bar or hide the title text. Report it instead
+  // of ignoring the request.
+  if (d->title_bar_style != TUREEN_TITLE_BAR_VISIBLE || d->hidden_title) return TUREEN_UNSUPPORTED;
+  std::string background = d->background_color ? css_color(d->background_color) : std::string();
+  if (d->background_color && background.empty()) return TUREEN_INVALID_ARGUMENT;
   auto *w = new tureen_window{};
   WebKitUserContentManager *ucm = webkit_user_content_manager_new();
   g_signal_connect(ucm, "script-message-with-reply-received::tureen", G_CALLBACK(on_message), w);
@@ -314,7 +409,48 @@ tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_windo
 
   w->win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   gtk_window_set_title(GTK_WINDOW(w->win), d->title ? d->title : "Tureen");
-  gtk_window_set_default_size(GTK_WINDOW(w->win), d->width > 0 ? d->width : 800, d->height > 0 ? d->height : 600);
+  int width = d->width > 0 ? d->width : 800;
+  int height = d->height > 0 ? d->height : 600;
+  gtk_window_set_default_size(GTK_WINDOW(w->win), width, height);
+  w->last_w = width;
+  w->last_h = height;
+  w->prevent_overflow = d->prevent_overflow != 0;
+  if (d->min_width > 0 || d->min_height > 0) {
+    GdkGeometry hints{};
+    hints.min_width = d->min_width;
+    hints.min_height = d->min_height;
+    gtk_window_set_geometry_hints(GTK_WINDOW(w->win), nullptr, &hints, GDK_HINT_MIN_SIZE);
+  }
+  if (!background.empty()) {
+    // The window background shows around the page; the WebView background
+    // covers the page itself before the document paints.
+    gtk_widget_set_name(w->win, "tureen-window");
+    std::string css = "#tureen-window { background-color: " + background + "; }";
+    GtkCssProvider *provider = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(provider, css.c_str(), -1, nullptr);
+    gtk_style_context_add_provider(gtk_widget_get_style_context(w->win), GTK_STYLE_PROVIDER(provider),
+                                   GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(provider);
+    GdkRGBA rgba{};
+    if (gdk_rgba_parse(&rgba, background.c_str())) webkit_web_view_set_background_color(w->view, &rgba);
+  }
+  if (d->theme == TUREEN_THEME_DARK || d->theme == TUREEN_THEME_LIGHT) {
+    // Approximation: GTK has no per-window appearance. The global preference
+    // also switches prefers-color-scheme for WebKitGTK.
+    if (GtkSettings *settings = gtk_settings_get_default())
+      g_object_set(settings, "gtk-application-prefer-dark-theme",
+                   d->theme == TUREEN_THEME_DARK ? TRUE : FALSE, nullptr);
+  }
+  if (d->has_position) {
+    int x = d->x, y = d->y;
+    if (w->prevent_overflow) clamp_position(&x, &y, width, height);
+    gtk_window_move(GTK_WINDOW(w->win), x, y);
+  } else if (d->center) {
+    int ax = 0, ay = 0, aw = 0, ah = 0;
+    if (monitor_work_area(0, 0, width, height, &ax, &ay, &aw, &ah))
+      gtk_window_move(GTK_WINDOW(w->win), ax + (aw - width) / 2, ay + (ah - height) / 2);
+  }
+  if (d->maximized) gtk_window_maximize(GTK_WINDOW(w->win));
   // A vertical box: the menu bar (menu module) above the WebView.
   w->box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   gtk_box_pack_end(GTK_BOX(w->box), GTK_WIDGET(w->view), TRUE, TRUE, 0);
@@ -322,6 +458,7 @@ tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_windo
   g_signal_connect(w->view, "drag-data-received", G_CALLBACK(tureen_gtk_drag_data_received), w);
   g_signal_connect(w->win, "delete-event", G_CALLBACK(on_delete_event), w);
   g_signal_connect(w->win, "destroy", G_CALLBACK(on_destroy), w);
+  g_signal_connect(w->win, "configure-event", G_CALLBACK(on_configure), w);
   g_windows.insert(w);
   // A hidden window realizes its children so that the page loads; showing
   // it later maps only the toplevel.
@@ -368,7 +505,12 @@ tureen_status tureen_pal_window_set_size(tureen_window *w, int width, int height
 }
 
 tureen_status tureen_pal_window_get_size(tureen_window *w, int *width, int *height) {
-  if (!known(w) || !width || !height) return TUREEN_INVALID_ARGUMENT;
+  if (!present(w) || !width || !height) return TUREEN_INVALID_ARGUMENT;
+  if (w->closing || !gtk_widget_get_window(w->win)) {
+    *width = w->last_w;
+    *height = w->last_h;
+    return TUREEN_OK;
+  }
   gtk_window_get_size(GTK_WINDOW(w->win), width, height);
   if (w->want_w > 0) {
     // Until the window manager applies the resize (or 1 s passes), report
@@ -396,6 +538,63 @@ tureen_status tureen_pal_window_set_visible(tureen_window *w, int visible) {
     gtk_widget_show(w->win);
   else
     gtk_widget_hide(w->win);
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_get_position(tureen_window *w, int *x, int *y) {
+  if (!present(w) || !x || !y) return TUREEN_INVALID_ARGUMENT;
+  if (w->closing || !gtk_widget_get_window(w->win)) {
+    *x = w->last_x;
+    *y = w->last_y;
+    return TUREEN_OK;
+  }
+  gtk_window_get_position(GTK_WINDOW(w->win), x, y);
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_set_position(tureen_window *w, int x, int y) {
+  if (!known(w)) return TUREEN_INVALID_ARGUMENT;
+  int width = 0, height = 0;
+  gtk_window_get_size(GTK_WINDOW(w->win), &width, &height);
+  if (w->prevent_overflow) clamp_position(&x, &y, width, height);
+  gtk_window_move(GTK_WINDOW(w->win), x, y);
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_set_maximized(tureen_window *w, int maximized) {
+  if (!known(w)) return TUREEN_INVALID_ARGUMENT;
+  if (maximized)
+    gtk_window_maximize(GTK_WINDOW(w->win));
+  else
+    gtk_window_unmaximize(GTK_WINDOW(w->win));
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_get_maximized(tureen_window *w, int *maximized) {
+  if (!present(w) || !maximized) return TUREEN_INVALID_ARGUMENT;
+  *maximized = gtk_window_is_maximized(GTK_WINDOW(w->win)) ? 1 : 0;
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_get_fullscreen(tureen_window *w, int *fullscreen) {
+  if (!present(w) || !fullscreen) return TUREEN_INVALID_ARGUMENT;
+  GdkWindow *gw = gtk_widget_get_window(w->win);
+  if (!gw) return TUREEN_UNSUPPORTED;
+  *fullscreen = (gdk_window_get_state(gw) & GDK_WINDOW_STATE_FULLSCREEN) != 0 ? 1 : 0;
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_get_decorations(tureen_window *w, int *decorations) {
+  if (!present(w) || !decorations) return TUREEN_INVALID_ARGUMENT;
+  *decorations = gtk_window_get_decorated(GTK_WINDOW(w->win)) ? 1 : 0;
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_screen_work_area(int x, int y, int width, int height, int *area_x, int *area_y,
+                                          int *area_width, int *area_height) {
+  if (!area_x || !area_y || !area_width || !area_height) return TUREEN_INVALID_ARGUMENT;
+  if (!monitor_work_area(x, y, width, height, area_x, area_y, area_width, area_height))
+    return TUREEN_UNSUPPORTED;
   return TUREEN_OK;
 }
 

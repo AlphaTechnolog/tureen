@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cmath>
 #include <csignal>
 #include <chrono>
 #include <filesystem>
@@ -61,6 +62,7 @@ int g_close_requests = 0;
 int g_close_allow = 1;
 int g_quit_requests = 0;
 int g_quit_allow = 1;
+int g_moves = 0;
 std::string g_tmp;
 
 bool spin(const std::function<bool()> &done, double seconds) {
@@ -150,6 +152,7 @@ int on_quit_request(void *) {
   g_quit_requests++;
   return g_quit_allow;
 }
+void on_window_geometry(void *, tureen_window *) { g_moves++; }
 
 tureen_window *open_window(const char *title) {
   tureen_window_desc d{};
@@ -834,8 +837,148 @@ TEST(media_same_origin) {
   [g_w->win makeKeyAndOrderFront:nil];
 }
 
-TEST(dev_origin_asset_subresource) {
-  // The dev server origin is http://127.0.0.1:<port>; check whether WebKit
+// P5a: window chrome maps to AppKit; geometry getters/setters, maximize and
+// preventOverflow work before and after the first show.
+TEST(window_chrome) {
+  tureen_window_desc d{};
+  d.title = "chrome";
+  d.width = 640;
+  d.height = 480;
+  d.url = "tureen://app/index.html";
+  d.min_width = 500;
+  d.min_height = 300;
+  d.background_color = "#112233";
+  d.title_bar_style = TUREEN_TITLE_BAR_OVERLAY;
+  d.hidden_title = 1;
+  d.theme = TUREEN_THEME_DARK;
+  d.center = 1;
+  d.prevent_overflow = 1;
+  tureen_window *w = nullptr;
+  CHECK(tureen_pal_window_create(&d, &w) == TUREEN_OK);
+  CHECK(w != nullptr);
+  if (!w) return;
+  CHECK(spin([&] { return w->win.isVisible; }, 2));
+  CHECK((w->win.styleMask & NSWindowStyleMaskFullSizeContentView) != 0);
+  CHECK(w->win.titlebarAppearsTransparent);
+  CHECK(w->win.titleVisibility == NSWindowTitleHidden);
+  CHECK(NSEqualSizes(w->win.contentMinSize, NSMakeSize(500, 300)));
+  CHECK([w->win.appearance.name isEqualToString:NSAppearanceNameDarkAqua]);
+  NSColor *bg = [w->win.backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  CHECK(bg != nil);
+  if (bg) {
+    CHECK(std::fabs(bg.redComponent - 0x11 / 255.0) < 0.01);
+    CHECK(std::fabs(bg.greenComponent - 0x22 / 255.0) < 0.01);
+    CHECK(std::fabs(bg.blueComponent - 0x33 / 255.0) < 0.01);
+  }
+  // Center applies before the first show.
+  NSRect visible = (w->win.screen ?: NSScreen.mainScreen).visibleFrame;
+  CHECK(std::fabs(NSMidX(w->win.frame) - NSMidX(visible)) <= 2);
+  // AppKit's center places the window slightly above the visible center.
+  CHECK(std::fabs(NSMidY(w->win.frame) - NSMidY(visible)) <= visible.size.height * 0.2);
+  // The desc size is the content size.
+  int width = 0, height = 0;
+  CHECK(tureen_pal_window_get_size(w, &width, &height) == TUREEN_OK);
+  CHECK_EQ(width, 640);
+  CHECK_EQ(height, 480);
+  // Position round trip, in top-left screen coordinates.
+  CHECK(tureen_pal_window_set_position(w, 100, 120) == TUREEN_OK);
+  int x = -1, y = -1;
+  CHECK(tureen_pal_window_get_position(w, &x, &y) == TUREEN_OK);
+  CHECK_EQ(x, 100);
+  CHECK_EQ(y, 120);
+  // Maximize round trip; fullscreen and decorations are reported.
+  int maximized = 0;
+  CHECK(tureen_pal_window_get_maximized(w, &maximized) == TUREEN_OK);
+  CHECK_EQ(maximized, 0);
+  CHECK(tureen_pal_window_set_maximized(w, 1) == TUREEN_OK);
+  CHECK(tureen_pal_window_get_maximized(w, &maximized) == TUREEN_OK);
+  CHECK_EQ(maximized, 1);
+  CHECK(tureen_pal_window_set_maximized(w, 0) == TUREEN_OK);
+  CHECK(tureen_pal_window_get_maximized(w, &maximized) == TUREEN_OK);
+  CHECK_EQ(maximized, 0);
+  int fullscreen = 1, decorations = 0;
+  CHECK(tureen_pal_window_get_fullscreen(w, &fullscreen) == TUREEN_OK);
+  CHECK_EQ(fullscreen, 0);
+  CHECK(tureen_pal_window_get_decorations(w, &decorations) == TUREEN_OK);
+  CHECK_EQ(decorations, 1);
+  // preventOverflow keeps the frame inside the visible screen.
+  CHECK(tureen_pal_window_set_position(w, -5000, -5000) == TUREEN_OK);
+  CHECK(tureen_pal_window_get_position(w, &x, &y) == TUREEN_OK);
+  CHECK_EQ(x, static_cast<int>(std::lround(visible.origin.x)));
+  CHECK_EQ(y, static_cast<int>(std::lround(NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(visible))));
+  // A direct move goes through windowDidMove:, which clamps too and reports
+  // the geometry to the core.
+  int moves = g_moves;
+  [w->win setFrameOrigin:NSMakePoint(-4000, -4000)];
+  settle(0.2);
+  CHECK(g_moves > moves);
+  CHECK(tureen_pal_window_get_position(w, &x, &y) == TUREEN_OK);
+  NSRect frame = w->win.frame;
+  CHECK(NSMinX(frame) >= visible.origin.x - 1);
+  CHECK(NSMinY(frame) >= visible.origin.y - 1);
+  // The work area is reported in top-left coordinates.
+  int ax = 0, ay = 0, aw = 0, ah = 0;
+  CHECK(tureen_pal_screen_work_area(0, 0, 640, 480, &ax, &ay, &aw, &ah) == TUREEN_OK);
+  CHECK(aw > 0 && ah > 0);
+  CHECK(tureen_pal_window_close(w) == TUREEN_OK);
+  settle(0.2);
+
+  // Visible title bar, no hidden title, light appearance.
+  tureen_window_desc light{};  light.title = "light";
+  light.width = 320;
+  light.height = 240;
+  light.url = "tureen://app/index.html";
+  light.theme = TUREEN_THEME_LIGHT;
+  light.center = 1;
+  tureen_window *lw = nullptr;
+  CHECK(tureen_pal_window_create(&light, &lw) == TUREEN_OK);
+  if (lw) {
+    CHECK((lw->win.styleMask & NSWindowStyleMaskFullSizeContentView) == 0);
+    CHECK(!lw->win.titlebarAppearsTransparent);
+    CHECK(lw->win.titleVisibility == NSWindowTitleVisible);
+    CHECK([lw->win.appearance.name isEqualToString:NSAppearanceNameAqua]);
+    CHECK(tureen_pal_window_close(lw) == TUREEN_OK);
+    settle(0.2);
+  }
+  // maximized applies before the first show.
+  tureen_window_desc zoom{};
+  zoom.title = "zoom";
+  zoom.width = 400;
+  zoom.height = 300;
+  zoom.url = "tureen://app/index.html";
+  zoom.center = 1;
+  zoom.maximized = 1;
+  tureen_window *zw = nullptr;
+  CHECK(tureen_pal_window_create(&zoom, &zw) == TUREEN_OK);
+  if (zw) {
+    CHECK(spin([&] { return zw->win.isVisible; }, 2));
+    CHECK(zw->win.isZoomed);
+    int maximized = 0;
+    CHECK(tureen_pal_window_get_maximized(zw, &maximized) == TUREEN_OK);
+    CHECK_EQ(maximized, 1);
+    CHECK(tureen_pal_window_close(zw) == TUREEN_OK);
+    settle(0.2);
+  }
+  // A hidden window opened maximized (state restore) is zoomed when shown.
+  tureen_window_desc hidden_zoom = zoom;
+  hidden_zoom.hidden = 1;
+  tureen_window *hz = nullptr;
+  CHECK(tureen_pal_window_create(&hidden_zoom, &hz) == TUREEN_OK);
+  if (hz) {
+    CHECK(!hz->win.isVisible);
+    CHECK(tureen_pal_window_set_visible(hz, 1) == TUREEN_OK);
+    CHECK(spin([&] { return hz->win.isVisible; }, 2));
+    int maximized = 0;
+    CHECK(tureen_pal_window_get_maximized(hz, &maximized) == TUREEN_OK);
+    CHECK_EQ(maximized, 1);
+    CHECK(tureen_pal_window_close(hz) == TUREEN_OK);
+    settle(0.2);
+  }
+  [g_w->win makeKeyAndOrderFront:nil];
+  settle(0.2);
+}
+
+TEST(dev_origin_asset_subresource) {  // The dev server origin is http://127.0.0.1:<port>; check whether WebKit
   // lets that page load a tureen:// subresource.
   g_scheme_urls.clear();
   std::string page = "http://127.0.0.1:" + std::to_string(g_server->port) + "/page";
@@ -890,6 +1033,7 @@ int main() {
     cb.on_document = on_document;
     cb.on_close_request = on_close_request;
     cb.on_quit_request = on_quit_request;
+    cb.on_window_geometry = on_window_geometry;
     if (tureen_pal_init(&cb) != TUREEN_OK || tureen_pal_scheme_register("tureen") != TUREEN_OK) return 1;
     tureen_pal_module_callbacks mcb{};
     mcb.on_menu = [](void *, tureen_window *w, const char *id) { g_menu.emplace_back(w, id); };

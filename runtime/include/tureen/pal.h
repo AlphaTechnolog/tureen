@@ -65,6 +65,11 @@ typedef int (*tureen_on_close_request)(void *ctx, tureen_window *w);
  * returns. May be NULL: the quit is allowed. */
 typedef int (*tureen_on_quit_request)(void *ctx);
 
+/* The window moved or changed its content size (user drag, window manager or
+ * a call). The core reads the geometry with the getters below and debounces
+ * its state save. May be NULL. */
+typedef void (*tureen_on_window_geometry)(void *ctx, tureen_window *w);
+
 typedef void (*tureen_main_fn)(void *arg);
 
 typedef struct tureen_pal_callbacks {
@@ -76,17 +81,42 @@ typedef struct tureen_pal_callbacks {
   tureen_on_document on_document;
   tureen_on_close_request on_close_request;
   tureen_on_quit_request on_quit_request;
+  tureen_on_window_geometry on_window_geometry;
 } tureen_pal_callbacks;
+
+/* Window chrome (P5a). The values match tureen.json and window.create. */
+typedef enum tureen_title_bar_style {
+  TUREEN_TITLE_BAR_VISIBLE = 0,
+  TUREEN_TITLE_BAR_HIDDEN = 1,
+  TUREEN_TITLE_BAR_OVERLAY = 2
+} tureen_title_bar_style;
+
+typedef enum tureen_theme {
+  TUREEN_THEME_SYSTEM = 0,
+  TUREEN_THEME_LIGHT = 1,
+  TUREEN_THEME_DARK = 2
+} tureen_theme;
 
 typedef struct tureen_window_desc {
   const char *title;      /* UTF-8 */
-  int width, height;      /* logical pixels */
+  int width, height;      /* logical pixels, content area */
   const char *url;        /* initial URL, normally tureen://app/index.html */
   const char *init_js;    /* script injected at document start in every frame */
   size_t init_js_len;
   int devtools;           /* nonzero: allow the inspector (dev runtimes only) */
   void (*initial_load)(int ok); /* update trial: first app-origin load done (ok = 2xx) */
   int hidden;             /* nonzero: create the window hidden; the page still loads */
+  /* Phase 5 (window chrome and state). Optional fields are 0 or NULL. */
+  int min_width, min_height;  /* content minimum; 0: no minimum */
+  int center;                 /* nonzero: center when has_position is 0 */
+  const char *background_color; /* "#RRGGBB" or "#RRGGBBAA"; NULL: default */
+  int title_bar_style;        /* tureen_title_bar_style */
+  int hidden_title;           /* nonzero: hide the title text */
+  int theme;                  /* tureen_theme */
+  int prevent_overflow;       /* nonzero: keep the frame inside the visible screen */
+  int has_position;           /* nonzero: apply x and y before the first show */
+  int x, y;                   /* frame top-left, see tureen_pal_window_get_position */
+  int maximized;              /* nonzero: maximize before the first show */
 } tureen_window_desc;
 
 /* ---- lifecycle ---------------------------------------------------------- */
@@ -113,6 +143,30 @@ tureen_status tureen_pal_window_close(tureen_window *w);
 tureen_status tureen_pal_window_set_title(tureen_window *w, const char *title);
 tureen_status tureen_pal_window_set_size(tureen_window *w, int width, int height);
 tureen_status tureen_pal_window_get_size(tureen_window *w, int *width, int *height);
+/* Frame position in logical pixels: x and y are the top-left corner in a
+ * virtual screen space whose origin is the primary screen's top-left and
+ * whose y grows downward (the GTK and Windows convention; the Cocoa PAL
+ * converts). Sizes and positions are logical (points), not physical pixels.
+ * The setters clamp to the visible screen when the window was created with
+ * prevent_overflow. Platforms without a window manager position return
+ * TUREEN_UNSUPPORTED. */
+tureen_status tureen_pal_window_get_position(tureen_window *w, int *x, int *y);
+tureen_status tureen_pal_window_set_position(tureen_window *w, int x, int y);
+/* Maximized (zoomed) state. Platforms without the concept return
+ * TUREEN_UNSUPPORTED. */
+tureen_status tureen_pal_window_set_maximized(tureen_window *w, int maximized);
+tureen_status tureen_pal_window_get_maximized(tureen_window *w, int *maximized);
+/* Fullscreen and decorated state for the window-state file. -1 is not used:
+ * a platform that cannot report a value returns TUREEN_UNSUPPORTED and the
+ * core omits the field. */
+tureen_status tureen_pal_window_get_fullscreen(tureen_window *w, int *fullscreen);
+tureen_status tureen_pal_window_get_decorations(tureen_window *w, int *decorations);
+/* Visible work area (screen minus menu bar, dock, taskbar) of the screen
+ * nearest the rectangle (x, y, width, height), in the same coordinate space
+ * as the position getters. Used to clamp a restored geometry and to keep a
+ * window on screen. */
+tureen_status tureen_pal_screen_work_area(int x, int y, int width, int height, int *area_x, int *area_y,
+                                          int *area_width, int *area_height);
 /* Show the window and bring it to the front. */
 tureen_status tureen_pal_window_focus(tureen_window *w);
 /* Show (nonzero) or hide (zero) the window without destroying it or its

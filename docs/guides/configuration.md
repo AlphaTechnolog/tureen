@@ -17,7 +17,7 @@ expects a file at `web/index.html`:
 |---|---|
 | `app.id` | String up to 128 bytes. At least two dot-separated segments; each starts with a letter and contains letters, digits or hyphens. Default: `dev.tureen.app`. |
 | `app.name`, `app.version` | Nonempty strings (up to 1024 and 64 bytes). Defaults: `Tureen app`, `0.0.0`. |
-| `windows` | Array. Each window requires a unique `label` (1–64 letters, digits, underscores or hyphens). Optional `title` and app-local `url`; URL defaults to `/index.html`. Integer `width` and `height` range from 100 to 16384 and default to 800 and 600. |
+| `windows` | Array. Each window requires a unique `label` (1–64 letters, digits, underscores or hyphens). Optional `title` and app-local `url`; URL defaults to `/index.html`. Integer `width` and `height` range from 100 to 16384 and default to 800 and 600. Minimum sizes: `minWidth` and `minHeight` (0–16384, default 0). `visible` (default `true`) opens the window hidden when false. `center` (default `true`) centers the window when there is no saved state geometry; Tauri defaults to `false`. `backgroundColor` is `#RRGGBB` or `#RRGGBBAA`. `titleBarStyle` is `visible` (default), `hidden` or `overlay`; `hiddenTitle` hides the title text; `theme` is `system` (default), `light` or `dark`. `preventOverflow` (default `true`) keeps the window inside the visible screen. `state` (default `false`) persists geometry per label in `$APPDATA/window-state.json`. macOS implements all of these; GTK and Windows support minimum size, background, centering, position and maximize, and return `E_UNSUPPORTED` for `hidden`/`overlay` title bars, `hiddenTitle` and non-system themes (GTK approximates `theme` with the global dark preference instead). |
 | `frontend.root`, `frontend.dist` | Static source directory (default: `.`) and packaged assets directory (default: root). Use project-relative paths without parent segments. |
 | `frontend.devServer` | One of `auto` (default), `vite` or `none`. Use `none` for static files. |
 | `frontend.devUrl` | URL for a server you run: HTTP on a loopback host with an explicit port. |
@@ -59,6 +59,18 @@ asset route and process path arguments deny it with `reserved-path` even
 when the page's scope allows `$APPDATA/**`. A persisted grant only adds an
 allow rule; the window still needs `fs:read` or `fs:write`, and deny rules
 win. See [module examples](modules.md#dialog).
+
+A window with `"state": true` stores `x`, `y`, `width`, `height` and
+`maximized` per label in `$APPDATA/window-state.json`, next to `visible`,
+`fullscreen` and `decorations` when the platform reports them. The file is
+loaded before the first window and applied before the first show; only
+geometry and `maximized` are restored (the manifest still decides `visible`).
+A malformed entry is ignored with a log line, a saved position outside every
+screen is clamped to the nearest visible screen, and `center` applies only
+when no usable entry exists. Moves and resizes save after a short debounce,
+and a close or quit saves immediately. The page may rewrite the file when
+its `fs:write` scope allows `$APPDATA/**`; the runtime validates every field
+and clamps again, because geometry is not a security boundary.
 
 Unknown top-level keys are errors. The parser and defaults are in
 `runtime/src/core/manifest.cpp` and `manifest.h`. Use `tureen doctor`

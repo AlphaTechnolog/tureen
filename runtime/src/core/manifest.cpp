@@ -113,6 +113,24 @@ bool get_int(const json::Value &v, const std::string &where, int lo, int hi, int
   return true;
 }
 
+bool get_bool(const json::Value &v, const std::string &where, bool &out, std::string &error) {
+  if (!v.is_bool()) {
+    error = where + ": expected true or false";
+    return false;
+  }
+  out = v.as_bool();
+  return true;
+}
+
+bool get_color(const json::Value &v, const std::string &where, std::string &out, std::string &error) {
+  if (!v.is_string() || !ops::check_format("color", v.text())) {
+    error = where + ": expected a color such as #1e1e1e or #1e1e1eff";
+    return false;
+  }
+  out = v.text();
+  return true;
+}
+
 // LSMinimumSystemVersion: one or more dot-separated numbers ("13", "13.0").
 bool valid_system_version(std::string_view v) {
   if (v.empty() || v.size() > 16 || v[0] < '0' || v[0] > '9') return false;
@@ -241,12 +259,48 @@ std::optional<Manifest> parse_manifest(std::string_view text, std::string &error
             if (!get_int(f.second, w, 100, 16384, s.width, error)) return std::nullopt;
           } else if (f.first == "height") {
             if (!get_int(f.second, w, 100, 16384, s.height, error)) return std::nullopt;
+          } else if (f.first == "minWidth") {
+            if (!get_int(f.second, w, 0, 16384, s.min_width, error)) return std::nullopt;
+          } else if (f.first == "minHeight") {
+            if (!get_int(f.second, w, 0, 16384, s.min_height, error)) return std::nullopt;
           } else if (f.first == "visible") {
-            if (!f.second.is_bool()) {
-              error = w + ": expected true or false";
+            if (!get_bool(f.second, w, s.visible, error)) return std::nullopt;
+          } else if (f.first == "center") {
+            if (!get_bool(f.second, w, s.center, error)) return std::nullopt;
+          } else if (f.first == "backgroundColor") {
+            if (!get_color(f.second, w, s.background_color, error)) return std::nullopt;
+          } else if (f.first == "titleBarStyle") {
+            if (!f.second.is_string()) {
+              error = w + ": expected \"visible\", \"hidden\" or \"overlay\"";
               return std::nullopt;
             }
-            s.visible = f.second.as_bool();
+            const std::string &t = f.second.text();
+            if (t == "visible") s.title_bar_style = TitleBarStyle::Visible;
+            else if (t == "hidden") s.title_bar_style = TitleBarStyle::Hidden;
+            else if (t == "overlay") s.title_bar_style = TitleBarStyle::Overlay;
+            else {
+              error = w + ": expected \"visible\", \"hidden\" or \"overlay\"";
+              return std::nullopt;
+            }
+          } else if (f.first == "hiddenTitle") {
+            if (!get_bool(f.second, w, s.hidden_title, error)) return std::nullopt;
+          } else if (f.first == "theme") {
+            if (!f.second.is_string()) {
+              error = w + ": expected \"system\", \"light\" or \"dark\"";
+              return std::nullopt;
+            }
+            const std::string &t = f.second.text();
+            if (t == "system") s.theme = WindowTheme::System;
+            else if (t == "light") s.theme = WindowTheme::Light;
+            else if (t == "dark") s.theme = WindowTheme::Dark;
+            else {
+              error = w + ": expected \"system\", \"light\" or \"dark\"";
+              return std::nullopt;
+            }
+          } else if (f.first == "state") {
+            if (!get_bool(f.second, w, s.state, error)) return std::nullopt;
+          } else if (f.first == "preventOverflow") {
+            if (!get_bool(f.second, w, s.prevent_overflow, error)) return std::nullopt;
           } else {
             error = w + ": unknown key";
             return std::nullopt;

@@ -229,6 +229,10 @@ tureen_status tureen_pal_scheme_register(const char *scheme) {
 
 tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_window **out) {
   if (!g_inited || !d || !out || !d->url || g_scheme.empty()) return TUREEN_INVALID_ARGUMENT;
+  // Desktop window chrome has no meaning for one full-screen scene.
+  if (d->title_bar_style != TUREEN_TITLE_BAR_VISIBLE || d->hidden_title || d->theme != TUREEN_THEME_SYSTEM ||
+      d->min_width > 0 || d->min_height > 0 || (d->background_color && *d->background_color))
+    return TUREEN_UNSUPPORTED;
   if (!g_windows.empty() || !tureen_ios_scene()) return TUREEN_UNSUPPORTED;
   NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:d->url]];
   if (!url) return TUREEN_INVALID_ARGUMENT;
@@ -299,6 +303,21 @@ tureen_status tureen_pal_window_focus(tureen_window *) { return TUREEN_UNSUPPORT
 // One full-screen WebView: it cannot be hidden (window.show and window.hide
 // are desktop operations).
 tureen_status tureen_pal_window_set_visible(tureen_window *, int) { return TUREEN_UNSUPPORTED; }
+
+// Window chrome and state (P5a) are desktop features. One full-screen scene
+// has no position, minimize or maximize to change.
+tureen_status tureen_pal_window_get_position(tureen_window *, int *, int *) { return TUREEN_UNSUPPORTED; }
+tureen_status tureen_pal_window_set_position(tureen_window *, int, int) { return TUREEN_UNSUPPORTED; }
+tureen_status tureen_pal_window_set_maximized(tureen_window *, int) { return TUREEN_UNSUPPORTED; }
+tureen_status tureen_pal_window_get_maximized(tureen_window *, int *) { return TUREEN_UNSUPPORTED; }
+tureen_status tureen_pal_window_get_fullscreen(tureen_window *, int *) { return TUREEN_UNSUPPORTED; }
+tureen_status tureen_pal_window_get_decorations(tureen_window *, int *decorations) {
+  if (decorations) *decorations = 0;
+  return TUREEN_OK;
+}
+tureen_status tureen_pal_screen_work_area(int, int, int, int, int *, int *, int *, int *) {
+  return TUREEN_UNSUPPORTED;
+}
 
 tureen_status tureen_pal_window_get_size(tureen_window *w, int *width, int *height) {
   if (!known(w) || !width || !height) return TUREEN_INVALID_ARGUMENT;

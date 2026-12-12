@@ -2,7 +2,9 @@
 //  - message channel: WKScriptMessageHandlerWithReply ("tureen")
 //  - byte channel:    WKURLSchemeHandler on tureen://
 // The standard-module services are in pal_cocoa_modules.mm.
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <set>
 #include <string>
@@ -46,6 +48,112 @@ std::string lower_ascii(std::string_view s) {
 }  // namespace
 
 bool tureen_cocoa_known(tureen_window *w) { return known(w); }
+
+namespace {
+
+// The Cocoa global screen space has its origin at the primary screen's
+// bottom-left. Positions cross the PAL boundary in the GTK/Windows convention
+// (top-left origin, y grows downward); these convert.
+CGFloat screen_top() {
+  NSArray<NSScreen *> *screens = NSScreen.screens;
+  return screens.count ? NSMaxY(screens.firstObject.frame) : 0;
+}
+
+NSRect flipped_to_cocoa(int x, int y, int width, int height) {
+  return NSMakeRect(x, screen_top() - y - height, width, height);
+}
+
+void cocoa_to_flipped(NSRect r, int *x, int *y) {
+  if (x) *x = static_cast<int>(lround(r.origin.x));
+  if (y) *y = static_cast<int>(lround(screen_top() - NSMaxY(r)));
+}
+
+NSColor *color_from_hex(const char *text) {
+  if (!text || text[0] != '#') return nil;
+  size_t n = std::strlen(text);
+  if (n != 7 && n != 9) return nil;
+  unsigned int rgba[4] = {0, 0, 0, 255};
+  for (size_t i = 1; i < n; i += 2) {
+    unsigned int v = 0;
+    for (size_t j = 0; j < 2; j++) {
+      char c = text[i + j];
+      int d = c >= '0' && c <= '9' ? c - '0'
+              : c >= 'a' && c <= 'f' ? c - 'a' + 10
+              : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                     : -1;
+      if (d < 0) return nil;
+      v = v * 16 + static_cast<unsigned int>(d);
+    }
+    rgba[(i - 1) / 2] = v;
+  }
+  return [NSColor colorWithSRGBRed:rgba[0] / 255.0
+                             green:rgba[1] / 255.0
+                              blue:rgba[2] / 255.0
+                             alpha:rgba[3] / 255.0];
+}
+
+// The visible frame of the screen with the largest overlap with `want`, or
+// the nearest screen when the rectangle is wholly off-screen.
+NSRect work_area(int x, int y, int width, int height) {
+  NSArray<NSScreen *> *screens = NSScreen.screens;
+  if (!screens.count) return NSZeroRect;
+  NSRect want = flipped_to_cocoa(x, y, width, height);
+  NSScreen *best = screens.firstObject;
+  double best_score = -1e18;
+  for (NSScreen *s in screens) {
+    NSRect vf = s.visibleFrame;
+    NSRect inter = NSIntersectionRect(vf, want);
+    double area = inter.size.width * inter.size.height;
+    double dx = NSMidX(vf) - NSMidX(want);
+    double dy = NSMidY(vf) - NSMidY(want);
+    double score = area > 0 ? area : -std::sqrt(dx * dx + dy * dy);
+    if (score > best_score) {
+      best_score = score;
+      best = s;
+    }
+  }
+  NSRect vf = best.visibleFrame;
+  return NSMakeRect(vf.origin.x, screen_top() - NSMaxY(vf), vf.size.width, vf.size.height);
+}
+
+// Moves the frame fully inside its screen's visible frame. Returns true when
+// the origin changed.
+bool clamp_to_screen(tureen_window *w, NSRect *frame) {
+  NSScreen *screen = w->win.screen ?: NSScreen.mainScreen;
+  if (!screen) return false;
+  NSRect vf = screen.visibleFrame;
+  NSPoint o = frame->origin;
+  if (frame->size.width >= vf.size.width)
+    o.x = vf.origin.x;
+  else
+    o.x = MAX(vf.origin.x, MIN(o.x, NSMaxX(vf) - frame->size.width));
+  if (frame->size.height >= vf.size.height)
+    o.y = vf.origin.y;
+  else
+    o.y = MAX(vf.origin.y, MIN(o.y, NSMaxY(vf) - frame->size.height));
+  bool changed = !NSEqualPoints(o, frame->origin);
+  frame->origin = o;
+  return changed;
+}
+
+void keep_on_screen(tureen_window *w) {
+  if (!w->prevent_overflow || w->fixing_frame || (w->win.styleMask & NSWindowStyleMaskFullScreen)) return;
+  NSRect frame = w->win.frame;
+  if (!clamp_to_screen(w, &frame)) return;
+  w->fixing_frame = true;
+  [w->win setFrameOrigin:frame.origin];
+  w->fixing_frame = false;
+}
+
+// The geometry getters must also work while the window closes: the core
+// saves the final state from windowWillClose, before the struct is deleted.
+bool present(tureen_window *w) { return w && g_windows.count(w) && w->win != nil; }
+
+void window_moved(tureen_window *w) {
+  if (g_cb.on_window_geometry) g_cb.on_window_geometry(g_cb.ctx, w);
+}
+
+}  // namespace
 
 @interface TureenSchemeHandler : NSObject <WKURLSchemeHandler>
 @end
@@ -181,6 +289,24 @@ static void finish_initial_load(tureen_window *w, bool ok) {
 }
 - (void)windowDidBecomeKey:(NSNotification *)note {
   if (known(self.w)) tureen_cocoa_window_key(self.w);
+}
+// Window state (P5a): a move or resize starts the core's debounced save.
+// preventOverflow keeps the frame inside the visible screen.
+- (void)windowDidMove:(NSNotification *)note {
+  tureen_window *w = self.w;
+  if (!known(w)) return;
+  keep_on_screen(w);
+  window_moved(w);
+}
+- (void)windowDidResize:(NSNotification *)note {
+  tureen_window *w = self.w;
+  if (known(w)) window_moved(w);
+}
+- (void)windowDidChangeScreen:(NSNotification *)note {
+  tureen_window *w = self.w;
+  if (!known(w)) return;
+  keep_on_screen(w);
+  window_moved(w);
 }
 // The close button, Cmd+W and performClose: end here. The core decides
 // whether a guarded window stays open; [NSWindow close] (the force path)
@@ -344,24 +470,53 @@ tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_windo
   }
   cfg.preferences.javaScriptCanOpenWindowsAutomatically = NO;
   if (d->devtools) [cfg.preferences setValue:@YES forKey:@"developerExtrasEnabled"];
-  NSRect frame = NSMakeRect(0, 0, d->width > 0 ? d->width : 800, d->height > 0 ? d->height : 600);
-  w->win = [[NSWindow alloc]
-      initWithContentRect:frame
-                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
-                          NSWindowStyleMaskResizable
-                  backing:NSBackingStoreBuffered
-                    defer:NO];
+  int width = d->width > 0 ? d->width : 800;
+  int height = d->height > 0 ? d->height : 600;
+  bool chromeless = d->title_bar_style == TUREEN_TITLE_BAR_HIDDEN || d->title_bar_style == TUREEN_TITLE_BAR_OVERLAY;
+  NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
+                           NSWindowStyleMaskResizable;
+  if (chromeless) mask |= NSWindowStyleMaskFullSizeContentView;
+  NSRect frame = NSMakeRect(0, 0, width, height);
+  w->win = [[NSWindow alloc] initWithContentRect:frame
+                                       styleMask:mask
+                                         backing:NSBackingStoreBuffered
+                                           defer:NO];
   w->win.releasedWhenClosed = NO;
   w->win.title = [NSString stringWithUTF8String:d->title ? d->title : "Tureen"];
   w->win.delegate = del;
+  w->prevent_overflow = d->prevent_overflow != 0;
+  // Custom chrome: draw the page under a transparent title bar. The traffic
+  // lights stay; the title text is hidden for hidden/overlay and hiddenTitle.
+  if (chromeless) w->win.titlebarAppearsTransparent = YES;
+  if (d->hidden_title || chromeless) w->win.titleVisibility = NSWindowTitleHidden;
+  if (d->min_width > 0 || d->min_height > 0)
+    w->win.contentMinSize = NSMakeSize(d->min_width > 0 ? d->min_width : 0, d->min_height > 0 ? d->min_height : 0);
+  NSColor *background = color_from_hex(d->background_color);
+  if (background) {
+    w->win.backgroundColor = background;
+  }
+  if (d->theme == TUREEN_THEME_DARK)
+    w->win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+  else if (d->theme == TUREEN_THEME_LIGHT)
+    w->win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
   w->view = [[TureenWebView alloc] initWithFrame:frame configuration:cfg];
   w->view.tureenWindow = w;
   if (@available(macOS 13.3, *)) w->view.inspectable = d->devtools ? YES : NO;
   w->view.navigationDelegate = del;
   w->view.UIDelegate = del;
   w->view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  if (background) w->view.underPageBackgroundColor = background;
   w->win.contentView = w->view;
-  [w->win center];
+  // Apply the restored position, or center; both before the first show.
+  if (d->has_position) {
+    NSRect f = w->win.frame;
+    f.origin = NSMakePoint(d->x, screen_top() - d->y - f.size.height);
+    [w->win setFrameOrigin:f.origin];
+  } else if (d->center) {
+    [w->win center];
+  }
+  if (w->prevent_overflow) keep_on_screen(w);
+  if (d->maximized) [w->win zoom:nil];
   // A hidden window keeps its WebView, which loads the page off screen.
   if (!d->hidden) [w->win makeKeyAndOrderFront:nil];
   g_windows.insert(w);
@@ -413,6 +568,60 @@ tureen_status tureen_pal_window_set_visible(tureen_window *w, int visible) {
     [w->win orderFront:nil];
   else
     [w->win orderOut:nil];
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_get_position(tureen_window *w, int *x, int *y) {
+  if (!present(w) || !x || !y) return TUREEN_INVALID_ARGUMENT;
+  cocoa_to_flipped(w->win.frame, x, y);
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_set_position(tureen_window *w, int x, int y) {
+  if (!known(w)) return TUREEN_INVALID_ARGUMENT;
+  NSRect frame = w->win.frame;
+  frame.origin = NSMakePoint(x, screen_top() - y - frame.size.height);
+  if (w->prevent_overflow) clamp_to_screen(w, &frame);
+  w->fixing_frame = true;
+  [w->win setFrameOrigin:frame.origin];
+  w->fixing_frame = false;
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_set_maximized(tureen_window *w, int maximized) {
+  if (!known(w)) return TUREEN_INVALID_ARGUMENT;
+  bool want = maximized != 0;
+  if (want != w->win.isZoomed) [w->win zoom:nil];
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_get_maximized(tureen_window *w, int *maximized) {
+  if (!present(w) || !maximized) return TUREEN_INVALID_ARGUMENT;
+  *maximized = w->win.isZoomed ? 1 : 0;
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_get_fullscreen(tureen_window *w, int *fullscreen) {
+  if (!present(w) || !fullscreen) return TUREEN_INVALID_ARGUMENT;
+  *fullscreen = (w->win.styleMask & NSWindowStyleMaskFullScreen) != 0 ? 1 : 0;
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_get_decorations(tureen_window *w, int *decorations) {
+  if (!present(w) || !decorations) return TUREEN_INVALID_ARGUMENT;
+  *decorations = (w->win.styleMask & NSWindowStyleMaskTitled) != 0 ? 1 : 0;
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_screen_work_area(int x, int y, int width, int height, int *area_x, int *area_y,
+                                          int *area_width, int *area_height) {
+  if (!area_x || !area_y || !area_width || !area_height) return TUREEN_INVALID_ARGUMENT;
+  NSRect area = work_area(x, y, width, height);
+  if (area.size.width <= 0 || area.size.height <= 0) return TUREEN_UNSUPPORTED;
+  *area_x = static_cast<int>(lround(area.origin.x));
+  *area_y = static_cast<int>(lround(area.origin.y));
+  *area_width = static_cast<int>(lround(area.size.width));
+  *area_height = static_cast<int>(lround(area.size.height));
   return TUREEN_OK;
 }
 

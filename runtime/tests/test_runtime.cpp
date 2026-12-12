@@ -16,6 +16,7 @@
 #include "check.h"
 #include "fake_pal.h"
 #include "grant_store.h"
+#include "window_state.h"
 #include "runtime.h"
 #include "../apps/devruntime/history.h"
 #include "../../cli/src/source_map.h"
@@ -1088,6 +1089,84 @@ TEST(grants_file_parse) {
   CHECK(!parse(std::string((1u << 20) + 1, 'x'), out).first);
   CHECK(!parse("not json", out).first);
   CHECK(out.empty());
+}
+
+// P5a: the window state file is page-writable, so every field is validated
+// and a malformed entry is dropped instead of trusted.
+TEST(window_state_file_parse) {
+  std::map<std::string, winstate::Entry> out;
+  std::vector<std::string> ignored;
+  std::string why;
+  auto parse = [&](const std::string &text) { return winstate::parse(text, out, ignored, why); };
+  auto file = [](const std::string &windows) { return "{\"version\":1,\"windows\":" + windows + "}"; };
+
+  std::string full =
+      R"({"main":{"x":10,"y":20,"width":800,"height":600,"maximized":false,)"
+      R"("visible":true,"fullscreen":false,"decorations":true}})";
+  CHECK(parse(file(full)));
+  CHECK(ignored.empty() && why.empty());
+  CHECK_EQ(out.size(), size_t(1));
+  if (out.count("main")) {
+    CHECK(out["main"].geometry);
+    CHECK_EQ(out["main"].x, 10);
+    CHECK_EQ(out["main"].y, 20);
+    CHECK_EQ(out["main"].width, 800);
+    CHECK_EQ(out["main"].height, 600);
+    CHECK(!out["main"].maximized);
+    CHECK(out["main"].visible == std::optional<bool>(true));
+    CHECK(out["main"].fullscreen == std::optional<bool>(false));
+    CHECK(out["main"].decorations == std::optional<bool>(true));
+  }
+  // Optional platform fields may be absent.
+  std::string minimal = R"({"main":{"x":0,"y":0,"width":100,"height":100}})";
+  CHECK(parse(file(minimal)));
+  CHECK(ignored.empty());
+  CHECK(out.count("main") && !out["main"].visible && !out["main"].fullscreen && !out["main"].decorations);
+  // The serializer round-trips and keeps the optional fields it has.
+  std::string written = winstate::serialize(out);
+  CHECK(parse(written));
+  CHECK(winstate::serialize(out) == written);
+
+  // Malformed entries are dropped one by one, not the file.
+  std::string mixed =
+      R"({"main":{"x":0,"y":0,"width":100,"height":100},)"
+      R"("bad":{"x":0,"y":0,"width":50,"height":100},)"
+      R"("other":{"x":0,"y":0,"width":100,"height":100,"extra":1},)"
+      R"("third":{"x":0,"y":0,"width":100,"height":100,"maximized":"yes"},)"
+      R"("fourth":{"x":0,"y":0,"width":100},)"
+      R"("fifth":{"x":0,"y":0,"width":20000,"height":100},)"
+      R"("sixth":{"x":-2000000,"y":0,"width":100,"height":100},)"
+      R"("bad label!":{"x":0,"y":0,"width":100,"height":100},)"
+      R"("seventh":{}})";
+  CHECK(parse(file(mixed)));
+  CHECK_EQ(ignored.size(), size_t(8));
+  CHECK_EQ(out.size(), size_t(1));
+  CHECK(out.count("main"));
+
+  // A damaged top level or another version ignores the whole file.
+  CHECK(!parse(R"({"version":2,"windows":{}})"));
+  CHECK(!parse(R"({"version":1,"windows":{},"extra":1})"));
+  CHECK(!parse(R"({"version":1})"));
+  CHECK(!parse("not json"));
+  CHECK(!parse(std::string((1u << 20) + 1, 'x')));
+  CHECK(out.empty());
+
+  // The flat keys of the format are stable for a page that reads it.
+  std::map<std::string, winstate::Entry> one;
+  winstate::Entry e;
+  e.geometry = true;
+  e.x = -5;
+  e.y = 7;
+  e.width = 1024;
+  e.height = 768;
+  e.maximized = true;
+  e.visible = false;
+  one["main"] = e;
+  std::string text = winstate::serialize(one);
+  CHECK(text.find(R"("version":1)") != std::string::npos);
+  CHECK(text.find(R"("main":{"x":-5,"y":7,"width":1024,"height":768)") != std::string::npos);
+  CHECK(text.find(R"("maximized":true)") != std::string::npos);
+  CHECK(text.find(R"("visible":false)") != std::string::npos);
 }
 
 TEST_MAIN

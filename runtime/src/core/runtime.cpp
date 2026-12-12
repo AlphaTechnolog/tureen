@@ -21,6 +21,7 @@
 #endif
 
 #include "asset_file.h"
+#include "window_state.h"
 
 namespace tureen {
 
@@ -134,6 +135,13 @@ struct WindowState {
   bool visible = true;
   bool close_guard = false;    // ask the page before closing (ADR 0016)
   bool close_pending = false;  // one window.close-requested is unanswered
+  // Window state (P5a): persist geometry under the label. `normal` keeps the
+  // last non-maximized geometry so saving a maximized window does not turn
+  // the restored size into the full-screen size.
+  bool persist_state = false;
+  winstate::Entry normal;
+  bool normal_valid = false;
+  uint64_t state_timer = 0;
   std::unordered_map<int64_t, std::shared_ptr<CallState>> calls;
   std::map<uint64_t, std::shared_ptr<StreamState>> streams;
   std::map<std::string, EventRate> rates;
@@ -144,7 +152,7 @@ struct OpEntry {
   Handler handler;
 };
 
-enum class TimerKind : uint8_t { CallTimeout, StreamIdle, EventFlush };
+enum class TimerKind : uint8_t { CallTimeout, StreamIdle, EventFlush, WindowState };
 
 struct TimerArg {
   RuntimeImpl *im;
@@ -294,6 +302,12 @@ struct RuntimeImpl {
   bool grants_configured = false;
   bool grants_usable = false;
   std::function<void(const char *level, const std::string &message)> grant_log;
+  // Window state (P5a): $APPDATA/window-state.json, page-writable.
+  bool window_state_configured = false;
+  bool window_state_usable = false;
+  std::string window_state_dir;
+  std::map<std::string, winstate::Entry> window_states;
+  std::function<void(const char *level, const std::string &message)> window_state_log;
   std::string csp = Runtime::default_csp();
   std::string bridge;
   std::string init_extra;  // dev bridge, appended to the page bridge
@@ -457,6 +471,11 @@ struct RuntimeImpl {
           r.count = 1;
           post_event(*w, t.name, p);
         }
+        return;
+      }
+      case TimerKind::WindowState: {
+        w->state_timer = 0;
+        rt->save_window_state(w->id);
         return;
       }
     }
@@ -1258,6 +1277,130 @@ void Runtime::configure_grant_store(std::string app_data_dir, std::string app_id
   im.rebuild_session_caps();
 }
 
+void Runtime::configure_window_state(std::string app_data_dir,
+                                     std::function<void(const char *level, const std::string &message)> log) {
+  RuntimeImpl &im = *impl_;
+  if (im.window_state_configured) return;
+  im.window_state_configured = true;
+  im.window_state_log = std::move(log);
+  auto say = [&im](const char *level, const std::string &message) {
+    if (im.window_state_log) im.window_state_log(level, message);
+  };
+  if (app_data_dir.empty()) {
+    say("warn", "window state disabled: the platform reports no app data directory");
+    return;
+  }
+  im.window_state_dir = app_data_dir;
+  std::vector<std::string> ignored;
+  std::string why;
+  int e = winstate::load_file(im.window_state_dir, im.window_states, ignored, why);
+  if (e != 0 && e != ENOENT) {
+    // The file is damaged, oversized or from another version: ignore it as a
+    // whole, as with the grants file. A later save rewrites it.
+    say("warn", "ignoring the window state file: " + why);
+    im.window_states.clear();
+  }
+  for (const auto &line : ignored) say("warn", "ignoring window state entry " + line);
+  im.window_state_usable = true;
+}
+
+namespace {
+
+enum class StateRead { Ok, NoNormalGeometry, Unsupported, OutOfRange };
+
+// Reads a stateful window's geometry into `e`. A maximized window keeps the
+// last normal geometry so the restored size is not the full-screen size.
+StateRead read_window_state(WindowState &w, winstate::Entry &e) {
+  int fullscreen = 0;
+  // A fullscreen window's frame is the screen, not the geometry to restore.
+  if (tureen_pal_window_get_fullscreen(w.pal, &fullscreen) == TUREEN_OK && fullscreen && w.normal_valid) {
+    e = w.normal;
+    e.maximized = false;
+    return StateRead::Ok;
+  }
+  int maximized = 0;
+  if (tureen_pal_window_get_maximized(w.pal, &maximized) != TUREEN_OK) return StateRead::Unsupported;
+  if (maximized) {
+    if (!w.normal_valid) return StateRead::NoNormalGeometry;
+    e = w.normal;
+    e.maximized = true;
+    return StateRead::Ok;
+  }
+  int x = 0, y = 0, width = 0, height = 0;
+  if (tureen_pal_window_get_position(w.pal, &x, &y) != TUREEN_OK ||
+      tureen_pal_window_get_size(w.pal, &width, &height) != TUREEN_OK)
+    return StateRead::Unsupported;
+  if (width < winstate::kMinSize || width > winstate::kMaxSize || height < winstate::kMinSize ||
+      height > winstate::kMaxSize || x < -winstate::kMaxCoordinate || x > winstate::kMaxCoordinate ||
+      y < -winstate::kMaxCoordinate || y > winstate::kMaxCoordinate)
+    return StateRead::OutOfRange;
+  e = winstate::Entry{};
+  e.geometry = true;
+  e.x = x;
+  e.y = y;
+  e.width = width;
+  e.height = height;
+  w.normal = e;
+  w.normal_valid = true;
+  return StateRead::Ok;
+}
+
+}  // namespace
+
+void Runtime::save_window_state(uint64_t window_id) {
+  RuntimeImpl &im = *impl_;
+  WindowState *w = im.window(window_id);
+  if (!w || !w->persist_state || !im.window_state_usable) return;
+  im.cancel_timer(w->state_timer);
+  auto say = [&im](const char *level, const std::string &message) {
+    if (im.window_state_log) im.window_state_log(level, message);
+  };
+  winstate::Entry e;
+  switch (read_window_state(*w, e)) {
+    case StateRead::NoNormalGeometry:
+      say("warn", "window state for \"" + w->label + "\" not saved: no normal geometry");
+      return;
+    case StateRead::Unsupported:
+      say("warn", "window state for \"" + w->label + "\" not saved: the platform reports no geometry");
+      return;
+    case StateRead::OutOfRange:
+      say("warn", "window state for \"" + w->label + "\" not saved: the geometry is out of range");
+      return;
+    case StateRead::Ok: break;
+  }
+  e.visible = w->visible;
+  int fullscreen = 0;
+  if (tureen_pal_window_get_fullscreen(w->pal, &fullscreen) == TUREEN_OK) e.fullscreen = fullscreen != 0;
+  int decorations = 0;
+  if (tureen_pal_window_get_decorations(w->pal, &decorations) == TUREEN_OK) e.decorations = decorations != 0;
+  im.window_states[w->label] = e;
+  if (winstate::save_file(im.window_state_dir, im.window_states) != 0)
+    say("warn", "cannot write the window state file");
+}
+
+void Runtime::save_all_window_states() {
+  RuntimeImpl &im = *impl_;
+  if (!im.window_state_usable) return;
+  bool changed = false;
+  for (auto &kv : im.windows) {
+    WindowState &w = *kv.second;
+    if (!w.persist_state) continue;
+    im.cancel_timer(w.state_timer);
+    winstate::Entry e;
+    if (read_window_state(w, e) != StateRead::Ok) continue;
+    e.visible = w.visible;
+    int fullscreen = 0;
+    if (tureen_pal_window_get_fullscreen(w.pal, &fullscreen) == TUREEN_OK) e.fullscreen = fullscreen != 0;
+    int decorations = 0;
+    if (tureen_pal_window_get_decorations(w.pal, &decorations) == TUREEN_OK) e.decorations = decorations != 0;
+    im.window_states[w.label] = e;
+    changed = true;
+  }
+  if (!changed) return;
+  if (winstate::save_file(im.window_state_dir, im.window_states) != 0 && im.window_state_log)
+    im.window_state_log("warn", "cannot write the window state file");
+}
+
 uint64_t Runtime::add_persisted_grant(uint64_t window_id, std::string permission, std::string value, bool tree) {
   RuntimeImpl &im = *impl_;
   auto say = [&im](const char *level, const std::string &message) {
@@ -1416,6 +1559,9 @@ static int cb_close_request(void *ctx, tureen_window *w) {
   return static_cast<Runtime *>(ctx)->handle_close_request(w);
 }
 static int cb_quit_request(void *ctx) { return static_cast<Runtime *>(ctx)->handle_quit_request(); }
+static void cb_window_geometry(void *ctx, tureen_window *w) {
+  static_cast<Runtime *>(ctx)->handle_window_geometry(w);
+}
 
 tureen_status Runtime::init() {
   g_main_thread = std::this_thread::get_id();
@@ -1428,19 +1574,55 @@ tureen_status Runtime::init() {
   cb.on_document = cb_document;
   cb.on_close_request = cb_close_request;
   cb.on_quit_request = cb_quit_request;
+  cb.on_window_geometry = cb_window_geometry;
   tureen_status s = tureen_pal_init(&cb);
   if (s != TUREEN_OK) return s;
   return tureen_pal_scheme_register("tureen");
 }
 
-std::optional<uint64_t> Runtime::open_window(const WindowOptions &o) {
+std::optional<uint64_t> Runtime::open_window(const WindowOptions &o, tureen_status *status) {
+  RuntimeImpl &im = *impl_;
+  if (status) *status = TUREEN_ERROR;
   std::string label = o.label;
   if (label.empty()) label = window_by_label("main") ? "window-" + std::to_string(impl_->next_window) : "main";
   if (!ops::check_format("window-label", label) || window_by_label(label)) return std::nullopt;
+  auto say = [&im](const char *level, const std::string &message) {
+    if (im.window_state_log) im.window_state_log(level, message);
+  };
+  int width = o.width, height = o.height;
+  int x = 0, y = 0;
+  bool has_position = false, maximized = false;
+  winstate::Entry saved;
+  if (o.state && im.window_state_usable) {
+    auto it = im.window_states.find(label);
+    if (it != im.window_states.end() && it->second.geometry) {
+      saved = it->second;
+      int ax = 0, ay = 0, aw = 0, ah = 0;
+      if (tureen_pal_screen_work_area(saved.x, saved.y, saved.width, saved.height, &ax, &ay, &aw, &ah) !=
+          TUREEN_OK) {
+        say("warn", "window state for \"" + label + "\" ignored: the platform reports no screen area");
+      } else if (aw <= 0 || ah <= 0) {
+        say("warn", "window state for \"" + label + "\" ignored: the visible screen area is empty");
+      } else {
+        // Clamp: a window larger than the screen shrinks, an off-screen
+        // position moves fully onto the nearest visible screen.
+        saved.width = std::min(std::max(saved.width, o.min_width), aw);
+        saved.height = std::min(std::max(saved.height, o.min_height), ah);
+        saved.x = std::clamp(saved.x, ax, ax + aw - saved.width);
+        saved.y = std::clamp(saved.y, ay, ay + ah - saved.height);
+        width = saved.width;
+        height = saved.height;
+        x = saved.x;
+        y = saved.y;
+        has_position = true;
+        maximized = saved.maximized;
+      }
+    }
+  }
   tureen_window_desc d{};
   d.title = o.title.c_str();
-  d.width = o.width;
-  d.height = o.height;
+  d.width = width;
+  d.height = height;
   d.url = o.url.c_str();
   std::string init = "((adaptInvoke)=>{\n" + impl_->bridge + "\n})(" + impl_->invoke_adapter + ");\n" + impl_->init_extra;
   d.init_js = init.data();
@@ -1448,8 +1630,22 @@ std::optional<uint64_t> Runtime::open_window(const WindowOptions &o) {
   d.devtools = o.devtools ? 1 : 0;
   d.initial_load = o.initial_load;
   d.hidden = o.visible ? 0 : 1;
+  d.min_width = o.min_width;
+  d.min_height = o.min_height;
+  d.center = (!has_position && o.center) ? 1 : 0;
+  d.background_color = o.background_color.empty() ? nullptr : o.background_color.c_str();
+  d.title_bar_style = static_cast<int>(o.title_bar_style);
+  d.hidden_title = o.hidden_title ? 1 : 0;
+  d.theme = static_cast<int>(o.theme);
+  d.prevent_overflow = o.prevent_overflow ? 1 : 0;
+  d.has_position = has_position ? 1 : 0;
+  d.x = x;
+  d.y = y;
+  d.maximized = maximized ? 1 : 0;
   tureen_window *w = nullptr;
-  if (tureen_pal_window_create(&d, &w) != TUREEN_OK || !w) return std::nullopt;
+  tureen_status created = tureen_pal_window_create(&d, &w);
+  if (status) *status = created;
+  if (created != TUREEN_OK || !w) return std::nullopt;
   // The PAL loads the URL from the main loop, so no callback for `w` can
   // arrive before it is registered here.
   uint64_t id = impl_->next_window++;
@@ -1460,6 +1656,25 @@ std::optional<uint64_t> Runtime::open_window(const WindowOptions &o) {
   ws->title = o.title;
   ws->from_manifest = o.from_manifest;
   ws->visible = o.visible;
+  ws->persist_state = o.state;
+  if (has_position) {
+    ws->normal = saved;
+    ws->normal.maximized = false;
+    ws->normal_valid = true;
+  } else if (o.state) {
+    // Remember the geometry before a maximize; a save while maximized needs
+    // the normal size, not the zoomed frame.
+    int x0 = 0, y0 = 0, w0 = 0, h0 = 0;
+    if (tureen_pal_window_get_position(w, &x0, &y0) == TUREEN_OK &&
+        tureen_pal_window_get_size(w, &w0, &h0) == TUREEN_OK) {
+      ws->normal.geometry = true;
+      ws->normal.x = x0;
+      ws->normal.y = y0;
+      ws->normal.width = w0;
+      ws->normal.height = h0;
+      ws->normal_valid = true;
+    }
+  }
   impl_->windows.emplace(id, std::move(ws));
   impl_->by_pal[w] = id;
   // Persisted grants are applied to manifest windows only, before the page
@@ -1522,6 +1737,7 @@ bool Runtime::quit_gate() {
 int Runtime::handle_quit_request() {
   // A guarded window stays open and the quit is cancelled, but the request
   // stays pending: a later forced close resumes it with the same exit code.
+  save_all_window_states();
   if (!quit_gate()) {
     if (!impl_->pending_quit_code) impl_->pending_quit_code = 0;
     return 0;
@@ -1644,6 +1860,9 @@ void Runtime::set_test_invoke_adapter(std::string expression) {
 
 int Runtime::run() { return tureen_pal_run(); }
 void Runtime::quit(int code) {
+  // Persist window geometry before the app goes away. A quit that a guarded
+  // window vetoes has still saved the current geometry, which is harmless.
+  save_all_window_states();
   // Ask every guarded window first. A veto cancels the quit without closing
   // any window; a later forced close resumes it.
   if (!quit_gate()) {
@@ -1652,6 +1871,15 @@ void Runtime::quit(int code) {
   }
   impl_->pending_quit_code.reset();
   tureen_pal_quit(code);
+}
+
+void Runtime::handle_window_geometry(tureen_window *pw) {
+  RuntimeImpl &im = *impl_;
+  WindowState *w = im.window(pw);
+  if (!w || !w->persist_state || !im.window_state_usable) return;
+  // Debounce: a drag or resize produces a burst of callbacks.
+  im.cancel_timer(w->state_timer);
+  w->state_timer = im.start_timer(500, TimerKind::WindowState, w->id, 0);
 }
 
 void Runtime::emit(uint64_t window_id, std::string_view name, const json::Value &payload, bool lossless) {
@@ -1782,8 +2010,7 @@ bool Runtime::handle_navigate(tureen_window *, const char *url) {
   return u.substr(0, 13) == "tureen://app/" || u == "about:blank" || u == "about:srcdoc";
 }
 
-void Runtime::handle_close(tureen_window *pw) {
-  RuntimeImpl &im = *impl_;
+void Runtime::handle_close(tureen_window *pw) {  RuntimeImpl &im = *impl_;
   WindowState *w = im.window(pw);
   if (!w) return;
   // The PAL drops pending replies and scheme requests itself: mark calls
@@ -1809,6 +2036,8 @@ void Runtime::handle_close(tureen_window *pw) {
   }
   w->streams.clear();
   for (auto &kv : w->rates) im.cancel_timer(kv.second.flush_timer);
+  // Save the final geometry before the PAL window goes away (P5a).
+  if (w->persist_state) save_window_state(w->id);
   uint64_t id = w->id;
   std::string label = w->label;
   im.by_pal.erase(pw);

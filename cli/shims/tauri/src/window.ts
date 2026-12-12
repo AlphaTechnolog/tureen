@@ -18,7 +18,7 @@
 // @map CloseRequestedEvent mapped - Type; onCloseRequested enables the runtime close guard.
 // @map Theme mapped - Type.
 // @map Monitor mapped - Type.
-// @map WindowOptions partial - Type; only url, title, width, height and visible apply.
+// @map WindowOptions partial - Type; url, title, width, height, visible, minWidth, minHeight, center, backgroundColor, titleBarStyle, hiddenTitle, theme, state and preventOverflow apply.
 import { dragdrop, listen as tureenListen, window as win } from "@tureen/api";
 import { LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize, Size, logical } from "./dpi.js";
 import { emit as eventEmit, emitTo as eventEmitTo, listen as eventListen, once as eventOnce } from "./event.js";
@@ -67,9 +67,25 @@ export interface WindowOptions {
   title?: string;
   width?: number;
   height?: number;
+  minWidth?: number;
+  minHeight?: number;
   visible?: boolean;
+  center?: boolean;
+  backgroundColor?: string;
+  titleBarStyle?: "visible" | "hidden" | "overlay";
+  hiddenTitle?: boolean;
+  theme?: "light" | "dark" | "system";
+  state?: boolean;
+  preventOverflow?: boolean;
   [option: string]: unknown;
 }
+
+// A Window constructor without any of these creates nothing; the runtime
+// window already exists (getCurrentWindow) or is opened by another call.
+const CREATE_OPTIONS = [
+  "url", "title", "width", "height", "minWidth", "minHeight", "visible", "center", "backgroundColor",
+  "titleBarStyle", "hiddenTitle", "theme", "state", "preventOverflow",
+] as const;
 
 const ratio = () => (typeof devicePixelRatio === "number" ? devicePixelRatio : 1);
 
@@ -167,12 +183,15 @@ export class Window {
 
   constructor(label: string, options: WindowOptions = {}) {
     this.label = label;
-    if (options.url === undefined && options.title === undefined && options.width === undefined &&
-        options.visible === undefined) return;
+    if (!CREATE_OPTIONS.some((key) => options[key] !== undefined)) return;
     win
       .create({
         label, url: options.url, title: options.title, width: options.width, height: options.height,
         visible: options.visible === false ? false : undefined,
+        minWidth: options.minWidth, minHeight: options.minHeight, center: options.center,
+        backgroundColor: options.backgroundColor, titleBarStyle: options.titleBarStyle,
+        hiddenTitle: options.hiddenTitle, theme: options.theme, state: options.state,
+        preventOverflow: options.preventOverflow,
       })
       .then(() => eventEmit(`tauri://created`))
       .catch((e: unknown) => warnOnce(`new Window(${label})`, String(e)));

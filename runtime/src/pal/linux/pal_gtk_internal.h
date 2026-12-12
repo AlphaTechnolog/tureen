@@ -24,6 +24,10 @@ struct tureen_window {
   // gtk_window_resize is asynchronous, so get_size reports it meanwhile.
   int want_w = 0, want_h = 0;
   gint64 want_at = 0;
+  // Last geometry seen in a configure event. The state getters use it while
+  // the window is being destroyed, when GTK no longer reports a position.
+  int last_x = 0, last_y = 0, last_w = 0, last_h = 0;
+  bool prevent_overflow = false;
   bool closing = false;
 };
 

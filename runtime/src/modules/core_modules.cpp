@@ -1,6 +1,7 @@
 // Core modules: app, window, event, path and os.
 #include "core_modules.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -109,6 +110,12 @@ void register_core_modules(Runtime &rt, const AppInfo &app, const AppDirs &dirs)
   });
 
   // ---- window ----
+  // Window state (P5a) lives in $APPDATA/window-state.json. It is loaded
+  // before any window opens; the file is page-writable, so entries are
+  // validated and clamped when applied.
+  rt.configure_window_state(dirs.app_data, [](const char *level, const std::string &message) {
+    std::fprintf(stderr, "tureen: window state: %s: %s\n", level, message.c_str());
+  });
   rt.register_op("window.list", {}, [&rt](Request &r) {
     json::Value a = json::Value::array();
     for (const auto &w : rt.windows()) a.push(window_json(w));
@@ -137,7 +144,30 @@ void register_core_modules(Runtime &rt, const AppInfo &app, const AppDirs &dirs)
     if ((v = r.args.get("width"))) o.width = static_cast<int>(v->as_int().value_or(o.width));
     if ((v = r.args.get("height"))) o.height = static_cast<int>(v->as_int().value_or(o.height));
     if ((v = r.args.get("visible"))) o.visible = v->as_bool();
-    if (!rt.open_window(o)) {
+    if ((v = r.args.get("minWidth"))) o.min_width = static_cast<int>(v->as_int().value_or(o.min_width));
+    if ((v = r.args.get("minHeight"))) o.min_height = static_cast<int>(v->as_int().value_or(o.min_height));
+    if ((v = r.args.get("center"))) o.center = v->as_bool();
+    if ((v = r.args.get("backgroundColor"))) o.background_color = v->text();
+    if ((v = r.args.get("titleBarStyle"))) {
+      const std::string &t = v->text();
+      o.title_bar_style =
+          t == "hidden" ? TitleBarStyle::Hidden : t == "overlay" ? TitleBarStyle::Overlay : TitleBarStyle::Visible;
+    }
+    if ((v = r.args.get("hiddenTitle"))) o.hidden_title = v->as_bool();
+    if ((v = r.args.get("theme"))) {
+      const std::string &t = v->text();
+      o.theme = t == "light" ? WindowTheme::Light : t == "dark" ? WindowTheme::Dark : WindowTheme::System;
+    }
+    if ((v = r.args.get("state"))) o.state = v->as_bool();
+    if ((v = r.args.get("preventOverflow"))) o.prevent_overflow = v->as_bool();
+    tureen_status created = TUREEN_OK;
+    if (!rt.open_window(o, &created)) {
+      if (created == TUREEN_UNSUPPORTED) {
+        r.responder.respond(Result::error(
+            code::kUnsupported,
+            "the platform does not support the requested window chrome (titleBarStyle, hiddenTitle or theme)"));
+        return;
+      }
       r.responder.respond(Result::error(code::kInternal, "the window could not be created"));
       return;
     }

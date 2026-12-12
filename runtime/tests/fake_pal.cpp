@@ -1,5 +1,6 @@
 #include "fake_pal.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cctype>
 #include <cstdio>
@@ -21,9 +22,16 @@ struct tureen_window {
   std::vector<std::string> evals;
   std::string title;
   int width = 0, height = 0;
+  int x = 0, y = 0;
   int focus_count = 0;
   bool visible = true;
   std::string url;
+  // Window chrome and state (P5a).
+  int min_width = 0, min_height = 0;
+  bool center = false, prevent_overflow = false, hidden_title = false, maximized = false;
+  bool fullscreen = false, decorations = true;
+  int title_bar_style = 0, theme = 0;
+  std::string background_color;
 };
 struct tureen_reply {
   int ticket;
@@ -46,6 +54,7 @@ std::set<tureen_reply *> g_live_replies;
 std::set<tureen_scheme_request *> g_live_requests;
 int g_ticket = 1;
 int64_t g_now = 1000000000;
+std::vector<fake::Rect> g_screens;  // empty: one 1920x1080 screen at 0,0
 struct Timer {
   int64_t due;
   tureen_main_fn fn;
@@ -58,6 +67,43 @@ std::condition_variable g_cv;
 std::deque<std::pair<tureen_main_fn, void *>> g_posted;
 int g_quit = -1;
 bool g_scheme = false;
+
+const std::vector<fake::Rect> &screens() {
+  static const std::vector<fake::Rect> kDefault = {{0, 0, 1920, 1080}};
+  return g_screens.empty() ? kDefault : g_screens;
+}
+
+fake::Rect work_area_for(int x, int y, int width, int height) {
+  const auto &all = screens();
+  const fake::Rect *best = &all.front();
+  double best_score = -1e18;
+  for (const auto &s : all) {
+    long long inter_w = std::max(0, std::min(x + width, s.x + s.width) - std::max(x, s.x));
+    long long inter_h = std::max(0, std::min(y + height, s.y + s.height) - std::max(y, s.y));
+    double area = static_cast<double>(inter_w) * inter_h;
+    double dx = (s.x + s.width / 2.0) - (x + width / 2.0);
+    double dy = (s.y + s.height / 2.0) - (y + height / 2.0);
+    double score = area > 0 ? area : -(dx * dx + dy * dy);
+    if (score > best_score) {
+      best_score = score;
+      best = &s;
+    }
+  }
+  return *best;
+}
+
+void clamp_window(tureen_window *w) {
+  if (!w || !w->prevent_overflow) return;
+  fake::Rect area = work_area_for(w->x, w->y, w->width, w->height);
+  if (w->width > area.width) w->width = area.width;
+  if (w->height > area.height) w->height = area.height;
+  w->x = std::clamp(w->x, area.x, area.x + area.width - w->width);
+  w->y = std::clamp(w->y, area.y, area.y + area.height - w->height);
+}
+
+void geometry_changed(tureen_window *w) {
+  if (g_cb.on_window_geometry) g_cb.on_window_geometry(g_cb.ctx, w);
+}
 }  // namespace
 
 namespace fake {
@@ -77,6 +123,7 @@ void reset() {
   }
   g_quit = -1;
   g_scheme = false;
+  g_screens.clear();
   g_cb = {};
   reset_modules();
 }
@@ -204,6 +251,55 @@ void clear_results() {
     it = it->second ? g_responses.erase(it) : std::next(it);
 }
 
+Chrome chrome(tureen_window *w) {
+  Chrome c;
+  if (!w) return c;
+  c.min_width = w->min_width;
+  c.min_height = w->min_height;
+  c.center = w->center;
+  c.hidden_title = w->hidden_title;
+  c.prevent_overflow = w->prevent_overflow;
+  c.maximized = w->maximized;
+  c.title_bar_style = w->title_bar_style;
+  c.theme = w->theme;
+  c.background_color = w->background_color;
+  return c;
+}
+
+Rect geometry(tureen_window *w) { return w ? Rect{w->x, w->y, w->width, w->height} : Rect{}; }
+bool maximized(tureen_window *w) { return w && w->maximized; }
+
+void move_window(tureen_window *w, int x, int y) {
+  if (!w) return;
+  w->x = x;
+  w->y = y;
+  clamp_window(w);
+  geometry_changed(w);
+}
+
+void resize_window(tureen_window *w, int width, int height) {
+  if (!w) return;
+  w->width = width;
+  w->height = height;
+  clamp_window(w);
+  geometry_changed(w);
+}
+
+void set_maximized(tureen_window *w, bool on) {
+  if (!w) return;
+  w->maximized = on;
+  geometry_changed(w);
+}
+
+void set_fullscreen(tureen_window *w, bool fullscreen) {
+  if (w) w->fullscreen = fullscreen;
+}
+void set_decorations(tureen_window *w, bool decorations) {
+  if (w) w->decorations = decorations;
+}
+void reset_screens() { g_screens.clear(); }
+void add_screen(int x, int y, int width, int height) { g_screens.push_back(Rect{x, y, width, height}); }
+
 }  // namespace fake
 
 extern "C" {
@@ -238,13 +334,32 @@ tureen_status tureen_pal_scheme_register(const char *scheme) {
 tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_window **out) {
   if (!d || !out) return TUREEN_INVALID_ARGUMENT;
   g_windows.push_back(std::make_unique<tureen_window>());
-  g_windows.back()->id = static_cast<int>(g_windows.size());
-  g_windows.back()->title = d->title ? d->title : "";
-  g_windows.back()->width = d->width;
-  g_windows.back()->height = d->height;
-  g_windows.back()->visible = !d->hidden;
-  g_windows.back()->url = d->url ? d->url : "";
-  *out = g_windows.back().get();
+  tureen_window *w = g_windows.back().get();
+  w->id = static_cast<int>(g_windows.size());
+  w->title = d->title ? d->title : "";
+  w->width = d->width;
+  w->height = d->height;
+  w->visible = !d->hidden;
+  w->url = d->url ? d->url : "";
+  w->min_width = d->min_width;
+  w->min_height = d->min_height;
+  w->center = d->center != 0;
+  w->hidden_title = d->hidden_title != 0;
+  w->prevent_overflow = d->prevent_overflow != 0;
+  w->maximized = d->maximized != 0;
+  w->title_bar_style = d->title_bar_style;
+  w->theme = d->theme;
+  w->background_color = d->background_color ? d->background_color : "";
+  if (d->has_position) {
+    w->x = d->x;
+    w->y = d->y;
+  } else if (w->center) {
+    fake::Rect area = work_area_for(0, 0, w->width, w->height);
+    w->x = area.x + (area.width - w->width) / 2;
+    w->y = area.y + (area.height - w->height) / 2;
+  }
+  clamp_window(w);
+  *out = w;
   return TUREEN_OK;
 }
 tureen_status tureen_pal_window_close(tureen_window *w) {
@@ -263,7 +378,7 @@ tureen_status tureen_pal_window_set_size(tureen_window *w, int width, int height
   return TUREEN_OK;
 }
 tureen_status tureen_pal_window_get_size(tureen_window *w, int *width, int *height) {
-  if (!w || !w->open || !width || !height) return TUREEN_INVALID_ARGUMENT;
+  if (!w || !width || !height) return TUREEN_INVALID_ARGUMENT;
   *width = w->width;
   *height = w->height;
   return TUREEN_OK;
@@ -277,6 +392,56 @@ tureen_status tureen_pal_window_focus(tureen_window *w) {
 tureen_status tureen_pal_window_set_visible(tureen_window *w, int visible) {
   if (!w || !w->open) return TUREEN_INVALID_ARGUMENT;
   w->visible = visible != 0;
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_get_position(tureen_window *w, int *x, int *y) {
+  if (!w || !x || !y) return TUREEN_INVALID_ARGUMENT;
+  *x = w->x;
+  *y = w->y;
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_set_position(tureen_window *w, int x, int y) {
+  if (!w || !w->open) return TUREEN_INVALID_ARGUMENT;
+  w->x = x;
+  w->y = y;
+  clamp_window(w);
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_set_maximized(tureen_window *w, int maximized) {
+  if (!w || !w->open) return TUREEN_INVALID_ARGUMENT;
+  w->maximized = maximized != 0;
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_get_maximized(tureen_window *w, int *maximized) {
+  if (!w || !maximized) return TUREEN_INVALID_ARGUMENT;
+  *maximized = w->maximized ? 1 : 0;
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_get_fullscreen(tureen_window *w, int *fullscreen) {
+  if (!w || !fullscreen) return TUREEN_INVALID_ARGUMENT;
+  *fullscreen = w->fullscreen ? 1 : 0;
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_get_decorations(tureen_window *w, int *decorations) {
+  if (!w || !decorations) return TUREEN_INVALID_ARGUMENT;
+  *decorations = w->decorations ? 1 : 0;
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_screen_work_area(int x, int y, int width, int height, int *area_x, int *area_y,
+                                          int *area_width, int *area_height) {
+  if (!area_x || !area_y || !area_width || !area_height) return TUREEN_INVALID_ARGUMENT;
+  fake::Rect area = work_area_for(x, y, width, height);
+  *area_x = area.x;
+  *area_y = area.y;
+  *area_width = area.width;
+  *area_height = area.height;
   return TUREEN_OK;
 }
 tureen_status tureen_pal_webview_post(tureen_window *w, const uint8_t *json, size_t len) {

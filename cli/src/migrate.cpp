@@ -249,13 +249,13 @@ S vite_config(const Project &pr) {
 
 // Tauri window options that Tureen windows do not have.
 bool known_window_option(const S &k) {
-  return oneof(k,{"decorations","transparent","resizable","fullscreen","alwaysOnTop","alwaysOnBottom","minWidth",
-                  "minHeight","maxWidth","maxHeight","center","x","y","visible","skipTaskbar","maximized","minimizable",
-                  "maximizable","closable","focus","focused","titleBarStyle","hiddenTitle","shadow","theme",
+  return oneof(k,{"decorations","transparent","resizable","fullscreen","alwaysOnTop","alwaysOnBottom","maxWidth",
+                  "maxHeight","x","y","visible","skipTaskbar","maximized","minimizable",
+                  "maximizable","closable","focus","focused","shadow",
                   "dragDropEnabled","contentProtected","visibleOnAllWorkspaces","windowEffects","incognito",
-                  "additionalBrowserArgs","userAgent","tabbingIdentifier","trafficLightPosition","backgroundColor",
+                  "additionalBrowserArgs","userAgent","tabbingIdentifier","trafficLightPosition",
                   "zoomHotkeysEnabled","browserExtensionsEnabled","useHttpsScheme","devtools","parent","acceptFirstMouse",
-                  "create","windowClassname","proxyUrl","scrollBarStyle","preventOverflow","allowLinkPreview"});
+                  "create","windowClassname","proxyUrl","scrollBarStyle","allowLinkPreview"});
 }
 
 struct Frontend {
@@ -441,10 +441,37 @@ void tauri(Project &pr, Analysis &a, const Config &c, V &app, V &manifest, Front
         project(a,file,wl,"window.visible","mapped","Opens hidden at start; show() and hide() call window.show and "
                 "window.hide, which need window:modify with label "+label+" in the window scope of the caller.",
                 "hidden-windows");
+      } else if (oneof(kv.first,{"minWidth","minHeight"})) {
+        auto x=kv.second.is_number()?kv.second.as_int():std::nullopt;
+        if (x && *x>=0 && *x<=16384) win.set(kv.first,kv.second);
+        else project(a,file,wl,"window."+kv.first,"manual","Minimum size outside 0-16384 or not an integer; not copied.");
+      } else if (kv.first=="center" && kv.second.is_bool()) {
+        win.set("center",kv.second);
+      } else if (kv.first=="preventOverflow" && kv.second.is_bool()) {
+        win.set("preventOverflow",kv.second);
+      } else if (kv.first=="hiddenTitle" && kv.second.is_bool()) {
+        win.set("hiddenTitle",kv.second);
+      } else if (kv.first=="backgroundColor") {
+        S color=kv.second.is_string()?kv.second.text():S();
+        if (ops::check_format("color",color)) win.set("backgroundColor",str(color));
+        else project(a,file,wl,"window.backgroundColor","manual","Expected #RRGGBB or #RRGGBBAA; not copied.");
+      } else if (kv.first=="titleBarStyle") {
+        S style=kv.second.is_string()?kv.second.text():S();
+        if (oneof(style,{"visible","hidden","overlay"})) win.set("titleBarStyle",str(style));
+        else if (style=="transparent") {
+          win.set("titleBarStyle",str("hidden"));
+          project(a,file,wl,"window.titleBarStyle: transparent","partial",
+                  "Tauri's transparent style maps to hidden: content under a transparent title bar. Overlay adds "
+                  "hiddenTitle semantics; overlay is copied as is.","window-chrome");
+        } else project(a,file,wl,"window.titleBarStyle","manual","Expected visible, hidden, overlay or transparent; not copied.");
+      } else if (kv.first=="theme") {
+        S theme=kv.second.is_string()?kv.second.text():S();
+        if (oneof(theme,{"light","dark"})) win.set("theme",str(theme));
+        else project(a,file,wl,"window.theme","manual","Expected light or dark; system is the default.");
       } else if (kv.first!="label") {
         if (known_window_option(kv.first))
           project(a,file,wl,"window."+kv.first,"not-implemented",
-                  "Tureen windows have label, title, width, height, url and visible only.","not-implemented");
+                  "No equivalent option in tureen.json windows[].","not-implemented");
         else project(a,file,wl,"window."+kv.first,"manual","Unknown window option; not copied.");
       }
     }

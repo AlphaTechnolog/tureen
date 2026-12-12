@@ -16,6 +16,7 @@
 
 #include "grant_store.h"
 #include "json.h"
+#include "manifest.h"
 #include "policy.h"
 #include "tureen/pal.h"
 
@@ -168,6 +169,15 @@ struct WindowOptions {
   // grants (ADR 0013) apply to these windows, never to `window.create`.
   bool from_manifest = false;
   void (*initial_load)(int ok) = nullptr;
+  // Window chrome (P5a). The manifest and window.create set these.
+  int min_width = 0, min_height = 0;  // content minimum; 0: no minimum
+  bool center = true;                 // ignored when a state entry restores a position
+  std::string background_color;       // "#RRGGBB" or "#RRGGBBAA"; empty: default
+  TitleBarStyle title_bar_style = TitleBarStyle::Visible;
+  bool hidden_title = false;
+  WindowTheme theme = WindowTheme::System;
+  bool prevent_overflow = true;  // keep the window inside the visible screen
+  bool state = false;            // persist and restore geometry under `label`
 };
 
 struct WindowInfo {
@@ -229,7 +239,10 @@ class Runtime {
 
   // ---- running ----
   tureen_status init();  // registers callbacks and the scheme
-  std::optional<uint64_t> open_window(const WindowOptions &opts);
+  // `status` is set to the PAL result when the window cannot be created; a
+  // platform that does not support the requested chrome returns
+  // TUREEN_UNSUPPORTED.
+  std::optional<uint64_t> open_window(const WindowOptions &opts, tureen_status *status = nullptr);
   void close_window(uint64_t window_id);  // force close: bypasses the close guard
   // Close guard (ADR 0016). request_close closes the window when force is set
   // or no guard applies; with a guard it emits window.close-requested once and
@@ -301,6 +314,12 @@ class Runtime {
   // window is opened; a bad file is ignored and reported through `log`.
   void configure_grant_store(std::string app_data_dir, std::string app_id,
                              std::function<void(const char *level, const std::string &message)> log = {});
+  // Window state (P5a): loads <app data>/window-state.json. Call before the
+  // first window is opened. A malformed file or entry is ignored and reported
+  // through `log`; the file is page-writable, so the values are never trusted
+  // and every restored geometry is clamped to the visible screen.
+  void configure_window_state(std::string app_data_dir,
+                              std::function<void(const char *level, const std::string &message)> log = {});
   // Adds a persisted fs:read or fs:write grant for a window created from
   // tureen.json windows[]. Returns the stable grant id, or 0 when persistence
   // is unavailable or the window may not own a persisted grant.
@@ -335,11 +354,18 @@ class Runtime {
   // allows, so a platform's Cmd+Q path never stops the loop directly.
   int handle_close_request(tureen_window *w);
   int handle_quit_request();
+  // The window moved or changed size: start or restart the debounced save.
+  void handle_window_geometry(tureen_window *w);
 
  private:
+  friend struct RuntimeImpl;
   // Asks every guarded window; returns true when none vetoes. Emits at most
   // one window.close-requested per window until it answers.
   bool quit_gate();
+  // Window state: reads a window's geometry into the in-memory map and writes
+  // the file. save_all_window_states runs before a quit and on last close.
+  void save_window_state(uint64_t window_id);
+  void save_all_window_states();
   Limits limits_;
   std::unique_ptr<RuntimeImpl> impl_;
 };

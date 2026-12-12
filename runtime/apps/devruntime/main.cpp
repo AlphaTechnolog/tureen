@@ -404,6 +404,15 @@ class DevHost {
       o.url = base_url() + s.url;
       o.visible = s.visible;
       o.devtools = true;
+      o.min_width = s.min_width;
+      o.min_height = s.min_height;
+      o.center = s.center;
+      o.background_color = s.background_color;
+      o.title_bar_style = s.title_bar_style;
+      o.hidden_title = s.hidden_title;
+      o.theme = s.theme;
+      o.state = s.state;
+      o.prevent_overflow = s.prevent_overflow;
       o.from_manifest = true;
       if (!rt.open_window(o)) return false;
     }

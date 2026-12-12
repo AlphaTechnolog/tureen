@@ -32,6 +32,12 @@ struct tureen_window {
   bool devtools = false;
   bool closing = false;
   void (*initial_load)(int) = nullptr;  // update trial: first page load result
+  // Window chrome and state (P5a).
+  int min_w = 0, min_h = 0;  // logical content minimum
+  bool prevent_overflow = false;
+  bool has_background = false;
+  COREWEBVIEW2_COLOR background{};
+  bool start_maximized = false;  // maximize when a hidden window is shown
   std::set<tureen_reply *> replies;
   std::set<tureen_scheme_request *> requests;
   // Standard modules (pal_win_modules.cpp).

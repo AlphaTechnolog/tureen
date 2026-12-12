@@ -27,6 +27,12 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "@tauri-apps/plugin-dialog" in preview["markdown"]
     manifest = preview["manifest"]
     assert manifest["windows"][0]["url"] == "/editor.html"
+    first = manifest["windows"][0]
+    assert first["minWidth"] == 600 and first["minHeight"] == 400, first
+    assert first["center"] is True and first["preventOverflow"] is False, first
+    assert first["backgroundColor"] == "#1e1e1e", first
+    assert first["titleBarStyle"] == "overlay" and first["hiddenTitle"] is True, first
+    assert first["theme"] == "dark", first
     assert manifest["frontend"]["dist"] == "dist"
     scope = manifest["capabilities"][0]["scopes"]
     assert scope == {"window": {"allow": ["editor"]}, "shell": {"allow": ["https://example.org/docs"]}}
@@ -70,11 +76,20 @@ with tempfile.TemporaryDirectory() as tmp:
     odd = pathlib.Path(shutil.copytree(fixtures / "tauri", root / "odd"))
     conf = odd / "src-tauri/tauri.conf.json"
     data = json.loads(conf.read_text())
-    data["app"]["windows"] = [{"label": "main window", "title": "", "width": 50, "height": 650.5}]
+    data["app"]["windows"] = [
+        {"label": "main window", "title": "", "width": 50, "height": 650.5,
+         "minWidth": -1, "minHeight": "tall", "center": "yes", "backgroundColor": "red",
+         "titleBarStyle": "diagonal", "hiddenTitle": 1, "theme": "sepia", "preventOverflow": "no"},
+        {"label": "transparent", "titleBarStyle": "transparent"},
+    ]
     conf.write_text(json.dumps(data))
     odd_result = run("tauri", odd)
     assert odd_result["manifest"]["windows"][0] == {"label": "main", "url": "/"}, odd_result["manifest"]["windows"]
-    for item in ["window.title", "window.width", "window.height", "window.label: main window"]:
+    assert odd_result["manifest"]["windows"][1]["titleBarStyle"] == "hidden"
+    for item in ["window.title", "window.width", "window.height", "window.label: main window",
+                 "window.minWidth", "window.minHeight", "window.center", "window.backgroundColor",
+                 "window.titleBarStyle", "window.hiddenTitle", "window.theme", "window.preventOverflow",
+                 "window.titleBarStyle: transparent"]:
         assert item in odd_result["markdown"], item
     # A Vite + SvelteKit project: aliases instead of rewritten imports,
     # client-side routes, inline scripts and --check.

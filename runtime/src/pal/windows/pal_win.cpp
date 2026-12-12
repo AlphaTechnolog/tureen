@@ -10,8 +10,10 @@
 #include <objbase.h>
 #include <shlwapi.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -344,6 +346,17 @@ void create_controller(tureen_window *w) {
             w->ctrl = ctrl;
             ctrl->AddRef();
             ctrl->get_CoreWebView2(&w->wv);
+            if (w->has_background) {
+              // The page background before the document paints. Older
+              // WebView2 runtimes lack the controller2 interface.
+              ICoreWebView2Controller2 *ctrl2 = nullptr;
+              if (SUCCEEDED(ctrl->QueryInterface(IID_PPV_ARGS(&ctrl2))) && ctrl2) {
+                ctrl2->put_DefaultBackgroundColor(w->background);
+                ctrl2->Release();
+              } else {
+                std::fprintf(stderr, "tureen: cannot apply the requested window background\n");
+              }
+            }
             RECT rc;
             GetClientRect(w->hwnd, &rc);
             ctrl->put_Bounds(rc);
@@ -467,15 +480,41 @@ LRESULT CALLBACK msg_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(h, m, wp, lp);
 }
 
+void geometry_changed(tureen_window *w) {
+  if (w && g_windows.count(w) && g_cb.on_window_geometry) g_cb.on_window_geometry(g_cb.ctx, w);
+}
+
+// Geometry getters also work while the window is destroyed: the core saves
+// the final state from WM_DESTROY, before the struct is deleted.
+bool present(tureen_window *w) { return w && g_windows.count(w) && w->hwnd; }
+
 LRESULT CALLBACK win_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
   auto *w = reinterpret_cast<tureen_window *>(GetWindowLongPtrW(h, GWLP_USERDATA));
   switch (m) {
+    case WM_GETMINMAXINFO: {
+      if (!w || (w->min_w <= 0 && w->min_h <= 0)) break;
+      DefWindowProcW(h, m, wp, lp);
+      auto *mmi = reinterpret_cast<MINMAXINFO *>(lp);
+      UINT dpi = GetDpiForWindow(h);
+      if (!dpi) return 0;
+      RECT r{0, 0, MulDiv(w->min_w, static_cast<int>(dpi), 96), MulDiv(w->min_h, static_cast<int>(dpi), 96)};
+      DWORD style = static_cast<DWORD>(GetWindowLongPtrW(h, GWL_STYLE));
+      DWORD ex = static_cast<DWORD>(GetWindowLongPtrW(h, GWL_EXSTYLE));
+      AdjustWindowRectExForDpi(&r, style, FALSE, ex, dpi);
+      if (w->min_w > 0) mmi->ptMinTrackSize.x = std::max<LONG>(mmi->ptMinTrackSize.x, r.right - r.left);
+      if (w->min_h > 0) mmi->ptMinTrackSize.y = std::max<LONG>(mmi->ptMinTrackSize.y, r.bottom - r.top);
+      return 0;
+    }
     case WM_SIZE:
       if (w && w->ctrl) {
         RECT rc;
         GetClientRect(h, &rc);
         w->ctrl->put_Bounds(rc);
       }
+      if (w) geometry_changed(w);
+      return 0;
+    case WM_MOVE:
+      if (w) geometry_changed(w);
       return 0;
     case WM_COMMAND:
       if (w && known(w) && HIWORD(wp) == 0 && !lp && tureen_win_menu_command(w, LOWORD(wp))) return 0;
@@ -506,6 +545,48 @@ LRESULT CALLBACK win_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
       return 0;
   }
   return DefWindowProcW(h, m, wp, lp);
+}
+
+bool parse_color(const char *text, COREWEBVIEW2_COLOR *out) {
+  if (!text || text[0] != '#') return false;
+  size_t n = std::strlen(text);
+  if (n != 7 && n != 9) return false;
+  unsigned int v[4] = {0, 0, 0, 255};
+  for (size_t i = 1; i < n; i += 2) {
+    unsigned int x = 0;
+    for (size_t j = 0; j < 2; j++) {
+      char c = text[i + j];
+      int d = c >= '0' && c <= '9' ? c - '0'
+              : c >= 'a' && c <= 'f' ? c - 'a' + 10
+              : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                     : -1;
+      if (d < 0) return false;
+      x = x * 16 + static_cast<unsigned int>(d);
+    }
+    v[(i - 1) / 2] = x;
+  }
+  out->A = static_cast<BYTE>(v[3]);
+  out->R = static_cast<BYTE>(v[0]);
+  out->G = static_cast<BYTE>(v[1]);
+  out->B = static_cast<BYTE>(v[2]);
+  return true;
+}
+
+// Work area in logical pixels. Windows reports monitor rectangles in physical
+// pixels; the system DPI is the approximation for a per-monitor layout.
+bool monitor_work_area_logical(int x, int y, int width, int height, int *ax, int *ay, int *aw, int *ah) {
+  UINT dpi = GetDpiForSystem();
+  RECT want{MulDiv(x, static_cast<int>(dpi), 96), MulDiv(y, static_cast<int>(dpi), 96),
+            MulDiv(x + width, static_cast<int>(dpi), 96), MulDiv(y + height, static_cast<int>(dpi), 96)};
+  HMONITOR monitor = MonitorFromRect(&want, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO info{};
+  info.cbSize = sizeof info;
+  if (!monitor || !GetMonitorInfoW(monitor, &info)) return false;
+  *ax = MulDiv(info.rcWork.left, 96, static_cast<int>(dpi));
+  *ay = MulDiv(info.rcWork.top, 96, static_cast<int>(dpi));
+  *aw = MulDiv(info.rcWork.right - info.rcWork.left, 96, static_cast<int>(dpi));
+  *ah = MulDiv(info.rcWork.bottom - info.rcWork.top, 96, static_cast<int>(dpi));
+  return true;
 }
 
 }  // namespace
@@ -647,14 +728,62 @@ tureen_status tureen_pal_scheme_register(const char *scheme) {
 tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_window **out) {
   if (!g_inited || !d || !out || !d->url) return TUREEN_INVALID_ARGUMENT;
   if (g_env_failed) return TUREEN_UNSUPPORTED;
+  // Custom chrome and per-window themes need APIs Win32 does not expose for a
+  // page drawn under the title bar. Report them instead of ignoring them.
+  if (d->title_bar_style != TUREEN_TITLE_BAR_VISIBLE || d->hidden_title) return TUREEN_UNSUPPORTED;
+  if (d->theme != TUREEN_THEME_SYSTEM) return TUREEN_UNSUPPORTED;
+  COREWEBVIEW2_COLOR background{};
+  bool has_background = false;
+  if (d->background_color && *d->background_color) {
+    if (!parse_color(d->background_color, &background)) return TUREEN_INVALID_ARGUMENT;
+    has_background = true;
+  }
   auto *w = new tureen_window{};
   w->url = d->url;
   if (d->init_js) w->init_js.assign(d->init_js, d->init_js_len);
   w->devtools = d->devtools != 0;
   w->initial_load = d->initial_load;
+  w->min_w = d->min_width > 0 ? d->min_width : 0;
+  w->min_h = d->min_height > 0 ? d->min_height : 0;
+  w->prevent_overflow = d->prevent_overflow != 0;
+  w->has_background = has_background;
+  w->background = background;
   std::string title = d->title ? d->title : "Tureen";
-  w->hwnd = CreateWindowExW(0, L"TureenWindow", widen(title).c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
-                            CW_USEDEFAULT, d->width > 0 ? d->width : 800, d->height > 0 ? d->height : 600, nullptr,
+  int width = d->width > 0 ? d->width : 800;
+  int height = d->height > 0 ? d->height : 600;
+  UINT dpi = GetDpiForSystem();
+  DWORD style = WS_OVERLAPPEDWINDOW;
+  RECT frame{0, 0, MulDiv(width, static_cast<int>(dpi), 96), MulDiv(height, static_cast<int>(dpi), 96)};
+  AdjustWindowRectExForDpi(&frame, style, FALSE, 0, dpi);
+  int outer_w = frame.right - frame.left;
+  int outer_h = frame.bottom - frame.top;
+  int px = CW_USEDEFAULT, py = CW_USEDEFAULT;
+  int logical_cw = width, logical_ch = height;
+  if (d->has_position) {
+    px = MulDiv(d->x, static_cast<int>(dpi), 96);
+    py = MulDiv(d->y, static_cast<int>(dpi), 96);
+    if (w->prevent_overflow) {
+      int ax = 0, ay = 0, aw = 0, ah = 0;
+      if (monitor_work_area_logical(d->x, d->y, logical_cw, logical_ch, &ax, &ay, &aw, &ah)) {
+        int x = d->x, y = d->y;
+        if (x < ax) x = ax;
+        if (x > ax + aw - logical_cw) x = std::max(ax, ax + aw - logical_cw);
+        if (y < ay) y = ay;
+        if (y > ay + ah - logical_ch) y = std::max(ay, ay + ah - logical_ch);
+        px = MulDiv(x, static_cast<int>(dpi), 96);
+        py = MulDiv(y, static_cast<int>(dpi), 96);
+      }
+    }
+  } else if (d->center) {
+    int ax = 0, ay = 0, aw = 0, ah = 0;
+    if (monitor_work_area_logical(0, 0, logical_cw, logical_ch, &ax, &ay, &aw, &ah)) {
+      int x = ax + (aw - logical_cw) / 2;
+      int y = ay + (ah - logical_ch) / 2;
+      px = MulDiv(x, static_cast<int>(dpi), 96);
+      py = MulDiv(y, static_cast<int>(dpi), 96);
+    }
+  }
+  w->hwnd = CreateWindowExW(0, L"TureenWindow", widen(title).c_str(), style, px, py, outer_w, outer_h, nullptr,
                             nullptr, GetModuleHandleW(nullptr), nullptr);
   if (!w->hwnd) {
     delete w;
@@ -662,8 +791,13 @@ tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_windo
   }
   SetWindowLongPtrW(w->hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(w));
   g_windows.insert(w);
+  w->start_maximized = d->maximized != 0 && d->hidden;
   // A hidden window still gets its WebView controller and loads the page.
-  if (!d->hidden) ShowWindow(w->hwnd, SW_SHOW);
+  if (!d->hidden) {
+    ShowWindow(w->hwnd, d->maximized ? SW_SHOWMAXIMIZED : SW_SHOW);
+  } else {
+    ShowWindow(w->hwnd, SW_HIDE);
+  }
   // Controller creation is asynchronous, so the core registers the window
   // before any callback for it can run.
   if (g_env)
@@ -719,7 +853,82 @@ tureen_status tureen_pal_window_focus(tureen_window *w) {
 
 tureen_status tureen_pal_window_set_visible(tureen_window *w, int visible) {
   if (!known(w)) return TUREEN_INVALID_ARGUMENT;
-  ShowWindow(w->hwnd, visible ? SW_SHOW : SW_HIDE);
+  if (visible) {
+    if (w->start_maximized) {
+      w->start_maximized = false;
+      ShowWindow(w->hwnd, SW_SHOWMAXIMIZED);
+    } else {
+      ShowWindow(w->hwnd, SW_SHOW);
+    }
+  } else {
+    ShowWindow(w->hwnd, SW_HIDE);
+  }
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_get_position(tureen_window *w, int *x, int *y) {
+  if (!present(w) || !x || !y) return TUREEN_INVALID_ARGUMENT;
+  RECT r{};
+  if (!GetWindowRect(w->hwnd, &r)) return TUREEN_ERROR;
+  UINT dpi = GetDpiForWindow(w->hwnd);
+  if (!dpi) dpi = 96;
+  *x = MulDiv(r.left, 96, static_cast<int>(dpi));
+  *y = MulDiv(r.top, 96, static_cast<int>(dpi));
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_set_position(tureen_window *w, int x, int y) {
+  if (!known(w)) return TUREEN_INVALID_ARGUMENT;
+  if (w->prevent_overflow) {
+    int width = 0, height = 0;
+    if (tureen_pal_window_get_size(w, &width, &height) == TUREEN_OK) {
+      int ax = 0, ay = 0, aw = 0, ah = 0;
+      if (monitor_work_area_logical(x, y, width, height, &ax, &ay, &aw, &ah)) {
+        if (x < ax) x = ax;
+        if (x > ax + aw - width) x = std::max(ax, ax + aw - width);
+        if (y < ay) y = ay;
+        if (y > ay + ah - height) y = std::max(ay, ay + ah - height);
+      }
+    }
+  }
+  UINT dpi = GetDpiForWindow(w->hwnd);
+  if (!dpi) dpi = 96;
+  SetWindowPos(w->hwnd, nullptr, MulDiv(x, static_cast<int>(dpi), 96), MulDiv(y, static_cast<int>(dpi), 96), 0, 0,
+               SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_set_maximized(tureen_window *w, int maximized) {
+  if (!known(w)) return TUREEN_INVALID_ARGUMENT;
+  if (!IsWindowVisible(w->hwnd)) {
+    w->start_maximized = maximized != 0;
+    return TUREEN_OK;
+  }
+  w->start_maximized = false;
+  ShowWindow(w->hwnd, maximized ? SW_MAXIMIZE : SW_RESTORE);
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_get_maximized(tureen_window *w, int *maximized) {
+  if (!present(w) || !maximized) return TUREEN_INVALID_ARGUMENT;
+  *maximized = (IsZoomed(w->hwnd) || w->start_maximized) ? 1 : 0;
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_window_get_fullscreen(tureen_window *, int *) { return TUREEN_UNSUPPORTED; }
+
+tureen_status tureen_pal_window_get_decorations(tureen_window *w, int *decorations) {
+  if (!present(w) || !decorations) return TUREEN_INVALID_ARGUMENT;
+  LONG_PTR style = GetWindowLongPtrW(w->hwnd, GWL_STYLE);
+  *decorations = (style & WS_CAPTION) == WS_CAPTION ? 1 : 0;
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_screen_work_area(int x, int y, int width, int height, int *area_x, int *area_y,
+                                          int *area_width, int *area_height) {
+  if (!area_x || !area_y || !area_width || !area_height) return TUREEN_INVALID_ARGUMENT;
+  if (!monitor_work_area_logical(x, y, width, height, area_x, area_y, area_width, area_height))
+    return TUREEN_UNSUPPORTED;
   return TUREEN_OK;
 }
 

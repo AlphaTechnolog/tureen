@@ -80,7 +80,16 @@ Open a new window on a page of the app.
 | `title` | `string (≤ 1024 bytes)` | no |  |
 | `width` | `number (100–16384)` | no |  |
 | `height` | `number (100–16384)` | no |  |
+| `minWidth` | `number (0–16384)` | no | Content minimum width in logical pixels. 0: no minimum. Default 0. |
+| `minHeight` | `number (0–16384)` | no | Content minimum height in logical pixels. 0: no minimum. Default 0. |
 | `visible` | `boolean` | no | False opens the window hidden; window.show shows it. Default true. |
+| `center` | `boolean` | no | Center the window on its screen. Ignored when a saved window state restores a position. Default true. |
+| `backgroundColor` | `string (color)` | no | "#RRGGBB" or "#RRGGBBAA" behind the page. Default: the platform background. |
+| `titleBarStyle` | `"visible" \| "hidden" \| "overlay"` | no | macOS: hidden and overlay draw the content under a transparent title bar. GTK and Windows return E_UNSUPPORTED for hidden and overlay. Default visible. |
+| `hiddenTitle` | `boolean` | no | Hide the title text. macOS only; GTK and Windows return E_UNSUPPORTED. Default false. |
+| `theme` | `"system" \| "light" \| "dark"` | no | Window appearance. Default system. GTK approximates dark with the global application preference; Windows returns E_UNSUPPORTED for light and dark. |
+| `state` | `boolean` | no | Persist x, y, width, height and maximized under the label in $APPDATA/window-state.json and restore them at start. Default false. |
+| `preventOverflow` | `boolean` | no | Keep the window inside the visible screen. Default true. |
 
 Result:
 

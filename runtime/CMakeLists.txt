@@ -106,8 +106,8 @@ add_library(tureen_pack STATIC src/core/pack.cpp)
 target_include_directories(tureen_pack PUBLIC src/core)
 
 # ---- core (platform independent) ----
-add_library(tureen_core STATIC src/core/util.cpp src/core/asset_file.cpp src/core/grant_store.cpp src/core/runtime.cpp
-  "${BRIDGE_CPP}")
+add_library(tureen_core STATIC src/core/util.cpp src/core/asset_file.cpp src/core/grant_store.cpp
+  src/core/window_state.cpp src/core/runtime.cpp "${BRIDGE_CPP}")
 target_include_directories(tureen_core PUBLIC include src/core)
 target_link_libraries(tureen_core PUBLIC tureen_policy Threads::Threads)
 

@@ -2,8 +2,8 @@
 // @map WebviewWindow partial window:read A Window: one WebView per window; webview-only controls are logged no-ops.
 // @map getCurrentWebviewWindow partial window:read Same as getCurrentWindow.
 // @map getAllWebviewWindows partial window:read window.list.
-// @map WebviewOptions partial - Type; only url, title, width, height and visible apply.
-// @map WindowOptions partial - Type; only url, title, width, height and visible apply.
+// @map WebviewOptions partial - Type; the window chrome fields of WindowOptions apply.
+// @map WindowOptions partial - Type; the window chrome fields of @tauri-apps/api/window apply.
 import { window as win } from "@tureen/api";
 import { currentLabel, labelReady, noop } from "./internal.js";
 import { Window, type WindowOptions } from "./window.js";

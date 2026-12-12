@@ -26,6 +26,7 @@
 #include "ops.h"
 #include "runtime.h"
 #include "std_modules.h"
+#include "window_state.h"
 // Bundle staging is header-only so this test shares it with `tureen build`
 // without linking the CLI's distribution library (no CMake target change).
 #include "../../cli/src/bundle.h"
@@ -1944,7 +1945,7 @@ TEST(window_visibility_and_dev_origin) {
       "app": {"id": "dev.tureen.test.windows"},
       "windows": [{"label": "main"}, {"label": "settings", "url": "/settings.html", "visible": false}],
       "capabilities": [{"id": "main", "windows": ["main"], "permissions": ["window:*"],
-                        "scopes": {"window": {"allow": ["main", "settings", "prefs"]}}}]
+                        "scopes": {"window": {"allow": ["main", "settings", "prefs", "chrome", "defaults"]}}}]
     })", error);
     CHECK(m.has_value());
     if (!m) return;
@@ -1996,6 +1997,49 @@ TEST(window_visibility_and_dev_origin) {
     // Only paths: an authority after the origin is rejected by the schema.
     CHECK(contains(call("window.create", R"({"label":"prefs","url":"@evil.example/"})"), "E_INVALID_ARGUMENT"));
     CHECK(contains(call("window.create", R"({"label":"prefs","url":"//evil.example/"})"), "E_INVALID_ARGUMENT"));
+    // P5a: window chrome and state fields reach the PAL description.
+    CHECK(contains(call("window.create", R"({"label":"chrome","width":640,"height":480,"minWidth":500,
+          "minHeight":300,"center":false,"backgroundColor":"#112233","titleBarStyle":"overlay",
+          "hiddenTitle":true,"theme":"dark","state":true,"preventOverflow":false})"), R"("ok":true)"));
+    tureen_window *chrome = fake::window(3);
+    if (chrome) {
+      fake::Chrome c = fake::chrome(chrome);
+      CHECK_EQ(c.min_width, 500);
+      CHECK_EQ(c.min_height, 300);
+      CHECK(!c.center);
+      CHECK_EQ(c.background_color, std::string("#112233"));
+      CHECK_EQ(c.title_bar_style, static_cast<int>(TitleBarStyle::Overlay));
+      CHECK(c.hidden_title);
+      CHECK_EQ(c.theme, static_cast<int>(WindowTheme::Dark));
+      CHECK(!c.prevent_overflow);
+      CHECK_EQ(fake::geometry(chrome).width, 640);
+      CHECK_EQ(fake::geometry(chrome).height, 480);
+    }
+    // Defaults: centered, preventOverflow on, no minimum, platform colors.
+    CHECK(contains(call("window.create", R"({"label":"defaults","width":320,"height":240})"), R"("ok":true)"));
+    if (tureen_window *d = fake::window(4)) {
+      fake::Chrome c = fake::chrome(d);
+      CHECK(c.center);
+      CHECK(c.prevent_overflow);
+      CHECK_EQ(c.min_width, 0);
+      CHECK_EQ(c.min_height, 0);
+      CHECK(c.background_color.empty());
+      CHECK_EQ(c.title_bar_style, static_cast<int>(TitleBarStyle::Visible));
+      CHECK(!c.hidden_title);
+      CHECK_EQ(c.theme, static_cast<int>(WindowTheme::System));
+    }
+    // Every new field is validated by the schema.
+    CHECK(contains(call("window.create", R"({"label":"prefs","titleBarStyle":"transparent"})"), "E_INVALID_ARGUMENT"));
+    CHECK(contains(call("window.create", R"({"label":"prefs","theme":"sepia"})"), "E_INVALID_ARGUMENT"));
+    CHECK(contains(call("window.create", R"({"label":"prefs","backgroundColor":"red"})"), "E_INVALID_ARGUMENT"));
+    CHECK(contains(call("window.create", R"({"label":"prefs","backgroundColor":"#12345"})"), "E_INVALID_ARGUMENT"));
+    CHECK(contains(call("window.create", R"({"label":"prefs","minWidth":-1})"), "E_INVALID_ARGUMENT"));
+    CHECK(contains(call("window.create", R"({"label":"prefs","minHeight":20000})"), "E_INVALID_ARGUMENT"));
+    CHECK(contains(call("window.create", R"({"label":"prefs","hiddenTitle":"yes"})"), "E_INVALID_ARGUMENT"));
+    CHECK(contains(call("window.create", R"({"label":"prefs","state":1})"), "E_INVALID_ARGUMENT"));
+    CHECK(contains(call("window.create", R"({"label":"prefs","preventOverflow":0})"), "E_INVALID_ARGUMENT"));
+    CHECK(contains(call("window.create", R"({"label":"prefs","center":"yes"})"), "E_INVALID_ARGUMENT"));
+    CHECK(contains(call("window.create", R"({"label":"prefs","shadow":true})"), "E_INVALID_ARGUMENT"));
   }
   fake::reset();
   {
@@ -2288,6 +2332,276 @@ TEST(window_close_guard) {
     CHECK(contains(call("window.cancelClose", "{}"), "E_PERMISSION_DENIED"));
     CHECK(contains(call("window.close", "{}"), "E_PERMISSION_DENIED"));
   }
+  fake::reset();
+}
+
+// P5a: window state restore. The file is page-writable, so only validated
+// entries restore; geometry is clamped to the visible screen and saved after
+// a debounced move/resize, on close and on quit.
+TEST(window_state_persistence) {
+  fake::reset();
+  std::string dir = temp_dir();
+  std::string file = dir + "/window-state.json";
+  auto quiet = [](const char *, const std::string &) {};
+  auto read_states = [&]() {
+    std::map<std::string, winstate::Entry> states;
+    std::vector<std::string> ignored;
+    std::string why;
+    if (!winstate::parse(read_text(file), states, ignored, why)) states.clear();
+    return states;
+  };
+  auto write_state = [&](const std::string &text) { write_file(file, text); };
+  auto state_window = [](const char *label, bool center = false) {
+    WindowOptions o;
+    o.label = label;
+    o.state = true;
+    o.center = center;
+    return o;
+  };
+
+  // First run: no file, no restore. A move/resize saves once after 500 ms.
+  {
+    Runtime rt;
+    rt.configure_window_state(dir, quiet);
+    CHECK(rt.init() == TUREEN_OK);
+    CHECK(rt.open_window(state_window("main")).has_value());
+    tureen_window *w = fake::window(0);
+    CHECK(w);
+    CHECK_EQ(fake::geometry(w).x, 0);
+    fake::move_window(w, 40, 50);
+    fake::resize_window(w, 900, 700);
+    CHECK_EQ(fake::timers_pending(), size_t(1));
+    fake::advance(499);
+    CHECK(!fsys::exists(fsys::u8path(file)));
+    fake::advance(1);
+    CHECK_EQ(fake::timers_pending(), size_t(0));
+    auto states = read_states();
+    CHECK_EQ(states.size(), size_t(1));
+    if (states.count("main")) {
+      CHECK_EQ(states["main"].x, 40);
+      CHECK_EQ(states["main"].y, 50);
+      CHECK_EQ(states["main"].width, 900);
+      CHECK_EQ(states["main"].height, 700);
+      CHECK(!states["main"].maximized);
+      CHECK(states["main"].visible == std::optional<bool>(true));
+      CHECK(states["main"].decorations == std::optional<bool>(true));
+    }
+    // A close saves the final geometry at once and drops the pending timer.
+    fake::move_window(w, 60, 70);
+    CHECK_EQ(fake::timers_pending(), size_t(1));
+    fake::close(w);
+    CHECK_EQ(fake::timers_pending(), size_t(0));
+    states = read_states();
+    CHECK(states.count("main"));
+    if (states.count("main")) {
+      CHECK_EQ(states["main"].x, 60);
+      CHECK_EQ(states["main"].y, 70);
+    }
+  }
+
+  // Restore on a second monitor: the saved position is kept when the screen
+  // is there.
+  write_state(R"({"version":1,"windows":{"main":{"x":2000,"y":100,"width":900,"height":700,"maximized":false}}})");
+  fake::reset();
+  fake::add_screen(0, 0, 1920, 1080);
+  fake::add_screen(1920, 0, 1920, 1080);
+  {
+    Runtime rt;
+    rt.configure_window_state(dir, quiet);
+    CHECK(rt.init() == TUREEN_OK);
+    CHECK(rt.open_window(state_window("main", true)).has_value());
+    fake::Rect g = fake::geometry(fake::window(0));
+    CHECK_EQ(g.x, 2000);
+    CHECK_EQ(g.y, 100);
+    CHECK_EQ(g.width, 900);
+    CHECK_EQ(g.height, 700);
+  }
+
+  // Off-screen on a disconnected monitor: clamp into the single work area.
+  write_state(R"({"version":1,"windows":{"main":{"x":5000,"y":5000,"width":800,"height":600}}})");
+  fake::reset();
+  {
+    Runtime rt;
+    rt.configure_window_state(dir, quiet);
+    CHECK(rt.init() == TUREEN_OK);
+    CHECK(rt.open_window(state_window("main")).has_value());
+    fake::Rect g = fake::geometry(fake::window(0));
+    CHECK_EQ(g.x, 1920 - 800);
+    CHECK_EQ(g.y, 1080 - 600);
+    CHECK_EQ(g.width, 800);
+    CHECK_EQ(g.height, 600);
+  }
+
+  // center applies only when there is no usable saved geometry. A saved
+  // 50 px width is invalid and is dropped by the parser, so center wins.
+  write_state(R"({"version":1,"windows":{"main":{"x":10,"y":10,"width":50,"height":600}}})");
+  fake::reset();
+  {
+    Runtime rt;
+    rt.configure_window_state(dir, quiet);
+    CHECK(rt.init() == TUREEN_OK);
+    CHECK(rt.open_window(state_window("main", true)).has_value());
+    fake::Rect g = fake::geometry(fake::window(0));
+    CHECK_EQ(g.x, (1920 - 800) / 2);
+    CHECK_EQ(g.y, (1080 - 600) / 2);
+  }
+  // A label without an entry also centers.
+  write_state(R"({"version":1,"windows":{}})");
+  fake::reset();
+  {
+    Runtime rt;
+    rt.configure_window_state(dir, quiet);
+    CHECK(rt.init() == TUREEN_OK);
+    CHECK(rt.open_window(state_window("fresh", true)).has_value());
+    fake::Rect g = fake::geometry(fake::window(0));
+    CHECK_EQ(g.x, (1920 - 800) / 2);
+    CHECK_EQ(g.y, (1080 - 600) / 2);
+  }
+
+  // A maximized window restores maximized with its normal geometry, and a
+  // save while maximized keeps that geometry instead of the zoomed frame.
+  write_state(
+      R"({"version":1,"windows":{"main":{"x":300,"y":200,"width":900,"height":700,"maximized":true}}})");
+  fake::reset();
+  {
+    Runtime rt;
+    rt.configure_window_state(dir, quiet);
+    CHECK(rt.init() == TUREEN_OK);
+    CHECK(rt.open_window(state_window("main")).has_value());
+    tureen_window *w = fake::window(0);
+    CHECK(fake::maximized(w));
+    fake::Rect g = fake::geometry(w);
+    CHECK_EQ(g.x, 300);
+    CHECK_EQ(g.y, 200);
+    CHECK_EQ(g.width, 900);
+    fake::set_decorations(w, false);
+    fake::close(w);
+    auto states = read_states();
+    CHECK(states.count("main"));
+    if (states.count("main")) {
+      CHECK(states["main"].maximized);
+      CHECK_EQ(states["main"].x, 300);
+      CHECK_EQ(states["main"].y, 200);
+      CHECK_EQ(states["main"].width, 900);
+      CHECK_EQ(states["main"].height, 700);
+      CHECK(states["main"].fullscreen == std::optional<bool>(false));
+      CHECK(states["main"].decorations == std::optional<bool>(false));
+    }
+  }
+
+  // Maximizing before any move/resize still saves the creation geometry.
+  write_state(R"({"version":1,"windows":{}})");
+  fake::reset();
+  {
+    Runtime rt;
+    rt.configure_window_state(dir, quiet);
+    CHECK(rt.init() == TUREEN_OK);
+    CHECK(rt.open_window(state_window("main")).has_value());
+    fake::set_maximized(fake::window(0), true);
+    fake::advance(500);
+    auto states = read_states();
+    CHECK(states.count("main"));
+    if (states.count("main")) {
+      CHECK(states["main"].maximized);
+      CHECK_EQ(states["main"].width, 800);
+      CHECK_EQ(states["main"].height, 600);
+    }
+    // Fullscreen keeps the normal geometry too.
+    fake::set_maximized(fake::window(0), false);
+    fake::set_fullscreen(fake::window(0), true);
+    fake::advance(500);
+    states = read_states();
+    CHECK(states.count("main"));
+    if (states.count("main")) {
+      CHECK(!states["main"].maximized);
+      CHECK(states["main"].fullscreen == std::optional<bool>(true));
+      CHECK_EQ(states["main"].width, 800);
+      CHECK_EQ(states["main"].height, 600);
+    }
+  }
+
+  // A damaged or oversized file is ignored, not trusted, and the window
+  // opens centered.
+  for (const std::string &damaged : {std::string("not json"), std::string((1u << 20) + 1, 'x'),
+                                     std::string(R"({"version":2,"windows":{}})"),
+                                     std::string(R"({"version":1,"windows":{"main":{"x":1}}})")}) {
+    write_state(damaged);
+    fake::reset();
+    Runtime rt;
+    rt.configure_window_state(dir, quiet);
+    CHECK(rt.init() == TUREEN_OK);
+    CHECK(rt.open_window(state_window("main", true)).has_value());
+    fake::Rect g = fake::geometry(fake::window(0));
+    CHECK_EQ(g.x, (1920 - 800) / 2);
+    CHECK_EQ(g.y, (1080 - 600) / 2);
+  }
+
+  // Quit saves every stateful window before the platform quit.
+  write_state(R"({"version":1,"windows":{}})");
+  fake::reset();
+  {
+    Runtime rt;
+    rt.configure_window_state(dir, quiet);
+    CHECK(rt.init() == TUREEN_OK);
+    CHECK(rt.open_window(state_window("main")).has_value());
+    fake::move_window(fake::window(0), 21, 31);
+    rt.quit(4);
+    CHECK_EQ(fake::quit_code(), 4);
+    auto states = read_states();
+    CHECK(states.count("main"));
+    if (states.count("main")) {
+      CHECK_EQ(states["main"].x, 21);
+      CHECK_EQ(states["main"].y, 31);
+    }
+  }
+  // The platform terminate path saves too.
+  fake::reset();
+  {
+    Runtime rt;
+    rt.configure_window_state(dir, quiet);
+    CHECK(rt.init() == TUREEN_OK);
+    CHECK(rt.open_window(state_window("main")).has_value());
+    fake::move_window(fake::window(0), 22, 32);
+    CHECK(fake::request_quit());
+    CHECK_EQ(fake::quit_code(), 0);
+    auto states = read_states();
+    CHECK(states.count("main") && states["main"].x == 22 && states["main"].y == 32);
+  }
+
+  // A window without state writes nothing.
+  write_state(R"({"version":1,"windows":{}})");
+  fake::reset();
+  {
+    Runtime rt;
+    rt.configure_window_state(dir, quiet);
+    CHECK(rt.init() == TUREEN_OK);
+    WindowOptions o;
+    o.label = "plain";
+    o.center = false;
+    CHECK(rt.open_window(o).has_value());
+    fake::move_window(fake::window(0), 5, 5);
+    CHECK_EQ(fake::timers_pending(), size_t(0));
+    fake::close(fake::window(0));
+    CHECK(read_states().empty());
+  }
+
+  // The core modules wire the store to $APPDATA/window-state.json.
+  fake::reset();
+  std::string appdata = temp_dir();
+  {
+    Runtime rt;
+    AppDirs dirs;
+    dirs.app_data = appdata;
+    register_core_modules(rt, AppInfo{}, dirs);
+    CHECK(rt.init() == TUREEN_OK);
+    CHECK(rt.open_window(state_window("main")).has_value());
+    fake::move_window(fake::window(0), 11, 12);
+    fake::close(fake::window(0));
+    CHECK(fsys::exists(fsys::u8path(appdata + "/window-state.json")));
+  }
+  std::error_code ec;
+  fsys::remove_all(fsys::u8path(dir), ec);
+  fsys::remove_all(fsys::u8path(appdata), ec);
   fake::reset();
 }
 

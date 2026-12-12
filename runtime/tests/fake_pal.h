@@ -53,6 +53,29 @@ bool visible(tureen_window *w);  // PAL state: created hidden, set_visible, focu
 std::string url(tureen_window *w);  // initial URL of the window
 void clear_results();  // forget answered tickets (long fuzz runs)
 
+// ---- window chrome and state (P5a) ----
+// What the runtime passed to tureen_pal_window_create.
+struct Chrome {
+  int min_width = 0, min_height = 0;
+  bool center = false, hidden_title = false, prevent_overflow = false, maximized = false;
+  int title_bar_style = 0, theme = 0;
+  std::string background_color;
+};
+Chrome chrome(tureen_window *w);
+struct Rect {
+  int x = 0, y = 0, width = 0, height = 0;
+};
+Rect geometry(tureen_window *w);  // position and content size
+void move_window(tureen_window *w, int x, int y);            // user move, fires on_window_geometry
+void resize_window(tureen_window *w, int width, int height);  // user resize, fires on_window_geometry
+void set_maximized(tureen_window *w, bool maximized);
+bool maximized(tureen_window *w);
+void set_fullscreen(tureen_window *w, bool fullscreen);
+void set_decorations(tureen_window *w, bool decorations);
+// The fake desktop: one screen (0, 0, 1920, 1080) by default.
+void reset_screens();
+void add_screen(int x, int y, int width, int height);
+
 // ---- standard-module services (fake_pal_modules.cpp) ----
 // Answers are queued before the call; dialogs answer on the next drain.
 void next_file_dialog(std::vector<std::string> paths);  // empty: cancelled

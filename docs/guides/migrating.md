@@ -71,7 +71,8 @@ also carry a suggested issue title. Line `0` means the file as a whole.
 | `app.windows[]` `label`, `title`, `width`, `height` | Same keys |
 | `app.windows[].url` | `/` for `index.html` or no URL; `/<route>/` for routes ([window routes](#window-routes)) |
 | `app.windows[].visible: false` | `visible: false`, except on the first window ([hidden windows](#hidden-windows)) |
-| Other window options | `not-implemented` rows: Tureen windows have no such option |
+| `app.windows[]` `minWidth`, `minHeight`, `center`, `backgroundColor`, `titleBarStyle`, `hiddenTitle`, `theme`, `preventOverflow` | Same keys; `titleBarStyle: "transparent"` becomes `"hidden"` ([window chrome](#window-chrome)) |
+| Other window options | `not-implemented` rows: no equivalent option |
 | `app.security.csp` string | `security.csp` ([inline scripts](#inline-scripts-and-csp)) |
 | `app.security.csp` null | Tureen default CSP |
 | `plugins.deep-link.desktop.schemes` | `modules.deeplink.schemes` |
@@ -138,6 +139,32 @@ code, which is not ported, so `--write` keeps it visible and reports a
 `partial` row. If the page shows the first window itself, set
 `"visible": false` on it in `tureen.json` and grant `window:modify` for its
 label.
+
+### Window chrome
+
+`--write` copies `minWidth`, `minHeight`, `center`, `backgroundColor`,
+`titleBarStyle`, `hiddenTitle`, `theme` and `preventOverflow` to the window
+entry. Tauri's deprecated `titleBarStyle: "transparent"` becomes `"hidden"`
+with a `partial` row; `overlay` is copied as is and `hiddenTitle` often
+accompanies it. Tureen centers by default while Tauri does not, so a Tauri
+window without `center` is still reported as a difference; set
+`"center": false` when the app placed its window itself.
+
+The chrome maps fully on macOS. GTK and Windows open the window but return
+`E_UNSUPPORTED` from `window.create` for `hidden`/`overlay` title bars,
+`hiddenTitle` and non-system themes; a manifest window with those fields
+fails to open on those platforms. Set the fields only for a macOS build, or
+deliver a platform-specific `tureen.json`. GTK approximates a requested
+`theme` with the global dark preference; Windows has no per-window theme.
+
+Window geometry persistence is not the `plugin-window-state` shim: add
+`"state": true` to the window in `tureen.json`. The runtime then stores
+`x`, `y`, `width`, `height` and `maximized` per label in
+`$APPDATA/window-state.json`, restores it before the first show, clamps
+off-screen positions and saves after a debounced move, on close and on quit.
+`center` applies only when no usable saved geometry exists. The shim's
+`restoreStateCurrent()` keeps using `localStorage`; with `state: true` the
+runtime has already restored the window, so do not call both.
 
 ### Close requests
 
@@ -222,7 +249,7 @@ Highlights:
 | --- | --- |
 | `core` | `invoke` dispatches to `tureen-shim/commands.ts`; `plugin:*` commands reject; `convertFileSrc` is not implemented, use `loadFileSrc` |
 | `event` | `listen`, `once`, `emit`; `/` in names becomes `.` |
-| `window`, `webviewWindow` | Title, size, focus, close, destroy, onCloseRequested, fullscreen, info; other controls warn once and do nothing |
+| `window`, `webviewWindow` | Title, size, focus, close, destroy, onCloseRequested, fullscreen, info; `new Window(label, options)` passes the chrome fields; other controls warn once and do nothing |
 | `path` | Directories, `join`, `resolve`, `BaseDirectory` |
 | `menu`, `tray` | Classes over `menu.setWindowMenu`, `menu.popup` and `tray.set` |
 | `plugin-fs` | Calls with `baseDir`, file handles and `watch` over the fs module |
@@ -286,7 +313,7 @@ must use the renamed name. Events emitted or listened to in Rust are
 | store | mapped | `store` |
 | updater | partial | `updater` with signed manifests (Linux) |
 | websocket | partial | Browser `WebSocket`; allow the server in `connect-src` |
-| window-state | partial | Size only, in `localStorage` |
+| window-state | partial | Size only, in `localStorage`; use `"state": true` in `tureen.json` for native geometry restore |
 | global-shortcut | not implemented | The shim sees keys only while the window has focus |
 | autostart, positioner, sql, stronghold, persisted-scope, upload, barcode-scanner, biometric, geolocation, haptics, nfc, cli | not implemented | No module |
 | localhost | n.a. | Assets are served without a listener |

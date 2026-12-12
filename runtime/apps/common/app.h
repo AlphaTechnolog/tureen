@@ -114,6 +114,25 @@ inline bool selftest() {
   return v && *v && std::string(v) != "0";
 }
 
+// Copies the window chrome and state fields of a tureen.json entry to the
+// options the runtime opens the window with.
+inline void apply_window_spec(const tureen::WindowSpec &w, tureen::WindowOptions &o) {
+  o.label = w.label;
+  o.width = w.width;
+  o.height = w.height;
+  o.visible = w.visible;
+  o.min_width = w.min_width;
+  o.min_height = w.min_height;
+  o.center = w.center;
+  o.background_color = w.background_color;
+  o.title_bar_style = w.title_bar_style;
+  o.hidden_title = w.hidden_title;
+  o.theme = w.theme;
+  o.state = w.state;
+  o.prevent_overflow = w.prevent_overflow;
+  o.from_manifest = true;
+}
+
 // Opens the windows of tureen.json (the first one gets `opts`, hidden ones
 // open hidden) and runs. In self-test mode the page runs its
 // checks, reports them through test.report and the process exits with 0
@@ -125,13 +144,9 @@ inline int run_manifest(tureen::Runtime &rt, tureen::WindowOptions opts, std::st
   if (!manifest) return g_forwarded ? 0 : 2;
   if (!manifest->windows.empty()) {
     const tureen::WindowSpec &w = manifest->windows.front();
-    opts.label = w.label;
+    apply_window_spec(w, opts);
     if (!w.title.empty()) opts.title = w.title;
-    opts.width = w.width;
-    opts.height = w.height;
     opts.url = "tureen://app" + w.url;
-    opts.visible = w.visible;
-    opts.from_manifest = true;
   }
   bool test = selftest();
   if (test) rt.set_dev_mode(true);
@@ -162,14 +177,10 @@ inline int run_manifest(tureen::Runtime &rt, tureen::WindowOptions opts, std::st
   for (size_t i = 1; i < manifest->windows.size(); i++) {
     const tureen::WindowSpec &w = manifest->windows[i];
     tureen::WindowOptions o;
-    o.label = w.label;
+    apply_window_spec(w, o);
     o.title = w.title.empty() ? manifest->app.name : w.title;
-    o.width = w.width;
-    o.height = w.height;
     o.url = "tureen://app" + w.url;
-    o.visible = w.visible;
     o.devtools = opts.devtools;
-    o.from_manifest = true;
     if (!rt.open_window(o)) {
       std::fprintf(stderr, "tureen: cannot open window \"%s\"\n", w.label.c_str());
       return 2;

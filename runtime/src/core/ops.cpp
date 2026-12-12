@@ -91,6 +91,17 @@ bool check_format(std::string_view format, std::string_view s) {
       if (static_cast<unsigned char>(c) <= 0x20 || c == '\\') return false;
     return true;
   }
+  if (format == "color") {
+    // "#RRGGBB" or "#RRGGBBAA", case-insensitive.
+    if (s.size() != 7 && s.size() != 9) return false;
+    if (s[0] != '#') return false;
+    for (size_t i = 1; i < s.size(); i++) {
+      char c = s[i];
+      bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+      if (!hex) return false;
+    }
+    return true;
+  }
   return false;
 }
 

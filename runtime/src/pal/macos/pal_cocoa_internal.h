@@ -23,6 +23,8 @@ struct tureen_window {
   bool closing = false;
   void (*initial_load)(int) = nullptr;  // update trial: first page load result
   int main_status = 0;                  // HTTP status of the last main-frame response
+  bool prevent_overflow = false;        // keep the frame inside the visible screen
+  bool fixing_frame = false;            // a clamp is in flight; ignore its move
   std::set<tureen_reply *> replies;
   std::set<tureen_scheme_request *> requests;
   // Pending dialogs and popups: called when the window goes, they finish

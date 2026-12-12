@@ -103,7 +103,8 @@ std::unique_ptr<Schema> parse_schema(const Value &v, const std::string &where, b
   s->description = str(v, "description", where, false);
   s->format = str(v, "format", where, false);
   if (!s->format.empty()) {
-    static const std::set<std::string> kFormats = {"tureen-path", "url", "app-url", "window-label", "event-name"};
+    static const std::set<std::string> kFormats = {"tureen-path", "url", "app-url", "window-label", "event-name",
+                                                   "color"};
     if (s->type != "string" || !kFormats.count(s->format)) fail(where + ".format", "unknown format or not a string");
   }
   if (const Value *e = v.get("enum")) {
