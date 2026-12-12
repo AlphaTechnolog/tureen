@@ -37,9 +37,10 @@ struct Schema {
   std::vector<std::string> enums;
   bool has_min = false, has_max = false;
   int64_t min = 0, max = 0;
-  uint32_t max_length = 0, max_items = 0;
+  uint32_t max_length = 0, max_items = 0, max_properties = 0;
   std::unique_ptr<Schema> items;
   std::vector<std::pair<std::string, std::unique_ptr<Schema>>> props;
+  std::unique_ptr<Schema> additional;
   std::set<std::string> required;
 };
 
@@ -93,7 +94,7 @@ const std::string &str(const Value &v, const char *key, const std::string &where
 std::unique_ptr<Schema> parse_schema(const Value &v, const std::string &where, bool in_params, bool allow_bytes = false) {
   if (!v.is_object()) fail(where, "expected a schema object");
   only_keys(v, where, {"type", "format", "description", "enum", "minimum", "maximum", "maxLength", "maxItems", "items",
-                       "properties", "required"});
+                       "properties", "additionalProperties", "maxProperties", "required"});
   auto s = std::make_unique<Schema>();
   s->type = v.get("type") ? str(v, "type", where) : "any";
   static const std::set<std::string> kTypes = {"any", "null", "boolean", "integer", "number", "string", "object", "array"};
@@ -135,6 +136,15 @@ std::unique_ptr<Schema> parse_schema(const Value &v, const std::string &where, b
   if (const Value *it = v.get("items")) {
     if (s->type != "array") fail(where + ".items", "only for arrays");
     s->items = parse_schema(*it, where + ".items", in_params);
+  }
+  if (const Value *ap = v.get("additionalProperties")) {
+    if (s->type != "object" || !ap->is_object())
+      fail(where + ".additionalProperties", "only for objects and must be a schema");
+    s->additional = parse_schema(*ap, where + ".additionalProperties", in_params);
+  }
+  if (int_key("maxProperties", tmp)) {
+    if (s->type != "object" || tmp <= 0 || tmp > (1 << 20)) fail(where + ".maxProperties", "invalid");
+    s->max_properties = static_cast<uint32_t>(tmp);
   }
   if (const Value *p = v.get("properties")) {
     if (s->type != "object" || !p->is_object()) fail(where + ".properties", "only for objects");
@@ -337,12 +347,14 @@ struct CppGen {
       for (size_t i = 0; i < s.enums.size(); i++) decl << (i ? ", " : "") << c_string(s.enums[i]);
       decl << "};\n";
     }
+    std::string additional = s.additional ? "&" + schema(*s.additional) : "nullptr";
     std::string name = "S" + std::to_string(next++);
     decl << "const Schema " << name << " = {Type::" << pascal(s.type) << ", "
          << (s.format.empty() ? "nullptr" : c_string(s.format)) << ", " << enums << ", " << s.enums.size() << ", "
          << (s.has_min ? "true" : "false") << ", " << (s.has_max ? "true" : "false") << ", " << s.min << ", " << s.max
          << ", " << s.max_length << ", " << s.max_items << ", " << items << ", " << fields << ", " << s.props.size()
-         << ", " << (s.description.empty() ? "nullptr" : c_string(s.description)) << "};\n";
+         << ", " << additional << ", " << s.max_properties << ", "
+         << (s.description.empty() ? "nullptr" : c_string(s.description)) << "};\n";
     return name;
   }
 };
@@ -406,7 +418,10 @@ std::string ts_type(const Schema &s, int indent) {
     if (t.find(' ') != std::string::npos && t.front() != '{') t = "(" + t + ")";
     return t + "[]";
   }
-  if (s.props.empty()) return "Record<string, never>";
+  if (s.type == "object") {
+    if (s.props.empty() && s.additional) return "Record<string, " + ts_type(*s.additional, indent) + ">";
+    if (s.props.empty()) return "Record<string, never>";
+  }
   std::string pad(indent + 2, ' ');
   std::string o = "{\n";
   for (const auto &p : s.props) {
@@ -503,7 +518,8 @@ std::string gen_ts_index(const std::vector<Module> &mods) {
 
 std::string md_type(const Schema &s) {
   // Table cells hold one line: nested object shapes are named, not expanded.
-  if (s.type == "object" && !s.props.empty()) return "object";
+  if (s.type == "object" && s.props.empty() && s.additional) return ts_type(s, 0);
+  if (s.type == "object") return "object";
   if (s.type == "array" && s.items) return md_type(*s.items) + "[]";
   return ts_type(s, 0);
 }
@@ -599,7 +615,8 @@ Value json_schema(const Schema &s) {
         if (s.required.count(p.first)) r.push(Value::string(p.first));
       o.set("required", std::move(r));
     }
-    o.set("additionalProperties", Value::boolean(false));
+    o.set("additionalProperties", s.additional ? json_schema(*s.additional) : Value::boolean(false));
+    if (s.max_properties) o.set("maxProperties", Value::number(s.max_properties));
   }
   return o;
 }

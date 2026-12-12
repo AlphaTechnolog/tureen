@@ -196,9 +196,20 @@ three modules that need them. Unknown modules and keys are errors.
 
 ```jsonc
 "modules": {
-  "process": { "commands": { "convert": {
-    "program": "/usr/bin/convert",            // absolute, or a name looked up in PATH
-    "args": ["-resize", { "enum": ["50%", "25%"] }, { "path": "read" }, { "path": "write" }],
+  "process": { "commands": { "render": {
+    "program": "/opt/homebrew/bin/ffmpeg",     // absolute, or a name looked up in PATH
+    "args": [
+      "-hide_banner", "-y",
+      { "group": "video", "max": 64, "min": 1, // repeated block; max defaults to 128
+        "item": ["-ss", { "regex": "[0-9.]+" }, "-t", { "regex": "[0-9.]+" }, "-i", { "path": "read" }] },
+      { "block": "crf", "item": ["-crf", { "regex": "[0-9]+" }] },       // zero or one row
+      { "block": "bitrate", "item": ["-b:v", { "regex": "[0-9]+k" }] },
+      "-filter_complex", { "path": "write" },
+      { "group": "maps", "max": 2, "item": ["-map", { "regex": "^\\[[a-z]+\\]$" }] },
+      { "block": "faststart", "item": ["-movflags", "+faststart"] },     // "required": true makes it mandatory
+      { "path": "write" }
+    ],
+    "exclusive": ["crf", "bitrate"],            // at most one of these blocks per call
     "env": { "LC_ALL": "C" }, "inheritEnv": ["HOME"], "cwd": "/tmp"
   } } },
   "deeplink": { "schemes": ["notes"], "singleInstance": true },

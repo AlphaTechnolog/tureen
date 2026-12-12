@@ -166,6 +166,32 @@ struct Fixture {
 
 void write_file(const std::string &path, const std::string &text) { std::ofstream(path, std::ios::binary) << text; }
 
+// Adds commands from a {"process":{"commands":...}} snippet and allows them
+// in the fixture's process scope.
+void merge_commands(Fixture &f, const std::string &text) {
+  std::string error;
+  auto extra = parse_module_config(json::parse(text).value, error);
+  CHECK(extra.has_value());
+  if (!extra) {
+    std::printf("  commands: %s\n", error.c_str());
+    return;
+  }
+  auto p = f.rt->policy();
+  for (const auto &kv : extra->commands) {
+    f.ctx.config.commands[kv.first] = kv.second;
+    for (auto &c : p.capabilities)
+      for (auto &s : c.scopes)
+        if (s.first == "process") s.second.allow.push_back(kv.first);
+  }
+  f.rt->set_policy(std::move(p));
+}
+
+std::string json_strings(const std::vector<std::string> &values) {
+  std::string o = "[";
+  for (size_t i = 0; i < values.size(); i++) o += (i ? "," : "") + quote(values[i]);
+  return o + "]";
+}
+
 }  // namespace
 
 // Dialogs, clipboard, shell, notifications, menus, tray, drag and drop and
@@ -222,6 +248,61 @@ TEST(module_config) {
   CHECK(parse_profile("full") == Profile::Full);
   CHECK(parse_profile("standard") == Profile::Standard);
   CHECK(parse_profile("other") == Profile::Minimal);
+}
+
+// Process templates: groups, blocks and the exclusive list. Errors name the
+// offending key; every entry is checked by parse_module_config.
+TEST(process_template_config) {
+  std::string error;
+  auto parse = [&](const char *text) {
+    error.clear();
+    return parse_module_config(json::parse(text).value, error);
+  };
+  CHECK(parse(R"({"process":{"commands":{"render":{"program":"/usr/bin/ffmpeg","args":[
+    "-hide_banner","-y",
+    {"group":"video","max":64,"min":1,"item":["-ss",{"regex":"[0-9.]+"},"-i",{"path":"read"}]},
+    {"group":"maps","max":2,"min":1,"item":["-map",{"regex":"^\\[[a-z]+\\]$"}]},
+    {"block":"crf","item":["-crf",{"regex":"[0-9]+"}]},
+    {"block":"bitrate","item":["-b:v",{"regex":"[0-9]+k"}]},
+    {"block":"required","required":true,"item":["-x"]},
+    {"path":"write"}],
+    "exclusive":["crf","bitrate"]}}}})"));
+  CHECK(!parse(R"({"process":{"commands":{"x":{"program":"/bin/ls","args":[
+    {"group":"g","max":2,"item":["-i"],"nope":1}]}}}})"));
+  CHECK(!parse(R"({"process":{"commands":{"x":{"program":"/bin/ls","args":[
+    {"group":"g","max":0,"item":["-i"]}]}}}})"));
+  CHECK(!parse(R"({"process":{"commands":{"x":{"program":"/bin/ls","args":[
+    {"group":"g","max":129,"item":["-i"]}]}}}})"));
+  CHECK(!parse(R"({"process":{"commands":{"x":{"program":"/bin/ls","args":[
+    {"group":"g","max":"2","item":["-i"]}]}}}})"));
+  CHECK(!parse(R"({"process":{"commands":{"x":{"program":"/bin/ls","args":[
+    {"group":"g","max":2,"min":3,"item":["-i"]}]}}}})"));
+  CHECK(!parse(R"({"process":{"commands":{"x":{"program":"/bin/ls","args":[
+    {"group":"g","item":["-i"]},{"group":"g","item":["-j"]}]}}}})"));
+  CHECK(!parse(R"({"process":{"commands":{"x":{"program":"/bin/ls","args":[
+    {"block":"b","item":["-i"]},{"block":"b","item":["-j"]}]}}}})"));
+  CHECK(!parse(R"({"process":{"commands":{"x":{"program":"/bin/ls","args":[
+    {"group":"bad name","item":["-i"]}]}}}})"));
+  CHECK(!parse(R"({"process":{"commands":{"x":{"program":"/bin/ls","args":[
+    {"group":"g","item":[{"group":"inner","item":["-i"]}]}]}}}})"));
+  CHECK(!parse(R"({"process":{"commands":{"x":{"program":"/bin/ls","args":[
+    {"block":"b","required":"yes","item":["-i"]}]}}}})"));
+  CHECK(!parse(R"({"process":{"commands":{"x":{"program":"/bin/ls","args":[
+    {"block":"b","item":["-i"]}],"exclusive":["b","nope"]}}}})"));
+  CHECK(!parse(R"({"process":{"commands":{"x":{"program":"/bin/ls","args":[
+    {"block":"b","item":["-i"]}],"exclusive":["b"]}}}})"));
+  CHECK(!parse(R"({"process":{"commands":{"x":{"program":"/bin/ls","args":[
+    {"block":"b","item":["-i"]},{"block":"c","item":["-j"]}],"exclusive":["b","b"]}}}})"));
+  CHECK(!parse(R"({"process":{"commands":{"x":{"program":"/bin/ls","args":[
+    {"group":"g","item":["-i"]},{"block":"b","item":["-j"]}],"exclusive":["g","b"]}}}})"));
+  CHECK(!parse(R"({"process":{"commands":{"x":{"program":"/bin/ls","args":[
+    {"group":"g","max":2,"min":-1,"item":["-i"]}]}}}})"));
+  CHECK(!parse(R"({"process":{"commands":{"x":{"program":"/bin/ls","args":[
+    {"block":"b"}]}}}})"));
+  CHECK(!parse(R"({"process":{"commands":{"x":{"program":"/bin/ls","args":[
+    {"group":"g"}]}}}})"));
+  CHECK(!parse(R"({"process":{"commands":{"x":{"program":"/bin/ls","args":[
+    {"group":"g","item":[]}]}}}})"));
 }
 
 TEST(fs_round_trip) {
@@ -565,6 +646,261 @@ TEST(process_stdin_closed_by_child) {
   CHECK(f.ok(f.call("process.kill", R"({"handle":1})")));
   fake::settle([&] { return f.events_contain("process.exit"); }, 2000);
   CHECK(f.events_contain("process.exit"));
+}
+
+// Groups and blocks at prepare time: row counts, widths, value kinds, paths,
+// required blocks, the exclusive list and unknown names.
+TEST(process_templates_prepare) {
+  POSIX_ONLY();
+  Fixture f;
+  merge_commands(f, R"({"process":{"commands":{
+    "tpl":{"program":"/bin/echo","args":["head",
+      {"group":"rows","max":3,"min":1,"item":[{"enum":["a","b"]},{"path":"read"}]},
+      {"block":"opt","item":["--opt",{"regex":"[0-9]+"}]},
+      "tail"]},
+    "req":{"program":"/bin/echo","args":["x",{"block":"must","required":true,"item":["-m"]}]},
+    "ex":{"program":"/bin/echo","args":[
+      {"block":"one","item":["-1"]},{"block":"two","item":["-2"]}],"exclusive":["one","two"]}}}})");
+  std::string pa = f.root + "/a.txt", pb = f.root + "/b.txt";
+  write_file(pa, "a");
+  write_file(pb, "b");
+  std::string row_a = json_strings({"a", pa}), row_b = json_strings({"b", pb});
+
+  std::string r = f.call("process.run", R"({"command":"tpl","groups":{"rows":[)" + row_a + "]}}");
+  CHECK(f.ok(r));
+  CHECK(contains(r, "head a " + pa + " tail\\n"));
+  CHECK(contains(f.call("process.run", R"({"command":"tpl"})"), "groups.rows"));
+  CHECK(contains(f.call("process.run", R"({"command":"tpl","groups":{"rows":[]}})"), "groups.rows"));
+  CHECK(f.ok(f.call("process.run", R"({"command":"tpl","groups":{"rows":[)" + row_a + "," + row_b + "," + row_a +
+                                                     "]}}")));
+  CHECK(contains(f.call("process.run", R"({"command":"tpl","groups":{"rows":[)" + row_a + "," + row_b + "," + row_a +
+                                            "," + row_a + "]}}"),
+                 "groups.rows"));
+  CHECK(contains(f.call("process.run", R"({"command":"tpl","groups":{"rows":[["a"]]}})"), "expected 2 values"));
+  CHECK(contains(f.call("process.run", R"({"command":"tpl","groups":{"rows":[["c",)" + quote(pa) + "]]}}"),
+                 "E_INVALID_ARGUMENT"));
+  std::string denied = f.call("process.run", R"({"command":"tpl","groups":{"rows":[["a",)" + quote(f.outside + "/x.txt") +
+                                            "]]}}");
+  CHECK(contains(denied, "E_PERMISSION_DENIED"));
+  CHECK(contains(f.call("process.run", R"({"command":"tpl","groups":{"rows":[)" + row_a + R"(],"nope":[]}})"),
+                 "unknown group"));
+  std::string many_groups;
+  for (int i = 0; i < 33; i++) many_groups += (i ? "," : "") + quote("g" + std::to_string(i)) + ":[]";
+  CHECK(contains(f.call("process.run", R"({"command":"tpl","groups":{)" + many_groups + "}}"),
+                 "more than 32 properties"));
+
+  CHECK(f.ok(f.call("process.run", R"({"command":"tpl","groups":{"rows":[)" + row_a + R"(]},"blocks":{"opt":["7"]}})")));
+  CHECK(contains(f.call("process.run", R"({"command":"tpl","groups":{"rows":[)" + row_a + R"(]},"blocks":{"opt":[]}})"),
+                 "expected 1 values"));
+  CHECK(contains(f.call("process.run", R"({"command":"tpl","groups":{"rows":[)" + row_a + R"(]},"blocks":{"opt":["x"]}})"),
+                 "E_INVALID_ARGUMENT"));
+  CHECK(contains(f.call("process.run", R"({"command":"tpl","groups":{"rows":[)" + row_a + R"(]},"blocks":{"nope":[]}})"),
+                 "unknown block"));
+  std::string extra = f.call("process.run", R"({"command":"tpl","args":["x"],"groups":{"rows":[)" + row_a + "]}}");
+  CHECK(contains(extra, "scalar arguments"));
+
+  CHECK(contains(f.call("process.run", R"({"command":"req"})"), "blocks.must"));
+  CHECK(f.ok(f.call("process.run", R"({"command":"req","blocks":{"must":[]}})")));
+  CHECK(contains(f.call("process.run", R"({"command":"ex","blocks":{"one":[],"two":[]}})"), "at most one"));
+  CHECK(f.ok(f.call("process.run", R"({"command":"ex","blocks":{"one":[]}})")));
+}
+
+// The render shape from the app: a fixed head, repeated video, image and audio
+// groups, a filter graph, one or two maps, and rate-control/audio blocks.
+TEST(process_render_shape) {
+  POSIX_ONLY();
+  Fixture f;
+  merge_commands(f, R"({"process":{"commands":{"render":{"program":"sh","args":[
+    "-c","printf '%s\\n' \"$@\"","sh",
+    "-hide_banner","-nostdin","-y","-loglevel","error",
+    {"group":"video","max":64,"min":1,"item":["-ss",{"regex":"[0-9.]+"},"-t",{"regex":"[0-9.]+"},"-i",{"path":"read"}]},
+    {"group":"image","max":64,"item":["-loop","1","-framerate",{"regex":"[0-9./]+"},"-t",{"regex":"[0-9.]+"},"-i",{"path":"read"}]},
+    {"group":"audio","max":16,"item":["-ss",{"regex":"[0-9.]+"},"-t",{"regex":"[0-9.]+"},"-i",{"path":"read"}]},
+    "-filter_complex",{"path":"write"},
+    {"group":"maps","max":2,"min":1,"item":["-map",{"regex":"^\\[[a-z]+\\]$"}]},
+    {"block":"crf","item":["-crf",{"regex":"[0-9]+"}]},
+    {"block":"bitrate","item":["-b:v",{"regex":"[0-9]+[kM]"}]},
+    {"block":"aac","item":["-c:a","aac","-b:a",{"regex":"[0-9]+k"},"-ar",{"regex":"[0-9]+"},"-ac",{"regex":"[0-9]+"}]},
+    {"block":"faststart","item":["-movflags","+faststart"]},
+    "-t",{"regex":"[0-9.]+"},
+    {"path":"write"}],
+    "exclusive":["crf","bitrate"]}}}})");
+  std::string filter = f.root + "/filter.txt", out = f.root + "/out.mp4";
+  std::string video, image;
+  for (int i = 0; i < 24; i++) {
+    if (i) video += ",";
+    video += json_strings({"0." + std::to_string(i), "2.5", f.root + "/v" + std::to_string(i) + ".mp4"});
+  }
+  for (int i = 0; i < 6; i++) {
+    if (i) image += ",";
+    image += json_strings({"1/30", "0.5", f.root + "/i" + std::to_string(i) + ".png"});
+  }
+  std::string groups = R"({"video":[)" + video + R"(],"image":[)" + image + R"(],"audio":[)" +
+                       json_strings({"0", "2.5", f.root + "/a.m4a"}) + R"(],"maps":[["[vout]"],["[aout]"]]})";
+  std::string args = R"({"command":"render","args":)" + json_strings({filter, "3.0", out}) + R"(,"groups":)" +
+                     groups + R"(,"blocks":{"crf":["23"],"aac":)" + json_strings({"128k", "48000", "2"}) +
+                     R"(,"faststart":[]}})";
+  std::string r = f.call("process.run", args);
+  CHECK(f.ok(r));
+  if (!f.ok(r)) std::printf("render: %.400s\n", r.c_str());
+  CHECK(contains(r, "-hide_banner\\n-nostdin\\n-y\\n-loglevel\\nerror\\n"));
+  CHECK(contains(r, "-ss\\n0.0\\n-t\\n2.5\\n-i\\n" + f.root + "/v0.mp4\\n"));
+  CHECK(contains(r, "-ss\\n0.23\\n-t\\n2.5\\n-i\\n" + f.root + "/v23.mp4\\n"));
+  CHECK(contains(r, "-loop\\n1\\n-framerate\\n1/30\\n-t\\n0.5\\n-i\\n" + f.root + "/i5.png\\n"));
+  CHECK(contains(r, "-filter_complex\\n" + filter + "\\n"));
+  CHECK(contains(r, "-map\\n[vout]\\n-map\\n[aout]\\n"));
+  CHECK(contains(r, "-crf\\n23\\n"));
+  CHECK(!contains(r, "-b:v"));
+  CHECK(contains(r, "-c:a\\naac\\n-b:a\\n128k\\n-ar\\n48000\\n-ac\\n2\\n"));
+  CHECK(contains(r, "-movflags\\n+faststart\\n"));
+  CHECK(contains(r, out + "\\n\""));
+
+  // The same command without audio, with a bitrate block and one map.
+  std::string small = R"({"video":[)" + json_strings({"0.0", "2.5", f.root + "/v0.mp4"}) + R"(],"image":[)" +
+                      json_strings({"1/30", "0.5", f.root + "/i0.png"}) + R"(],"maps":[["[vout]"]]})";
+  std::string r2 = f.call("process.run", R"({"command":"render","args":)" + json_strings({filter, "3.0", out}) +
+                                             R"(,"groups":)" + small + R"(,"blocks":{"bitrate":["2500k"]}})");
+  CHECK(f.ok(r2));
+  CHECK(contains(r2, "-b:v\\n2500k\\n"));
+  CHECK(!contains(r2, "-c:a") && !contains(r2, "-crf") && !contains(r2, "[aout]"));
+  CHECK(contains(f.call("process.run", R"({"command":"render","args":)" + json_strings({filter, "3.0", out}) +
+                                            R"(,"groups":)" + small +
+                                            R"(,"blocks":{"crf":["20"],"bitrate":["2500k"]}})"),
+                 "at most one"));
+}
+
+// stdoutFile keeps binary output out of the UTF-8 result path.
+TEST(process_stdout_file) {
+  POSIX_ONLY();
+  Fixture f;
+  merge_commands(f, R"({"process":{"commands":{"raw":{"program":"sh","args":["-c","printf '\\377\\376'"]}}}})");
+  std::string out = f.root + "/raw.bin";
+  std::string r = f.call("process.run", R"({"command":"raw","stdoutFile":)" + quote(out) + "}");
+  CHECK(f.ok(r));
+  CHECK(contains(r, R"("stdout":"")"));
+  CHECK(contains(r, R"("stdoutFile":)" + quote(out)));
+  std::ifstream in(out, std::ios::binary);
+  std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  CHECK(bytes.size() == 2);
+  if (bytes.size() == 2)
+    CHECK(static_cast<unsigned char>(bytes[0]) == 0xff && static_cast<unsigned char>(bytes[1]) == 0xfe);
+#if !defined(_WIN32)
+  struct stat st {};
+  CHECK(::stat(out.c_str(), &st) == 0 && (st.st_mode & 0777) == 0600);
+#endif
+  // An existing file is truncated to the new output.
+  std::string truncated = f.root + "/truncated.bin";
+  write_file(truncated, "stale contents that must be truncated");
+  CHECK(f.ok(f.call("process.run", R"({"command":"raw","stdoutFile":)" + quote(truncated) + "}")));
+  std::ifstream in2(truncated, std::ios::binary);
+  std::string bytes2((std::istreambuf_iterator<char>(in2)), std::istreambuf_iterator<char>());
+  CHECK(bytes2.size() == 2);
+  CHECK(contains(f.call("process.run", R"({"command":"raw","stdoutFile":)" + quote(f.outside + "/x.bin") + "}"),
+                 "E_PERMISSION_DENIED"));
+  std::string rel = f.call("process.run", R"({"command":"raw","stdoutFile":"relative.bin"})");
+  CHECK(contains(rel, "E_INVALID_ARGUMENT"));
+  // A failed spawn removes the file it created.
+  merge_commands(f, R"({"process":{"commands":{"missing":{"program":"/nonexistent/tureen-not-here"}}}})");
+  std::string gone = f.root + "/gone.bin";
+  CHECK(!f.ok(f.call("process.run", R"({"command":"missing","stdoutFile":)" + quote(gone) + "}")));
+  CHECK(!fsys::exists(gone));
+  // An existing path is not deleted when the spawn fails; only the truncation
+  // from opening the output has happened.
+  std::string keep = f.root + "/keep.bin";
+  write_file(keep, "keep");
+  CHECK(!f.ok(f.call("process.run", R"({"command":"missing","stdoutFile":)" + quote(keep) + "}")));
+  CHECK(fsys::exists(keep));
+}
+
+// term is delivered to the process group; a command that ignores it stays up
+// until kill. An unknown signal is rejected by the operation schema.
+TEST(process_signals) {
+  POSIX_ONLY();
+  Fixture f;
+  merge_commands(f, R"({"process":{"commands":{"stubborn":{"program":"sh","args":["-c","trap '' TERM; printf ready; sleep 5"]}}}})");
+  CHECK(f.ok(f.call("process.spawn", R"({"command":"stubborn"})")));
+  fake::settle([&] { return f.events_contain("ready"); }, 2000);
+  CHECK(f.events_contain("ready"));
+  CHECK(contains(f.call("process.kill", R"({"handle":1,"signal":"stop"})"), "E_INVALID_ARGUMENT"));
+  CHECK(f.ok(f.call("process.kill", R"({"handle":1,"signal":"term"})")));
+  CHECK(!fake::settle([&] { return f.events_contain("process.exit"); }, 300));
+  CHECK(f.ok(f.call("process.kill", R"({"handle":1})")));
+  fake::settle([&] { return f.events_contain("process.exit"); }, 3000);
+  CHECK(f.events_contain("process.exit"));
+}
+
+// The declared cwd reaches the child (macOS via posix_spawn_file_actions_addchdir_np).
+TEST(process_cwd) {
+  POSIX_ONLY();
+  Fixture f;
+  merge_commands(f, R"({"process":{"commands":{"pwdcmd":{"program":"sh","args":["-c","pwd"],"cwd":)" + quote(f.root) +
+                       "}}}}");
+  std::string r = f.call("process.run", R"({"command":"pwdcmd"})");
+  CHECK(f.ok(r));
+  CHECK(contains(r, R"("stdout":)" + quote(f.root + "\n")));
+}
+
+// Declared variables and the small base environment; PATH is not implicit.
+TEST(process_environment) {
+  POSIX_ONLY();
+  Fixture f;
+  merge_commands(f, R"({"process":{"commands":{"envcmd":{"program":"/usr/bin/env","args":[],
+    "env":{"NAME":"tureen","LC_ALL":"C"},"inheritEnv":["HOME"]}}}})");
+  std::string r = f.call("process.run", R"({"command":"envcmd"})");
+  CHECK(f.ok(r));
+  CHECK(contains(r, "NAME=tureen\\n"));
+  CHECK(contains(r, "LC_ALL=C\\n"));
+  CHECK(!contains(r, "PATH="));
+  if (const char *home = std::getenv("HOME")) {
+    CHECK(contains(r, "HOME=" + std::string(home) + "\\n"));
+    size_t first = r.find("HOME=");
+    CHECK(first != std::string::npos && r.find("HOME=", first + 1) == std::string::npos);
+  }
+  if (const char *tmp = std::getenv("TMPDIR")) CHECK(contains(r, "TMPDIR=" + std::string(tmp) + "\\n"));
+}
+
+TEST(process_spawn_groups_and_blocks) {
+  POSIX_ONLY();
+  Fixture f;
+  merge_commands(f, R"({"process":{"commands":{"sp":{"program":"sh","args":["-c","printf '%s,' \"$@\"","sh",
+    {"group":"rows","max":8,"min":1,"item":[{"enum":["a","b","c"]}]},
+    {"block":"flag","item":["-f"]}]}}}})");
+  CHECK(f.ok(f.call("process.spawn",
+                    R"({"command":"sp","groups":{"rows":[["a"],["b"],["c"]]},"blocks":{"flag":[]}})")));
+  fake::settle([&] { return f.events_contain("process.exit"); }, 5000);
+  CHECK(f.events_contain("a,b,c,-f,"));
+  CHECK(f.events_contain("process.exit"));
+}
+
+// Caps: 1024 argv entries in total, 1 MiB of argument bytes, 8192 bytes per
+// caller value (the last one is enforced by the operation schema).
+TEST(process_templates_limits) {
+  POSIX_ONLY();
+  Fixture f;
+  merge_commands(f, R"({"process":{"commands":{"wide":{"program":"/bin/echo","args":[
+    {"group":"rows","max":128,"item":[{"regex":"[a-z]"},{"regex":"[a-z]"},{"regex":"[a-z]"},{"regex":"[a-z]"},{"regex":"[a-z]"},{"regex":"[a-z]"},{"regex":"[a-z]"},{"regex":"[a-z]"}]}]}}}})");
+  std::string rows;
+  for (int i = 0; i < 128; i++) {
+    if (i) rows += ",";
+    rows += "[\"a\",\"a\",\"a\",\"a\",\"a\",\"a\",\"a\",\"a\"]";
+  }
+  CHECK(contains(f.call("process.run", R"({"command":"wide","groups":{"rows":[)" + rows + "]}}"), "E_LIMIT"));
+
+  // Literal template text counts against 1 MiB but not against the message.
+  std::string big(4096, 'x');
+  merge_commands(f, R"({"process":{"commands":{"heavy":{"program":"/bin/echo","args":[
+    {"group":"rows","max":128,"item":[)" + quote(big) + "," + quote(big) + "," + quote(big) + R"(]}]}}}})");
+  std::string empty_rows;
+  for (int i = 0; i < 128; i++) {
+    if (i) empty_rows += ",";
+    empty_rows += "[]";
+  }
+  CHECK(contains(f.call("process.run", R"({"command":"heavy","groups":{"rows":[)" + empty_rows + "]}}"), "E_LIMIT"));
+
+  merge_commands(f, R"({"process":{"commands":{"perarg":{"program":"/bin/echo","args":[{"regex":"a+"}]}}}})");
+  CHECK(f.ok(f.call("process.run", R"({"command":"perarg","args":[)" + quote(std::string(8192, 'a')) + "]}")));
+  CHECK(contains(f.call("process.run", R"({"command":"perarg","args":[)" + quote(std::string(8193, 'a')) + "]}"),
+                 "E_INVALID_ARGUMENT"));
 }
 
 TEST(http_scope_and_redirects) {

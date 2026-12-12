@@ -36,6 +36,129 @@ bool text(const json::Value &v, const std::string &where, std::string &out, std:
   return true;
 }
 
+// Parses a literal, a typed value, or (at the top level only) a repeated
+// group or a zero-or-one block. Groups and blocks cannot nest.
+bool parse_arg_list(const json::Value &v, const std::string &w, bool top, std::vector<ModuleConfig::Arg> &out,
+                    std::string &error) {
+  if (!v.is_array() || v.items().size() > 64 || (!top && v.items().empty())) {
+    error = w + ": expected an array of " + (top ? std::string("at most 64") : std::string("1 to 64")) + " items";
+    return false;
+  }
+  for (size_t i = 0; i < v.items().size(); i++) {
+    const json::Value &a = v.items()[i];
+    std::string wa = w + "[" + std::to_string(i) + "]";
+    ModuleConfig::Arg arg;
+    if (a.is_string()) {
+      if (!text(a, wa, arg.value, error)) return false;
+    } else if (a.is_object()) {
+      const json::Value *group = a.get("group"), *block = a.get("block");
+      if (group || block) {
+        if (!top) {
+          error = wa + ": groups and blocks cannot nest";
+          return false;
+        }
+        const char *kind = group ? "group" : "block";
+        for (const auto &f : a.fields()) {
+          bool ok = f.first == kind || f.first == "item" || (group && (f.first == "max" || f.first == "min")) ||
+                    (block && f.first == "required");
+          if (!ok) {
+            error = wa + "." + f.first + ": unknown key";
+            return false;
+          }
+        }
+        std::string name;
+        const json::Value &name_value = group ? *group : *block;
+        if (!text(name_value, wa + "." + kind, name, error, 64) || !name_ok(name, 64)) {
+          error = wa + "." + kind + ": groups and blocks are 1-64 characters of [A-Za-z0-9._-]";
+          return false;
+        }
+        arg.kind = group ? ModuleConfig::Arg::Kind::Group : ModuleConfig::Arg::Kind::Block;
+        arg.name = name;
+        if (group) {
+          size_t group_max = 128, group_min = 0;
+          if (const json::Value *mx = a.get("max")) {
+            auto n = mx->is_number() ? mx->as_int() : std::nullopt;
+            if (!n || *n < 1 || *n > 128) {
+              error = wa + ".max: expected an integer from 1 to 128";
+              return false;
+            }
+            group_max = static_cast<size_t>(*n);
+          }
+          if (const json::Value *mn = a.get("min")) {
+            auto n = mn->is_number() ? mn->as_int() : std::nullopt;
+            if (!n || *n < 0 || *n > 128) {
+              error = wa + ".min: expected an integer from 0 to 128";
+              return false;
+            }
+            group_min = static_cast<size_t>(*n);
+          }
+          if (group_min > group_max) {
+            error = wa + ".min: expected an integer from 0 to " + std::to_string(group_max);
+            return false;
+          }
+          arg.max = group_max;
+          arg.min = group_min;
+        } else if (const json::Value *rq = a.get("required")) {
+          if (!rq->is_bool()) {
+            error = wa + ".required: expected a boolean";
+            return false;
+          }
+          arg.required = rq->as_bool();
+        }
+        const json::Value *item = a.get("item");
+        if (!item) {
+          error = wa + ".item: required";
+          return false;
+        }
+        if (!parse_arg_list(*item, wa + ".item", false, arg.item, error)) return false;
+      } else if (a.fields().size() == 1) {
+        const auto &kv = a.fields().front();
+        if (kv.first == "enum") {
+          arg.kind = ModuleConfig::Arg::Kind::Enum;
+          if (!kv.second.is_array() || kv.second.items().empty() || kv.second.items().size() > 256) {
+            error = wa + ".enum: expected 1 to 256 strings";
+            return false;
+          }
+          for (const auto &e : kv.second.items()) {
+            std::string s;
+            if (!text(e, wa + ".enum", s, error)) return false;
+            arg.values.push_back(s);
+          }
+        } else if (kv.first == "regex") {
+          arg.kind = ModuleConfig::Arg::Kind::Regex;
+          if (!text(kv.second, wa + ".regex", arg.value, error, 512)) return false;
+          try {
+            std::regex re(arg.value, std::regex::ECMAScript);
+          } catch (const std::regex_error &) {
+            error = wa + ".regex: not a valid ECMAScript regular expression";
+            return false;
+          }
+        } else if (kv.first == "path") {
+          arg.kind = ModuleConfig::Arg::Kind::Path;
+          std::string access;
+          if (!text(kv.second, wa + ".path", access, error, 8)) return false;
+          if (access != "read" && access != "write") {
+            error = wa + ".path: expected \"read\" or \"write\"";
+            return false;
+          }
+          arg.write = access == "write";
+        } else {
+          error = wa + ": expected a string, a group, a block or one of {\"enum\"}, {\"regex\"}, {\"path\"}";
+          return false;
+        }
+      } else {
+        error = wa + ": expected a string, a group, a block or one of {\"enum\"}, {\"regex\"}, {\"path\"}";
+        return false;
+      }
+    } else {
+      error = wa + ": expected a string, a group, a block or one of {\"enum\"}, {\"regex\"}, {\"path\"}";
+      return false;
+    }
+    out.push_back(std::move(arg));
+  }
+  return true;
+}
+
 bool parse_command(const json::Value &v, const std::string &where, ModuleConfig::Command &c, std::string &error) {
   if (!v.is_object()) {
     error = where + ": expected an object";
@@ -51,57 +174,7 @@ bool parse_command(const json::Value &v, const std::string &where, ModuleConfig:
         return false;
       }
     } else if (f.first == "args") {
-      if (!f.second.is_array() || f.second.items().size() > 64) {
-        error = w + ": expected an array of at most 64 entries";
-        return false;
-      }
-      for (size_t i = 0; i < f.second.items().size(); i++) {
-        const json::Value &a = f.second.items()[i];
-        std::string wa = w + "[" + std::to_string(i) + "]";
-        ModuleConfig::Arg arg;
-        if (a.is_string()) {
-          if (!text(a, wa, arg.value, error)) return false;
-        } else if (a.is_object() && a.fields().size() == 1) {
-          const auto &kv = a.fields().front();
-          if (kv.first == "enum") {
-            arg.kind = ModuleConfig::Arg::Kind::Enum;
-            if (!kv.second.is_array() || kv.second.items().empty() || kv.second.items().size() > 256) {
-              error = wa + ".enum: expected 1 to 256 strings";
-              return false;
-            }
-            for (const auto &e : kv.second.items()) {
-              std::string s;
-              if (!text(e, wa + ".enum", s, error)) return false;
-              arg.values.push_back(s);
-            }
-          } else if (kv.first == "regex") {
-            arg.kind = ModuleConfig::Arg::Kind::Regex;
-            if (!text(kv.second, wa + ".regex", arg.value, error, 512)) return false;
-            try {
-              std::regex re(arg.value, std::regex::ECMAScript);
-            } catch (const std::regex_error &) {
-              error = wa + ".regex: not a valid ECMAScript regular expression";
-              return false;
-            }
-          } else if (kv.first == "path") {
-            arg.kind = ModuleConfig::Arg::Kind::Path;
-            std::string access;
-            if (!text(kv.second, wa + ".path", access, error, 8)) return false;
-            if (access != "read" && access != "write") {
-              error = wa + ".path: expected \"read\" or \"write\"";
-              return false;
-            }
-            arg.write = access == "write";
-          } else {
-            error = wa + ": expected a string or one of {\"enum\"}, {\"regex\"}, {\"path\"}";
-            return false;
-          }
-        } else {
-          error = wa + ": expected a string or one of {\"enum\"}, {\"regex\"}, {\"path\"}";
-          return false;
-        }
-        c.args.push_back(std::move(arg));
-      }
+      if (!parse_arg_list(f.second, w, true, c.args, error)) return false;
     } else if (f.first == "env") {
       if (!f.second.is_object() || f.second.fields().size() > 128) {
         error = w + ": expected an object of at most 128 strings";
@@ -134,6 +207,24 @@ bool parse_command(const json::Value &v, const std::string &where, ModuleConfig:
         error = w + ": expected an absolute path";
         return false;
       }
+    } else if (f.first == "exclusive") {
+      if (!f.second.is_array() || f.second.items().size() < 2 || f.second.items().size() > 8) {
+        error = w + ": expected an array of 2 to 8 block names";
+        return false;
+      }
+      for (const auto &e : f.second.items()) {
+        std::string name;
+        if (!text(e, w, name, error, 64) || !name_ok(name, 64)) {
+          error = w + ": expected block names";
+          return false;
+        }
+        for (const auto &other : c.exclusive)
+          if (other == name) {
+            error = w + ": duplicate \"" + name + "\"";
+            return false;
+          }
+        c.exclusive.push_back(name);
+      }
     } else {
       error = w + ": unknown key";
       return false;
@@ -142,6 +233,21 @@ bool parse_command(const json::Value &v, const std::string &where, ModuleConfig:
   if (c.program.empty()) {
     error = where + ".program: required";
     return false;
+  }
+  std::map<std::string, bool> blocks;
+  for (const auto &a : c.args) {
+    if (a.kind != ModuleConfig::Arg::Kind::Group && a.kind != ModuleConfig::Arg::Kind::Block) continue;
+    if (!blocks.emplace(a.name, a.kind == ModuleConfig::Arg::Kind::Block).second) {
+      error = where + ".args: duplicate group or block \"" + a.name + "\"";
+      return false;
+    }
+  }
+  for (const auto &name : c.exclusive) {
+    auto it = blocks.find(name);
+    if (it == blocks.end() || !it->second) {
+      error = where + ".exclusive: \"" + name + "\" is not a declared block";
+      return false;
+    }
   }
   return true;
 }

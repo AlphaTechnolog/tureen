@@ -158,11 +158,17 @@ std::optional<std::string> validate(const Schema &s, const json::Value &v, const
     }
     case Type::Object: {
       if (!v.is_object()) return expected(type_name(Type::Object));
+      if (s.max_properties && v.fields().size() > s.max_properties)
+        return where + ": more than " + std::to_string(s.max_properties) + " properties";
       for (const auto &kv : v.fields()) {
         const Field *f = nullptr;
         for (size_t i = 0; i < s.field_count; i++)
           if (kv.first == s.fields[i].name) f = &s.fields[i];
-        if (!f) return where + "." + kv.first + ": unknown property";
+        if (!f) {
+          if (!s.additional) return where + "." + kv.first + ": unknown property";
+          if (auto e = validate(*s.additional, kv.second, where + "." + kv.first)) return e;
+          continue;
+        }
         if (auto e = validate(*f->schema, kv.second, where + "." + kv.first)) return e;
       }
       for (size_t i = 0; i < s.field_count; i++)

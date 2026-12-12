@@ -68,6 +68,33 @@ TEST(formats) {
   CHECK(!check_format("event-name", ""));
 }
 
+// process.run/spawn take maps keyed by manifest-declared group and block
+// names: additionalProperties with a row schema, bounded by maxProperties.
+TEST(process_template_maps) {
+  CHECK(!check_args("process.run", R"({"command":"render","groups":{"video":[["0"]]}})"));
+  CHECK(!check_args("process.run", R"({"command":"render","blocks":{"crf":["23"]}})"));
+  CHECK(!check_args("process.run", R"({"command":"render","groups":{"video":[["0"]],"image":[["1"]]}})"));
+  CHECK(!check_args("process.run", R"({"command":"render","groups":{"video":[["0"]]},"blocks":{"crf":["23"],"aac":[]}})"));
+  CHECK(check_args("process.run", R"({"command":"render","groups":{"video":"not rows"}})").has_value());
+  CHECK(check_args("process.run", R"({"command":"render","groups":{"video":[[1]]}})").has_value());
+  CHECK(check_args("process.run", R"({"command":"render","groups":{"video":[["0",1]]}})").has_value());
+  CHECK(check_args("process.run", R"({"command":"render","blocks":{"crf":"not a row"}})").has_value());
+  CHECK(check_args("process.run", R"({"command":"render","nope":{}})").has_value());
+  std::string rows = R"({"command":"render","groups":{"g":[)";
+  for (int i = 0; i < 128; i++) rows += std::string(i ? "," : "") + "[]";
+  rows += "]}}";
+  CHECK(!check_args("process.run", rows.c_str()));
+  rows.insert(rows.size() - 3, ",[]");  // 129 rows
+  CHECK(check_args("process.run", rows.c_str()).has_value());
+  std::string groups = R"({"command":"render","groups":{)";
+  for (int i = 0; i < 32; i++) groups += std::string(i ? "," : "") + "\"g" + std::to_string(i) + "\":[[]]";
+  groups += "}}";
+  CHECK(!check_args("process.run", groups.c_str()));
+  std::string too_many = groups;
+  too_many.insert(too_many.size() - 2, ",\"g32\":[[]]");
+  CHECK(check_args("process.run", too_many.c_str()).has_value());
+}
+
 TEST(platforms) {
   CHECK(current_platform() != 0);
   CHECK(std::strlen(platform_name(current_platform())) > 0);

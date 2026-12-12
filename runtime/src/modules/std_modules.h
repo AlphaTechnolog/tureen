@@ -21,10 +21,17 @@ namespace tureen {
 // "modules" in tureen.json: settings of the modules that need them.
 struct ModuleConfig {
   struct Arg {
-    enum class Kind { Literal, Enum, Regex, Path } kind = Kind::Literal;
+    enum class Kind { Literal, Enum, Regex, Path, Group, Block } kind = Kind::Literal;
     std::string value;                // literal text, or the regex
     std::vector<std::string> values;  // enum
     bool write = false;               // path: needs fs:write instead of fs:read
+    // Group and Block: the caller supplies rows of values for the variable
+    // items of `item`; literals come from the template.
+    std::string name;
+    std::vector<Arg> item;
+    size_t max = 128;       // group: rows allowed
+    size_t min = 0;         // group: rows required
+    bool required = false;  // block
   };
   struct Command {
     std::string program;  // absolute path or a name looked up in PATH
@@ -32,6 +39,9 @@ struct ModuleConfig {
     std::map<std::string, std::string> env;
     std::vector<std::string> inherit_env;  // names copied from the runtime's environment
     std::string cwd;                       // empty: the app data directory
+    // Block names of which a call provides at most one (for example
+    // "crf" and "bitrate").
+    std::vector<std::string> exclusive;
   };
   std::map<std::string, Command> commands;  // modules.process.commands
   std::vector<std::string> deeplink_schemes;

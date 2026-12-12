@@ -206,6 +206,10 @@ once releases begin.
   window keeps its page state; `core:window:allow-show` and `allow-hide`
   map to `window:modify`
   ([guide](docs/guides/migrating.md#hidden-windows)).
+- Process command templates: repeated `group` blocks, optional `block`
+  blocks with `required` and `exclusive` sets, `stdoutFile` for binary
+  output, `term`/`kill` signals, macOS `cwd`, and a small base environment
+  ([API design](specs/core/API_DESIGN.md#modules)).
 
 ### Changed
 

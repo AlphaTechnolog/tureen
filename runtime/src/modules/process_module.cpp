@@ -1,9 +1,9 @@
 // process module: runs only the commands declared in
 // modules.process.commands of tureen.json. There is no shell. Each
-// argument of a declared command is a literal, or a variable the page fills
-// in that must match an enum, a regex, or a path in the fs scope (checked
-// after resolving symlinks). The environment holds only the declared
-// variables and the names listed in inheritEnv.
+// template item is a literal, a typed value the page fills in (enum, regex
+// or path in the fs scope, checked after resolving symlinks), a repeated
+// group or a zero-or-one block. The environment holds only the declared
+// variables, the names listed in inheritEnv, and a small base environment.
 //
 // POSIX only (Linux and macOS). On Windows the operations return
 // E_UNSUPPORTED (not implemented: CreateProcess with an explicit
@@ -17,6 +17,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -50,11 +51,18 @@ namespace {
 
 constexpr size_t kMaxOutput = 16u << 20;
 constexpr size_t kMaxSpawnedPerWindow = 32;
+// Caller-supplied arguments: total argv entries (including argv[0]), one
+// argument, and the total bytes of all arguments.
+constexpr size_t kMaxArgv = 1024;
+constexpr size_t kMaxArgBytes = 8192;
+constexpr size_t kMaxArgvBytes = 1u << 20;
+constexpr size_t kMaxGroupRows = 128;  // also the default and the manifest maximum
 
 struct Prepared {
   std::string program;
   std::vector<std::string> argv, envp;
   std::string cwd;
+  std::string stdout_file;  // empty: capture stdout
 };
 
 // Builds argv and the environment of a declared command, or responds with
@@ -70,13 +78,82 @@ std::optional<Prepared> prepare(Runtime &rt, Request &r, const StdContext &ctx) 
   std::vector<std::string> given;
   if (const json::Value *a = r.args.get("args"))
     for (const auto &x : a->items()) given.push_back(x.text());
+
+  // Scalar arguments fill the top-level typed items in template order; group
+  // and block rows fill their own item templates.
   size_t vars = 0;
-  for (const auto &a : c.args) vars += a.kind != ModuleConfig::Arg::Kind::Literal;
+  std::map<std::string, const ModuleConfig::Arg *> groups, blocks;
+  for (const auto &a : c.args) {
+    if (a.kind == ModuleConfig::Arg::Kind::Group) groups[a.name] = &a;
+    else if (a.kind == ModuleConfig::Arg::Kind::Block) blocks[a.name] = &a;
+    else if (a.kind != ModuleConfig::Arg::Kind::Literal) vars++;
+  }
   if (given.size() != vars) {
-    r.responder.respond(Result::error(code::kInvalidArgument, "command \"" + name + "\" takes " +
-                                                                  std::to_string(vars) + " variable arguments"));
+    r.responder.respond(Result::error(code::kInvalidArgument,
+                                      "command \"" + name + "\" takes " + std::to_string(vars) +
+                                          " scalar arguments and named groups and blocks"));
     return std::nullopt;
   }
+
+  std::map<std::string, const json::Value *> rows, block_rows;
+  if (const json::Value *g = r.args.get("groups")) {
+    if (!g->is_object()) {
+      r.responder.respond(Result::error(code::kInvalidArgument, "groups: expected an object"));
+      return std::nullopt;
+    }
+    for (const auto &kv : g->fields()) {
+      if (!groups.count(kv.first)) {
+        r.responder.respond(Result::error(code::kInvalidArgument, "groups." + kv.first + ": unknown group"));
+        return std::nullopt;
+      }
+      if (!kv.second.is_array()) {
+        r.responder.respond(Result::error(code::kInvalidArgument, "groups." + kv.first + ": expected an array of rows"));
+        return std::nullopt;
+      }
+      rows[kv.first] = &kv.second;
+    }
+  }
+  if (const json::Value *b = r.args.get("blocks")) {
+    if (!b->is_object()) {
+      r.responder.respond(Result::error(code::kInvalidArgument, "blocks: expected an object"));
+      return std::nullopt;
+    }
+    for (const auto &kv : b->fields()) {
+      if (!blocks.count(kv.first)) {
+        r.responder.respond(Result::error(code::kInvalidArgument, "blocks." + kv.first + ": unknown block"));
+        return std::nullopt;
+      }
+      if (!kv.second.is_array()) {
+        r.responder.respond(Result::error(code::kInvalidArgument, "blocks." + kv.first + ": expected one row of values"));
+        return std::nullopt;
+      }
+      block_rows[kv.first] = &kv.second;
+    }
+  }
+  for (const auto &g : groups) {
+    size_t count = rows.count(g.first) ? rows[g.first]->items().size() : 0;
+    if (count < g.second->min || count > g.second->max || count > kMaxGroupRows) {
+      r.responder.respond(Result::error(code::kInvalidArgument,
+                                        "groups." + g.first + ": expected " + std::to_string(g.second->min) + " to " +
+                                            std::to_string(g.second->max) + " rows"));
+      return std::nullopt;
+    }
+  }
+  for (const auto &b : blocks) {
+    if (b.second->required && !block_rows.count(b.first)) {
+      r.responder.respond(Result::error(code::kInvalidArgument, "blocks." + b.first + ": required"));
+      return std::nullopt;
+    }
+  }
+  size_t exclusive = 0;
+  for (const auto &n : c.exclusive) exclusive += block_rows.count(n) ? 1 : 0;
+  if (exclusive > 1) {
+    std::string list;
+    for (const auto &n : c.exclusive) list += (list.empty() ? "" : ", ") + n;
+    r.responder.respond(Result::error(code::kInvalidArgument, "provide at most one of the blocks: " + list));
+    return std::nullopt;
+  }
+
   Prepared p;
   if (fs::u8path(c.program).is_absolute()) {
     p.program = c.program;
@@ -99,19 +176,38 @@ std::optional<Prepared> prepare(Runtime &rt, Request &r, const StdContext &ctx) 
       return std::nullopt;
     }
   }
+
   p.argv.push_back(p.program);
-  size_t gi = 0;
-  for (size_t i = 0; i < c.args.size(); i++) {
-    const ModuleConfig::Arg &a = c.args[i];
-    if (a.kind == ModuleConfig::Arg::Kind::Literal) {
-      p.argv.push_back(a.value);
-      continue;
+  size_t argc = 1, argv_bytes = p.program.size();
+  auto add_arg = [&](const std::string &v, const std::string &where) -> bool {
+    if (v.size() > kMaxArgBytes) {
+      r.responder.respond(Result::error(code::kLimit, where + ": longer than " + std::to_string(kMaxArgBytes) + " bytes"));
+      return false;
     }
-    const std::string &v = given[gi];
-    std::string where = "args[" + std::to_string(gi) + "]";
-    gi++;
+    if (argc + 1 > kMaxArgv) {
+      r.responder.respond(Result::error(code::kLimit, "the command takes more than " + std::to_string(kMaxArgv) +
+                                                          " arguments"));
+      return false;
+    }
+    if (argv_bytes + v.size() > kMaxArgvBytes) {
+      r.responder.respond(Result::error(code::kLimit, "the arguments total more than 1 MiB"));
+      return false;
+    }
+    p.argv.push_back(v);
+    argc++;
+    argv_bytes += v.size();
+    return true;
+  };
+  // Validates one caller value against the template item. Path values return
+  // the resolved path.
+  auto value = [&](const ModuleConfig::Arg &a, const std::string &v,
+                   const std::string &where) -> std::optional<std::string> {
     if (v.find('\0') != std::string::npos) {
       r.responder.respond(Result::error(code::kInvalidArgument, where + ": NUL byte"));
+      return std::nullopt;
+    }
+    if (v.size() > kMaxArgBytes) {
+      r.responder.respond(Result::error(code::kLimit, where + ": longer than " + std::to_string(kMaxArgBytes) + " bytes"));
       return std::nullopt;
     }
     if (a.kind == ModuleConfig::Arg::Kind::Enum) {
@@ -121,8 +217,9 @@ std::optional<Prepared> prepare(Runtime &rt, Request &r, const StdContext &ctx) 
         r.responder.respond(Result::error(code::kInvalidArgument, where + ": not one of the declared values"));
         return std::nullopt;
       }
-      p.argv.push_back(v);
-    } else if (a.kind == ModuleConfig::Arg::Kind::Regex) {
+      return v;
+    }
+    if (a.kind == ModuleConfig::Arg::Kind::Regex) {
       bool ok = false;
       try {
         ok = std::regex_match(v, std::regex(a.value, std::regex::ECMAScript));
@@ -133,21 +230,94 @@ std::optional<Prepared> prepare(Runtime &rt, Request &r, const StdContext &ctx) 
         r.responder.respond(Result::error(code::kInvalidArgument, where + ": does not match " + a.value));
         return std::nullopt;
       }
-      p.argv.push_back(v);
-    } else {
-      if (!allow_path(rt, r, a.write ? "fs:write" : "fs:read", v)) return std::nullopt;
-      auto res = resolve_path(v);
-      if (!res) {
-        r.responder.respond(Result::error(code::kInvalidArgument, where + ": expected an absolute path"));
-        return std::nullopt;
-      }
-      if (!allow_path(rt, r, a.write ? "fs:write" : "fs:read", *res)) return std::nullopt;
-      p.argv.push_back(*res);
+      return v;
     }
+    auto res = resolve_path(v);
+    if (!res) {
+      r.responder.respond(Result::error(code::kInvalidArgument, where + ": expected an absolute path"));
+      return std::nullopt;
+    }
+    if (!allow_path(rt, r, a.write ? "fs:write" : "fs:read", *res)) return std::nullopt;
+    return *res;
+  };
+  // Splices one row of a group or block at its template position.
+  auto splice = [&](const ModuleConfig::Arg &container, size_t index, const json::Value &row) -> bool {
+    std::string base = (container.kind == ModuleConfig::Arg::Kind::Group ? "groups." : "blocks.") + container.name;
+    if (container.kind == ModuleConfig::Arg::Kind::Group) base += "[" + std::to_string(index) + "]";
+    size_t width = 0;
+    for (const auto &item : container.item) width += item.kind != ModuleConfig::Arg::Kind::Literal;
+    if (!row.is_array() || row.items().size() != width) {
+      r.responder.respond(Result::error(code::kInvalidArgument,
+                                        base + ": expected " + std::to_string(width) + " values per row"));
+      return false;
+    }
+    size_t vi = 0;
+    for (const auto &item : container.item) {
+      if (item.kind == ModuleConfig::Arg::Kind::Literal) {
+        if (!add_arg(item.value, base)) return false;
+        continue;
+      }
+      const json::Value &x = row.items()[vi];
+      std::string where = base + "[" + std::to_string(vi) + "]";
+      if (!x.is_string()) {
+        r.responder.respond(Result::error(code::kInvalidArgument, where + ": expected a string"));
+        return false;
+      }
+      auto v = value(item, x.text(), where);
+      if (!v) return false;
+      if (!add_arg(*v, where)) return false;
+      vi++;
+    }
+    return true;
+  };
+
+  size_t gi = 0;
+  for (const auto &a : c.args) {
+    if (a.kind == ModuleConfig::Arg::Kind::Literal) {
+      if (!add_arg(a.value, "template")) return std::nullopt;
+      continue;
+    }
+    if (a.kind == ModuleConfig::Arg::Kind::Group) {
+      auto ri = rows.find(a.name);
+      if (ri == rows.end()) continue;
+      for (size_t k = 0; k < ri->second->items().size(); k++)
+        if (!splice(a, k, ri->second->items()[k])) return std::nullopt;
+      continue;
+    }
+    if (a.kind == ModuleConfig::Arg::Kind::Block) {
+      auto bi = block_rows.find(a.name);
+      if (bi == block_rows.end()) continue;
+      if (!splice(a, 0, *bi->second)) return std::nullopt;
+      continue;
+    }
+    std::string where = "args[" + std::to_string(gi) + "]";
+    auto v = value(a, given[gi], where);
+    gi++;
+    if (!v) return std::nullopt;
+    if (!add_arg(*v, where)) return std::nullopt;
   }
+  if (const json::Value *of = r.args.get("stdoutFile")) {
+    const std::string &raw = of->text();
+    auto res = resolve_path(raw);
+    if (!res) {
+      r.responder.respond(Result::error(code::kInvalidArgument, "stdoutFile: expected an absolute path"));
+      return std::nullopt;
+    }
+    if (!allow_path(rt, r, "fs:write", *res)) return std::nullopt;
+    p.stdout_file = *res;
+  }
+
+  // One entry per name: declared env wins over inherited names, and a small
+  // base environment covers the usual system variables. PATH is not added.
+  std::map<std::string, std::string> env;
   for (const auto &n : c.inherit_env)
-    if (const char *v = std::getenv(n.c_str())) p.envp.push_back(n + "=" + v);
-  for (const auto &kv : c.env) p.envp.push_back(kv.first + "=" + kv.second);
+    if (!c.env.count(n))
+      if (const char *v = std::getenv(n.c_str())) env[n] = v;
+  for (const auto &kv : c.env) env[kv.first] = kv.second;
+  for (const char *n : {"HOME", "TMPDIR", "LANG", "LC_ALL"})
+    if (!env.count(n))
+      if (const char *v = std::getenv(n)) env[n] = v;
+  for (const auto &kv : env) p.envp.push_back(kv.first + "=" + kv.second);
   p.cwd = c.cwd.empty() ? ctx.dirs.app_data : c.cwd;
   if (c.cwd.empty()) {
     std::error_code ec;  // the app data directory may not exist yet
@@ -200,25 +370,51 @@ ssize_t write_pipe(int fd, const char *data, size_t size) {
 }
 
 // posix_spawn with pipes and a new process group. Returns errno or 0.
+// With p.stdout_file set, stdout goes to that file and c.out stays -1.
 int start(const Prepared &p, Child &c, bool want_stdin) {
-  int pin[2] = {-1, -1}, pout[2], perr[2];
-  if (pipe_cloexec(pout) != 0) return errno;
+  const bool to_file = !p.stdout_file.empty();
+  int pin[2] = {-1, -1}, pout[2] = {-1, -1}, perr[2] = {-1, -1};
+  auto close_all = [&] {
+    for (int fd : {pin[0], pin[1], pout[0], pout[1], perr[0], perr[1]})
+      if (fd >= 0) ::close(fd);
+  };
+  if (!to_file && pipe_cloexec(pout) != 0) return errno;
   if (pipe_cloexec(perr) != 0) {
     int e = errno;
-    ::close(pout[0]);
-    ::close(pout[1]);
+    close_all();
     return e;
   }
   if (want_stdin && pipe_cloexec(pin) != 0) {
     int e = errno;
-    for (int fd : {pout[0], pout[1], perr[0], perr[1]}) ::close(fd);
+    close_all();
     return e;
+  }
+  int outfd = -1;
+  bool existed = false;
+  if (to_file) {
+    // The scope check resolved the path; O_NOFOLLOW rejects a symlink swapped
+    // in after it. stdout may hold binary or private output, so the file is
+    // 0600 and an existing file is tightened to that as well.
+    struct stat st {};
+    existed = ::stat(p.stdout_file.c_str(), &st) == 0;
+    outfd = ::open(p.stdout_file.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (outfd >= 0 && ::fchmod(outfd, 0600) != 0) {
+      int e = errno;
+      ::close(outfd);
+      close_all();
+      return e;
+    }
+    if (outfd < 0) {
+      int e = errno;
+      close_all();
+      return e;
+    }
   }
   posix_spawn_file_actions_t fa;
   posix_spawn_file_actions_init(&fa);
   if (want_stdin) posix_spawn_file_actions_adddup2(&fa, pin[0], 0);
   else posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
-  posix_spawn_file_actions_adddup2(&fa, pout[1], 1);
+  posix_spawn_file_actions_adddup2(&fa, to_file ? outfd : pout[1], 1);
   posix_spawn_file_actions_adddup2(&fa, perr[1], 2);
   posix_spawnattr_t at;
   posix_spawnattr_init(&at);
@@ -234,27 +430,42 @@ int start(const Prepared &p, Child &c, bool want_stdin) {
   argv.push_back(nullptr);
   for (const auto &e : p.envp) envp.push_back(const_cast<char *>(e.c_str()));
   envp.push_back(nullptr);
-  // The working directory needs posix_spawn_file_actions_addchdir_np
-  // (glibc 2.29 or newer). Elsewhere the child starts in the runtime's
-  // working directory (macOS: not implemented).
-#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 29))
-  if (!p.cwd.empty()) posix_spawn_file_actions_addchdir_np(&fa, p.cwd.c_str());
+  // The working directory needs posix_spawn_file_actions_addchdir_np (macOS,
+  // and glibc 2.29 or newer). Elsewhere the child starts in the runtime's
+  // working directory. macOS 26 renamed the call, but older SDKs only have the
+  // _np spelling, so it stays.
+#if defined(__APPLE__) || (defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 29)))
+  if (!p.cwd.empty()) {
+#if defined(__APPLE__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#endif
+    posix_spawn_file_actions_addchdir_np(&fa, p.cwd.c_str());
+#if defined(__APPLE__)
+#pragma clang diagnostic pop
+#endif
+  }
 #endif
   pid_t pid = -1;
   int rc = posix_spawn(&pid, p.program.c_str(), &fa, &at, argv.data(), envp.data());
   posix_spawn_file_actions_destroy(&fa);
   posix_spawnattr_destroy(&at);
-  ::close(pout[1]);
+  if (!to_file) ::close(pout[1]);
   ::close(perr[1]);
   if (want_stdin) ::close(pin[0]);
+  if (outfd >= 0) ::close(outfd);
   if (rc != 0) {
-    ::close(pout[0]);
+    if (!to_file) ::close(pout[0]);
     ::close(perr[0]);
     if (want_stdin) ::close(pin[1]);
+    // The file was created or truncated above; a failed spawn must not leave
+    // a new empty file behind. An existing file is left in place: deleting a
+    // path the caller already had would be worse than the truncation.
+    if (to_file && !existed) ::unlink(p.stdout_file.c_str());
     return rc;
   }
   c.pid = pid;
-  c.out = pout[0];
+  c.out = to_file ? -1 : pout[0];
   c.err = perr[0];
   c.in = want_stdin ? pin[1] : -1;
   return 0;
@@ -406,7 +617,8 @@ void register_process(Runtime &rt, StdContext &ctx) {
       if (resp.cancelled()) return resp.respond(Result::error(code::kCancelled, "cancelled"));
       json::Value o = json::Value::object();
       o.set("code", json::Value::number(killed ? -1 : exit_code(status)));
-      o.set("stdout", json::Value::string(utf8_lossy(out)));
+      o.set("stdout", json::Value::string(p.stdout_file.empty() ? utf8_lossy(out) : ""));
+      if (!p.stdout_file.empty()) o.set("stdoutFile", json::Value::string(p.stdout_file));
       o.set("stderr", json::Value::string(utf8_lossy(err)));
       o.set("timedOut", json::Value::boolean(timed_out));
       resp.respond(Result::ok(std::move(o)));
@@ -539,7 +751,10 @@ void register_process(Runtime &rt, StdContext &ctx) {
   rt.register_op("process.kill", {}, [find](Request &r) {
     auto s = find(r);
     if (!s) return;
-    kill_group(*s, SIGKILL);
+    int sig = SIGKILL;
+    if (const json::Value *v = r.args.get("signal"))
+      if (v->text() == "term") sig = SIGTERM;
+    kill_group(*s, sig);
     r.responder.respond(Result::ok());
   });
   rt.on_window_closed([reg](uint64_t window) {

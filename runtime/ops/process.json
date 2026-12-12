@@ -1,6 +1,6 @@
 {
   "module": "process",
-  "summary": "Run the programs declared in modules.process.commands of tureen.json with typed arguments. There is no shell; the environment is built explicitly.",
+  "summary": "Run the programs declared in modules.process.commands of tureen.json with typed arguments, repeated groups and optional blocks. There is no shell; the environment is built explicitly.",
   "tier": "opt",
   "permissions": {
     "process:run": "Run declared commands and wait for them.",
@@ -9,7 +9,7 @@
   "ops": [
     {
       "op": "process.run",
-      "summary": "Run a declared command, wait for it and return its exit code and output (each stream at most 16 MiB).",
+      "summary": "Run a declared command, wait for it and return its exit code and output (each captured stream at most 16 MiB). Without stdin the command reads /dev/null; with stdoutFile the raw output bytes go to that file and stdout is empty.",
       "params": {
         "type": "object",
         "properties": {
@@ -21,14 +21,50 @@
             "type": "array",
             "items": {
               "type": "string",
-              "maxLength": 4096
+              "maxLength": 8192
             },
-            "maxItems": 64,
-            "description": "Values for the variable arguments of the command, in order."
+            "maxItems": 1024,
+            "description": "Values for the top-level variable items of the command, in order. Literals, groups and blocks come from tureen.json."
+          },
+          "groups": {
+            "type": "object",
+            "maxProperties": 32,
+            "additionalProperties": {
+              "type": "array",
+              "maxItems": 128,
+              "items": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "string",
+                  "maxLength": 8192
+                }
+              }
+            },
+            "description": "Rows for each repeated group, keyed by group name. Each row holds the values of the group's variable items."
+          },
+          "blocks": {
+            "type": "object",
+            "maxProperties": 32,
+            "additionalProperties": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "maxLength": 8192
+              }
+            },
+            "description": "One row of values for each optional block, keyed by block name. An absent key skips the block; a required block must be present."
           },
           "stdin": {
             "type": "string",
-            "description": "Text written to standard input. Default: none."
+            "description": "Text written to standard input. Without it the command reads /dev/null."
+          },
+          "stdoutFile": {
+            "type": "string",
+            "format": "tureen-path",
+            "description": "Absolute path that receives standard output; needs fs:write. stdout is then empty in the result and the bytes are not decoded as UTF-8.",
+            "maxLength": 4096
           },
           "timeoutMs": {
             "type": "integer",
@@ -48,7 +84,12 @@
             "description": "Exit code; -1 if killed by a signal or the timeout."
           },
           "stdout": {
-            "type": "string"
+            "type": "string",
+            "description": "Captured standard output; empty when stdoutFile was given."
+          },
+          "stdoutFile": {
+            "type": "string",
+            "description": "Path that received standard output, when stdoutFile was given."
           },
           "stderr": {
             "type": "string"
@@ -80,7 +121,7 @@
     },
     {
       "op": "process.spawn",
-      "summary": "Start a declared command. Output arrives as process.output events and the end as a process.exit event in the calling window.",
+      "summary": "Start a declared command. Output arrives as process.output events and the end as a process.exit event in the calling window. The command reads stdin until the page writes and closes it with process.write close: true.",
       "params": {
         "type": "object",
         "properties": {
@@ -92,9 +133,40 @@
             "type": "array",
             "items": {
               "type": "string",
-              "maxLength": 4096
+              "maxLength": 8192
             },
-            "maxItems": 64
+            "maxItems": 1024,
+            "description": "Values for the top-level variable items of the command, in order. Literals, groups and blocks come from tureen.json."
+          },
+          "groups": {
+            "type": "object",
+            "maxProperties": 32,
+            "additionalProperties": {
+              "type": "array",
+              "maxItems": 128,
+              "items": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "string",
+                  "maxLength": 8192
+                }
+              }
+            },
+            "description": "Rows for each repeated group, keyed by group name. Each row holds the values of the group's variable items."
+          },
+          "blocks": {
+            "type": "object",
+            "maxProperties": 32,
+            "additionalProperties": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "maxLength": 8192
+              }
+            },
+            "description": "One row of values for each optional block, keyed by block name. An absent key skips the block; a required block must be present."
           }
         },
         "required": [
@@ -121,7 +193,7 @@
     },
     {
       "op": "process.write",
-      "summary": "Write text to the standard input of a spawned process; close it with close: true.",
+      "summary": "Write text to the standard input of a spawned process; close it with close: true. A command that reads standard input blocks until the page writes or closes the pipe.",
       "params": {
         "type": "object",
         "properties": {
@@ -133,7 +205,8 @@
             "type": "string"
           },
           "close": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Close the pipe so the command sees end-of-file."
           }
         },
         "required": [
@@ -153,13 +226,21 @@
     },
     {
       "op": "process.kill",
-      "summary": "Stop a spawned process.",
+      "summary": "Send SIGTERM or SIGKILL (default) to the process group of a spawned process.",
       "params": {
         "type": "object",
         "properties": {
           "handle": {
             "type": "integer",
             "minimum": 1
+          },
+          "signal": {
+            "type": "string",
+            "enum": [
+              "term",
+              "kill"
+            ],
+            "description": "Signal sent to the process group. Default: kill."
           }
         },
         "required": [
