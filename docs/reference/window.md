@@ -90,12 +90,52 @@ null
 
 ### `window.close`
 
-Close a window.
+Close a window. With a close guard enabled, the runtime emits window.close-requested and keeps the window open unless force is true.
 
 - Permission: `window:close`
 - Scope: `window` (value) on parameter `label`, optional
 - Platforms: linux, windows, macos
 - Since 0.3.0, experimental
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `label` | `string (window-label)` | no | Target window. Default: the calling window. |
+| `force` | `boolean` | no | Close even when a close guard is enabled. Default false. |
+
+Result:
+
+```ts
+null
+```
+
+### `window.setCloseGuard`
+
+Ask the page before the window closes. With the guard on, the native close button, window.close without force, Cmd+W and app quit emit window.close-requested and keep the window open. The page answers by calling window.close with force true or window.cancelClose. Enabling a guard that is already on does nothing; disabling clears a pending request.
+
+- Permission: `window:close`
+- Scope: `window` (value) on parameter `label`, optional
+- Platforms: linux, windows, macos
+- Since 0.7.0, experimental
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `label` | `string (window-label)` | no | Target window. Default: the calling window. |
+| `enabled` | `boolean` | yes |  |
+
+Result:
+
+```ts
+null
+```
+
+### `window.cancelClose`
+
+Cancel a pending close request and keep the window open. Does nothing when no close request is pending.
+
+- Permission: `window:close`
+- Scope: `window` (value) on parameter `label`, optional
+- Platforms: linux, windows, macos
+- Since 0.7.0, experimental
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -203,4 +243,16 @@ Result:
 
 ```ts
 null
+```
+
+## Events
+
+### `window.close-requested`
+
+The window was asked to close. Call window.close with force true to close it, or window.cancelClose to keep it open. A second request while one is pending emits no second event.
+
+Payload:
+
+```ts
+Record<string, never>
 ```

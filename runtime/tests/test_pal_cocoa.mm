@@ -42,6 +42,11 @@
 }
 @end
 
+// The PAL installs its own application delegate; this is its terminate method.
+@protocol TureenAppTermination <NSObject>
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender;
+@end
+
 namespace {
 
 tureen_window *g_w = nullptr;
@@ -51,6 +56,11 @@ std::vector<std::string> g_scheme_urls;
 std::vector<std::pair<std::string, std::string>> g_scheme_ranges;  // url, Range
 int g_tray_clicks = 0;
 int g_pick = -2;  // menu item the next tracked menu activates; -1 dismisses, -2 leaves it alone
+int g_closed = 0;
+int g_close_requests = 0;
+int g_close_allow = 1;
+int g_quit_requests = 0;
+int g_quit_allow = 1;
 std::string g_tmp;
 
 bool spin(const std::function<bool()> &done, double seconds) {
@@ -130,8 +140,16 @@ void on_scheme(void *, tureen_window *, tureen_scheme_request *r) {
   tureen_pal_scheme_finish(r, 200, "text/html", nullptr, reinterpret_cast<const uint8_t *>(kPage), sizeof kPage - 1);
 }
 int on_navigate(void *, tureen_window *, const char *) { return 1; }
-void on_close(void *, tureen_window *) {}
+void on_close(void *, tureen_window *) { g_closed++; }
 void on_document(void *, tureen_window *) {}
+int on_close_request(void *, tureen_window *) {
+  g_close_requests++;
+  return g_close_allow;
+}
+int on_quit_request(void *) {
+  g_quit_requests++;
+  return g_quit_allow;
+}
 
 tureen_window *open_window(const char *title) {
   tureen_window_desc d{};
@@ -440,6 +458,68 @@ TEST(window_menu_and_key_equivalents) {
   CHECK(tureen_pal_window_set_menu(g_w, nullptr, 0) == TUREEN_OK);
   CHECK_EQ(NSApp.mainMenu.numberOfItems, 1);
   CHECK(tureen_pal_window_set_menu(g_w, nullptr, 1) == TUREEN_INVALID_ARGUMENT);
+}
+
+// P4b: the native close button and Cmd+W ask windowShouldClose:, which calls
+// the core callback; the app menu's Close item and Quit/terminate path exist.
+TEST(window_close_request_gate) {
+  tureen_menu_item file_items[] = {{"x", "X", 1, -1, nullptr, nullptr, 0}};
+  tureen_menu_item bar[] = {{nullptr, "_File", 1, -1, nullptr, file_items, 1}};
+  CHECK(tureen_pal_window_set_menu(g_w, bar, 1) == TUREEN_OK);
+  NSMenu *app = [NSApp.mainMenu itemAtIndex:0].submenu;
+  NSMenuItem *close_item = [app itemWithTitle:@"Close"];
+  CHECK(close_item != nil);
+  CHECK(close_item.action == @selector(performClose:));
+  CHECK([close_item.keyEquivalent isEqualToString:@"w"]);
+  CHECK(close_item.keyEquivalentModifierMask == NSEventModifierFlagCommand);
+  NSMenuItem *quit = [app itemWithTitle:@"Quit test_pal_cocoa"];
+  CHECK(quit != nil && quit.action == @selector(terminate:));
+
+  tureen_window *w = open_window("close gate");
+  CHECK(tureen_pal_window_focus(w) == TUREEN_OK);
+  settle(0.1);
+  g_close_allow = 0;
+  g_close_requests = 0;
+  int closed = g_closed;
+  NSEvent *key = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                  location:NSZeroPoint
+                             modifierFlags:NSEventModifierFlagCommand
+                                 timestamp:0
+                              windowNumber:w->win.windowNumber
+                                   context:nil
+                                characters:@"w"
+               charactersIgnoringModifiers:@"w"
+                                 isARepeat:NO
+                                   keyCode:13];
+  CHECK([NSApp.mainMenu performKeyEquivalent:key]);
+  settle(0.1);
+  CHECK_EQ(g_close_requests, 1);
+  CHECK(tureen_cocoa_known(w));
+  CHECK(w->win.isVisible);
+  // The close button uses the same delegate method.
+  CHECK(![w->win.delegate windowShouldClose:w->win]);
+  CHECK_EQ(g_close_requests, 2);
+  CHECK(tureen_cocoa_known(w));
+  // The runtime-decided close is final: it does not ask again.
+  g_close_allow = 1;
+  CHECK(tureen_pal_window_close(w) == TUREEN_OK);
+  CHECK_EQ(g_closed, closed + 1);
+  CHECK_EQ(g_close_requests, 2);
+
+  // Terminate asks the core; a veto returns NSTerminateCancel.
+  CHECK([(id)NSApp.delegate respondsToSelector:@selector(applicationShouldTerminate:)]);
+  id<TureenAppTermination> app_delegate = (id<TureenAppTermination>)NSApp.delegate;
+  g_quit_allow = 0;
+  g_quit_requests = 0;
+  CHECK([app_delegate applicationShouldTerminate:NSApp] == NSTerminateCancel);
+  CHECK_EQ(g_quit_requests, 1);
+  g_quit_allow = 1;
+  CHECK([app_delegate applicationShouldTerminate:NSApp] == NSTerminateCancel);
+  CHECK_EQ(g_quit_requests, 2);
+
+  CHECK(tureen_pal_window_set_menu(g_w, nullptr, 0) == TUREEN_OK);
+  [g_w->win makeKeyAndOrderFront:nil];
+  settle(0.2);
 }
 
 TEST(popup_menu) {
@@ -808,6 +888,8 @@ int main() {
     cb.on_navigate = on_navigate;
     cb.on_close = on_close;
     cb.on_document = on_document;
+    cb.on_close_request = on_close_request;
+    cb.on_quit_request = on_quit_request;
     if (tureen_pal_init(&cb) != TUREEN_OK || tureen_pal_scheme_register("tureen") != TUREEN_OK) return 1;
     tureen_pal_module_callbacks mcb{};
     mcb.on_menu = [](void *, tureen_window *w, const char *id) { g_menu.emplace_back(w, id); };

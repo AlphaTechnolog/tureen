@@ -243,7 +243,7 @@ Shim: `tureen-shim/window.ts`.
 | --- | --- | --- | --- |
 | `getCurrentWindow` | partial | `window:read` | Label from the page URL, confirmed by window.getInfo; see the Window rows. |
 | `getAllWindows` | partial | `window:read` | window.list. |
-| `Window` | partial | `window:read` | close, destroy, setTitle, setSize, setFocus, show, hide, isVisible, title, innerSize, scale factor, theme, focus, resize and drag-drop events work; other controls are logged no-ops. |
+| `Window` | partial | `window:read` | close, destroy, onCloseRequested, setTitle, setSize, setFocus, show, hide, isVisible, title, innerSize, scale factor, theme, focus, resize and drag-drop events work; other controls are logged no-ops. |
 | `currentMonitor` | partial |  | Built from window.screen; one monitor only. |
 | `primaryMonitor` | partial |  | Built from window.screen; one monitor only. |
 | `availableMonitors` | partial |  | Built from window.screen; one monitor only. |
@@ -257,7 +257,7 @@ Shim: `tureen-shim/window.ts`.
 | `Effect` | mapped |  | Enum; effects are not implemented. |
 | `EffectState` | mapped |  | Enum; effects are not implemented. |
 | `ProgressBarStatus` | mapped |  | Enum; progress bars are not implemented. |
-| `CloseRequestedEvent` | partial |  | Type; close requests are not reported to the page. |
+| `CloseRequestedEvent` | mapped |  | Type; onCloseRequested enables the runtime close guard. |
 | `Theme` | mapped |  | Type. |
 | `Monitor` | mapped |  | Type. |
 | `WindowOptions` | partial |  | Type; only url, title, width, height and visible apply. |

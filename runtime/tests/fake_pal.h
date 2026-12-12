@@ -41,7 +41,10 @@ size_t replies_pending();
 size_t requests_pending();
 std::vector<std::string> evaluated(tureen_window *w);  // webview_post payloads
 bool navigate_allowed(tureen_window *w, const char *url);
-void close(tureen_window *w);     // user closes the window
+void close(tureen_window *w);     // user closes the window: asks, then force-closes
+bool request_close(tureen_window *w);  // native close request; true: allowed
+void force_close(tureen_window *w);    // the runtime-decided close
+bool request_quit();                   // platform quit request; true: allowed
 void new_document(tureen_window *w);
 int quit_code();  // -1 until tureen_pal_quit
 std::string title(tureen_window *w);

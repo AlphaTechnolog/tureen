@@ -50,6 +50,18 @@ TEST(validator) {
   CHECK(!check_args("window.setSize", R"({"width":400,"height":300})"));
   auto e = check_args("window.setSize", R"({"width":"wide","height":300})");
   CHECK(e && e->find("params.width") != std::string::npos);
+  // Close guard (P4b): force is a boolean, setCloseGuard needs enabled, and
+  // cancelClose takes only an optional label.
+  CHECK(!check_args("window.close", R"({"force":true})"));
+  CHECK(!check_args("window.close", R"({"force":false})"));
+  CHECK(check_args("window.close", R"({"force":"yes"})").has_value());
+  CHECK(!check_args("window.setCloseGuard", R"({"enabled":true})"));
+  CHECK(!check_args("window.setCloseGuard", R"({"enabled":false,"label":"main"})"));
+  CHECK(check_args("window.setCloseGuard", R"({})").has_value());
+  CHECK(check_args("window.setCloseGuard", R"({"enabled":1})").has_value());
+  CHECK(!check_args("window.cancelClose", R"({})"));
+  CHECK(!check_args("window.cancelClose", R"({"label":"main"})"));
+  CHECK(check_args("window.cancelClose", R"({"label":"a b"})").has_value());
 }
 
 TEST(formats) {

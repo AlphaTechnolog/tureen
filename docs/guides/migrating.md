@@ -139,6 +139,24 @@ code, which is not ported, so `--write` keeps it visible and reports a
 `"visible": false` on it in `tureen.json` and grant `window:modify` for its
 label.
 
+### Close requests
+
+`Window.onCloseRequested(handler)` works: the first listener enables the
+runtime close guard (`window.setCloseGuard`), the event arrives as
+`tauri://close-requested` with `preventDefault()`, and the shim force-closes
+the window unless the handler prevents it. `destroy()` force-closes;
+`close()` asks the guard. Grant `window:close` with a window scope that
+lists the label. Unlisten: call the returned function; the last listener
+disables the guard. Only the current window can register the listener,
+because Tureen events are page-local.
+
+The same gate covers the native close button, Cmd+W and app quit. A quit
+that a guarded window refuses is cancelled; force the close first if the
+app should exit after saving. There is no timeout: a handler that never
+answers keeps the window open, and the OS force-quit still works. The shim
+maps Tauri's `CloseRequestedEvent`; a Rust-side `WindowEvent::CloseRequested`
+handler must move to the page or to a custom host.
+
 In `tureen dev` with a dev server (`frontend.devServer` `vite` or
 `frontend.devUrl`), every window loads its page from the dev server: the
 windows of `tureen.json` and the windows that `window.create` opens. Mobile
@@ -204,7 +222,7 @@ Highlights:
 | --- | --- |
 | `core` | `invoke` dispatches to `tureen-shim/commands.ts`; `plugin:*` commands reject; `convertFileSrc` is not implemented, use `loadFileSrc` |
 | `event` | `listen`, `once`, `emit`; `/` in names becomes `.` |
-| `window`, `webviewWindow` | Title, size, focus, close, fullscreen, info; other controls warn once and do nothing |
+| `window`, `webviewWindow` | Title, size, focus, close, destroy, onCloseRequested, fullscreen, info; other controls warn once and do nothing |
 | `path` | Directories, `join`, `resolve`, `BaseDirectory` |
 | `menu`, `tray` | Classes over `menu.setWindowMenu`, `menu.popup` and `tray.set` |
 | `plugin-fs` | Calls with `baseDir`, file handles and `watch` over the fs module |

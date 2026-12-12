@@ -250,6 +250,20 @@ once releases begin.
   `dialog.listGrants`/`dialog.revokeGrant` ([ADR 0013](specs/decisions/0013-persistent-file-grants.md),
   [API design](specs/core/API_DESIGN.md#persistent-grants-p4a),
   [security](specs/security/SECURITY_MODEL.md)).
+- Cancellable window close: `window.setCloseGuard` (opt-in, `window:close`,
+  window scope), the `window.close-requested` event, `window.cancelClose`,
+  and `force` on `window.close`. With a guard on, the native close button,
+  Cmd+W, `window.close` and app quit ask the page and keep the window open;
+  a second request coalesces and there is no timeout. App quit asks every
+  guarded window and is cancelled if one stays open. The close guard is
+  wired on macOS (`windowShouldClose:`, `applicationShouldTerminate:`),
+  GTK (`delete-event`), Windows (`WM_CLOSE`) and the fake PAL, and the Tauri
+  shim maps `onCloseRequested`, with `destroy()` as the forced close
+  ([ADR 0016](specs/decisions/0016-cancellable-window-close.md),
+  [API design](specs/core/API_DESIGN.md#cancellable-close-p4b),
+  [security](specs/security/SECURITY_MODEL.md)). macOS paths are **VERIFIED**
+  by unit and native tests; GTK and Windows handlers are **UNVERIFIED** in
+  this phase.
 
 ### Changed
 

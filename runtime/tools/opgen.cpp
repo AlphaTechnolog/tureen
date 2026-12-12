@@ -265,8 +265,11 @@ Module parse_module(const fs::path &file) {
       x.name = str(e, "event", w);
       if (x.name.rfind(m.name + ".", 0) != 0 || x.name.size() == m.name.size() + 1)
         fail(w + ".event", "must start with \"" + m.name + ".\"");
+      // Event names match the runtime "event-name" format. Dashes are part of
+      // public names such as window.close-requested.
       for (char c : x.name.substr(m.name.size() + 1))
-        if (!std::isalnum(static_cast<unsigned char>(c))) fail(w + ".event", "expected module.name");
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '_' && c != '.' && c != ':')
+          fail(w + ".event", "expected module.name");
       for (const auto &other : m.events)
         if (other.name == x.name) fail(w + ".event", "duplicate");
       x.summary = str(e, "summary", w);
@@ -300,6 +303,22 @@ std::string c_string(const std::string &s) {
 std::string pascal(const std::string &s) {
   std::string o = s;
   if (!o.empty()) o[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(o[0])));
+  return o;
+}
+
+// Event names may contain '-' and '_' (window.close-requested); the generated
+// TypeScript name joins the words as PascalCase.
+std::string pascal_event(const std::string &s) {
+  std::string o;
+  bool upper = true;
+  for (char c : s) {
+    if (!std::isalnum(static_cast<unsigned char>(c))) {
+      upper = true;
+      continue;
+    }
+    o.push_back(upper ? static_cast<char>(std::toupper(static_cast<unsigned char>(c))) : c);
+    upper = false;
+  }
   return o;
 }
 
@@ -493,7 +512,7 @@ std::string gen_ts(const Module &m) {
     if (fn != op.name) o << "export { " << fn << " as " << op.name << " };\n";
   }
   for (const auto &e : m.events) {
-    std::string P = pascal(e.name.substr(m.name.size() + 1));
+    std::string P = pascal_event(e.name.substr(m.name.size() + 1));
     std::string t = ts_type(*e.payload, 0);
     if (e.payload->type == "object" && !e.payload->props.empty()) {
       o << "\nexport interface " << P << "Event " << t << "\n";

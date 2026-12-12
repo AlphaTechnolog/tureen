@@ -159,7 +159,12 @@ size_t requests_pending() { return g_live_requests.size(); }
 std::vector<std::string> evaluated(tureen_window *w) { return w->evals; }
 bool navigate_allowed(tureen_window *w, const char *url) { return g_cb.on_navigate(g_cb.ctx, w, url) != 0; }
 
-void close(tureen_window *w) {
+bool request_close(tureen_window *w) {
+  if (!w || !w->open) return true;
+  return !g_cb.on_close_request || g_cb.on_close_request(g_cb.ctx, w) != 0;
+}
+
+void force_close(tureen_window *w) {
   if (!w->open) return;
   w->open = false;
   g_cb.on_close(g_cb.ctx, w);
@@ -181,6 +186,12 @@ void close(tureen_window *w) {
     }
   }
 }
+
+void close(tureen_window *w) {
+  if (request_close(w)) force_close(w);
+}
+
+bool request_quit() { return !g_cb.on_quit_request || g_cb.on_quit_request(g_cb.ctx) != 0; }
 void new_document(tureen_window *w) { g_cb.on_document(g_cb.ctx, w); }
 std::string title(tureen_window *w) { return w ? w->title : std::string(); }
 int focus_count(tureen_window *w) { return w ? w->focus_count : 0; }
@@ -237,7 +248,7 @@ tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_windo
   return TUREEN_OK;
 }
 tureen_status tureen_pal_window_close(tureen_window *w) {
-  fake::close(w);
+  fake::force_close(w);
   return TUREEN_OK;
 }
 tureen_status tureen_pal_window_set_title(tureen_window *w, const char *title) {

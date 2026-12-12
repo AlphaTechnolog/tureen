@@ -480,6 +480,13 @@ LRESULT CALLBACK win_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_COMMAND:
       if (w && known(w) && HIWORD(wp) == 0 && !lp && tureen_win_menu_command(w, LOWORD(wp))) return 0;
       break;
+    case WM_CLOSE:
+      // The native close button, Alt+F4 and the system menu. The core may
+      // veto; DestroyWindow is the runtime-decided close and skips WM_CLOSE.
+      if (!w || !known(w)) break;
+      if (g_cb.on_close_request && !g_cb.on_close_request(g_cb.ctx, w)) return 0;
+      DestroyWindow(h);
+      return 0;
     case WM_DESTROY:
       if (w) {
         tureen_win_window_closing(w);

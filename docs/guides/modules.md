@@ -67,6 +67,32 @@ if (await dialog.confirm({ message: "Delete all items?" })) {
 for (const g of await dialog.listGrants()) await dialog.revokeGrant({ id: g.id });
 ```
 
+## window
+
+Permissions `window:read`, `window:modify`, `window:create`, `window:close`;
+scope `window` (labels). Without a label, an operation targets the calling
+window. The close guard asks the page before the native close button,
+Cmd+W, `window.close` and app quit close the window:
+
+```ts
+import { window as win } from "@tureen/api";
+
+await win.setCloseGuard({ enabled: true });
+const off = win.onCloseRequested(async () => {
+  if (await save()) {
+    await win.close({ force: true });  // the page allowed the close
+  } else {
+    await win.cancelClose();  // keep the window open
+  }
+});
+```
+
+`window.close` defaults to `force: false`, so it asks the guard too. A
+second request while one is pending emits no second event and does not
+time out. A quit asks every guarded window and is cancelled if one stays
+open. The Tauri shim's `destroy()` force-closes; `close()` keeps Tauri
+semantics.
+
 ## clipboard
 
 Permissions `clipboard:read`, `clipboard:write`.

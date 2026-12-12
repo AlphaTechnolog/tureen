@@ -132,6 +132,8 @@ struct WindowState {
   std::string label, title;
   bool from_manifest = false;  // created from tureen.json windows[]
   bool visible = true;
+  bool close_guard = false;    // ask the page before closing (ADR 0016)
+  bool close_pending = false;  // one window.close-requested is unanswered
   std::unordered_map<int64_t, std::shared_ptr<CallState>> calls;
   std::map<uint64_t, std::shared_ptr<StreamState>> streams;
   std::map<std::string, EventRate> rates;
@@ -301,6 +303,8 @@ struct RuntimeImpl {
   std::unordered_map<tureen_window *, uint64_t> by_pal;
   uint64_t next_window = 1;
   uint64_t next_stream = 1;
+  // A quit that a guarded window vetoed; resume it after a later close.
+  std::optional<int> pending_quit_code;
   Stats stats;
   std::map<uint64_t, std::unique_ptr<TimerArg>> timers;  // args of pending timers
   std::unique_ptr<TaskPool> pool;
@@ -382,6 +386,17 @@ struct RuntimeImpl {
   WindowState *window(tureen_window *w) {
     auto it = by_pal.find(w);
     return it == by_pal.end() ? nullptr : window(it->second);
+  }
+
+  // Returns true when the window may close now. A guarded window gets one
+  // lossless window.close-requested and stays open until it answers.
+  bool close_gate(WindowState &w) {
+    if (!w.close_guard) return true;
+    if (!w.close_pending) {
+      w.close_pending = true;
+      rt->emit(w.id, "window.close-requested", json::Value::object(), true);
+    }
+    return false;
   }
 
   // ---- timers ----
@@ -1004,7 +1019,7 @@ Runtime::Runtime(Limits limits) : limits_(limits), impl_(std::make_unique<Runtim
   impl_->lim = limits_;
   impl_->bridge.assign(reinterpret_cast<const char *>(tureen_bridge_js), tureen_bridge_js_len);
   impl_->authorize = [](uint64_t, std::string_view) { return true; };
-  impl_->last_window_closed = [this] { quit(0); };
+  impl_->last_window_closed = [this] { quit(impl_->pending_quit_code.value_or(0)); };
   impl_->pool = std::make_unique<TaskPool>(limits_.pool_threads, limits_.pool_queue);
 }
 
@@ -1397,6 +1412,10 @@ static int cb_navigate(void *ctx, tureen_window *w, const char *url) {
 }
 static void cb_close(void *ctx, tureen_window *w) { static_cast<Runtime *>(ctx)->handle_close(w); }
 static void cb_document(void *ctx, tureen_window *w) { static_cast<Runtime *>(ctx)->handle_document(w); }
+static int cb_close_request(void *ctx, tureen_window *w) {
+  return static_cast<Runtime *>(ctx)->handle_close_request(w);
+}
+static int cb_quit_request(void *ctx) { return static_cast<Runtime *>(ctx)->handle_quit_request(); }
 
 tureen_status Runtime::init() {
   g_main_thread = std::this_thread::get_id();
@@ -1407,6 +1426,8 @@ tureen_status Runtime::init() {
   cb.on_navigate = cb_navigate;
   cb.on_close = cb_close;
   cb.on_document = cb_document;
+  cb.on_close_request = cb_close_request;
+  cb.on_quit_request = cb_quit_request;
   tureen_status s = tureen_pal_init(&cb);
   if (s != TUREEN_OK) return s;
   return tureen_pal_scheme_register("tureen");
@@ -1449,6 +1470,66 @@ std::optional<uint64_t> Runtime::open_window(const WindowOptions &o) {
 
 void Runtime::close_window(uint64_t id) {
   if (WindowState *w = impl_->window(id)) tureen_pal_window_close(w->pal);
+}
+
+bool Runtime::request_close(uint64_t id, bool force) {
+  WindowState *w = impl_->window(id);
+  if (!w) return false;
+  // A guarded window stays open until the page answers, even if this is a
+  // second request: one pending request is not repeated and does not time out.
+  if (!force && !impl_->close_gate(*w)) return false;
+  w->close_pending = false;
+  tureen_pal_window_close(w->pal);  // force path: on_close follows
+  return true;
+}
+
+void Runtime::set_close_guard(uint64_t id, bool enabled) {
+  WindowState *w = impl_->window(id);
+  if (!w) return;
+  w->close_guard = enabled;
+  if (enabled) return;
+  bool was_pending = w->close_pending;
+  w->close_pending = false;
+  // Disabling the guard is not an answer to a pending quit: the quit is
+  // cancelled and a later attempt asks again.
+  if (was_pending) impl_->pending_quit_code.reset();
+}
+
+void Runtime::cancel_close(uint64_t id) {
+  WindowState *w = impl_->window(id);
+  if (!w || !w->close_pending) return;
+  w->close_pending = false;
+  // A window that answers "stay open" cancels a quit that was waiting on it.
+  impl_->pending_quit_code.reset();
+}
+
+int Runtime::handle_close_request(tureen_window *pw) {
+  WindowState *w = impl_->window(pw);
+  if (!w) return 1;  // already gone
+  return impl_->close_gate(*w) ? 1 : 0;
+}
+
+bool Runtime::quit_gate() {
+  bool allow = true;
+  for (auto &kv : impl_->windows) {
+    if (!kv.second->close_guard) continue;
+    allow = false;
+    impl_->close_gate(*kv.second);  // coalesces a pending request
+  }
+  return allow;
+}
+
+int Runtime::handle_quit_request() {
+  // A guarded window stays open and the quit is cancelled, but the request
+  // stays pending: a later forced close resumes it with the same exit code.
+  if (!quit_gate()) {
+    if (!impl_->pending_quit_code) impl_->pending_quit_code = 0;
+    return 0;
+  }
+  int code = impl_->pending_quit_code.value_or(0);
+  impl_->pending_quit_code.reset();
+  tureen_pal_quit(code);
+  return 1;
 }
 
 std::optional<uint64_t> Runtime::window_by_label(std::string_view label) const {
@@ -1562,7 +1643,16 @@ void Runtime::set_test_invoke_adapter(std::string expression) {
 }
 
 int Runtime::run() { return tureen_pal_run(); }
-void Runtime::quit(int code) { tureen_pal_quit(code); }
+void Runtime::quit(int code) {
+  // Ask every guarded window first. A veto cancels the quit without closing
+  // any window; a later forced close resumes it.
+  if (!quit_gate()) {
+    impl_->pending_quit_code = code;
+    return;
+  }
+  impl_->pending_quit_code.reset();
+  tureen_pal_quit(code);
+}
 
 void Runtime::emit(uint64_t window_id, std::string_view name, const json::Value &payload, bool lossless) {
   if (window_id == 0) {
@@ -1728,7 +1818,15 @@ void Runtime::handle_close(tureen_window *pw) {
   im.grants.erase(id);
   im.rebuild_session_caps();
   for (auto &fn : im.window_closed) fn(id);
-  if (im.windows.empty() && im.last_window_closed) im.last_window_closed();
+  if (im.windows.empty()) {
+    if (im.last_window_closed) im.last_window_closed();
+  } else if (im.pending_quit_code) {
+    // A quit was waiting on this window. Ask the remaining windows again;
+    // a guarded window that is still pending vetoes without a second event.
+    int code = *im.pending_quit_code;
+    im.pending_quit_code.reset();
+    quit(code);
+  }
 }
 
 void Runtime::handle_document(tureen_window *pw) {
@@ -1749,6 +1847,13 @@ void Runtime::handle_document(tureen_window *pw) {
   for (auto &kv : w->rates) {
     im.cancel_timer(kv.second.flush_timer);
     kv.second.pending.reset();
+  }
+  // The close handler belonged to the old document. Keep the guard, but a
+  // pending request cannot be answered now; drop it and cancel a quit that
+  // was waiting on it.
+  if (w->close_pending) {
+    w->close_pending = false;
+    im.pending_quit_code.reset();
   }
 }
 

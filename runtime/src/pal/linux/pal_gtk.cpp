@@ -131,6 +131,15 @@ gboolean on_permission(WebKitWebView *, WebKitPermissionRequest *req, gpointer) 
   return TRUE;
 }
 
+gboolean on_delete_event(GtkWidget *, GdkEvent *, gpointer data) {
+  auto *w = static_cast<tureen_window *>(data);
+  if (!w || w->closing) return FALSE;
+  // Returning TRUE stops GTK from destroying the window. gtk_widget_destroy,
+  // the runtime-decided close, does not emit this event.
+  if (!g_cb.on_close_request) return FALSE;
+  return g_cb.on_close_request(g_cb.ctx, w) ? FALSE : TRUE;
+}
+
 void on_destroy(GtkWidget *, gpointer data) {
   auto *w = static_cast<tureen_window *>(data);
   w->closing = true;
@@ -311,6 +320,7 @@ tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_windo
   gtk_box_pack_end(GTK_BOX(w->box), GTK_WIDGET(w->view), TRUE, TRUE, 0);
   gtk_container_add(GTK_CONTAINER(w->win), w->box);
   g_signal_connect(w->view, "drag-data-received", G_CALLBACK(tureen_gtk_drag_data_received), w);
+  g_signal_connect(w->win, "delete-event", G_CALLBACK(on_delete_event), w);
   g_signal_connect(w->win, "destroy", G_CALLBACK(on_destroy), w);
   g_windows.insert(w);
   // A hidden window realizes its children so that the page loads; showing

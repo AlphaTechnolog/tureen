@@ -50,6 +50,21 @@ typedef void (*tureen_on_close)(void *ctx, tureen_window *w);
  * calls of the old document must be cancelled. */
 typedef void (*tureen_on_document)(void *ctx, tureen_window *w);
 
+/* The user asked to close the window: the native close button, the platform
+ * close shortcut (Cmd+W) or an equivalent request. Return nonzero to let the
+ * close proceed; zero keeps the window open. The core may emit
+ * window.close-requested and veto. tureen_pal_window_close is the
+ * runtime-decided close and must not ask this callback again.
+ * May be NULL: the close is allowed. */
+typedef int (*tureen_on_close_request)(void *ctx, tureen_window *w);
+
+/* The platform asked the app to terminate (macOS Cmd+Q or
+ * applicationShouldTerminate:). Return nonzero to allow the quit; zero
+ * cancels it. When it returns nonzero the core has already called
+ * tureen_pal_quit; the platform must not stop its loop before this callback
+ * returns. May be NULL: the quit is allowed. */
+typedef int (*tureen_on_quit_request)(void *ctx);
+
 typedef void (*tureen_main_fn)(void *arg);
 
 typedef struct tureen_pal_callbacks {
@@ -59,6 +74,8 @@ typedef struct tureen_pal_callbacks {
   tureen_on_navigate on_navigate;
   tureen_on_close on_close;
   tureen_on_document on_document;
+  tureen_on_close_request on_close_request;
+  tureen_on_quit_request on_quit_request;
 } tureen_pal_callbacks;
 
 typedef struct tureen_window_desc {

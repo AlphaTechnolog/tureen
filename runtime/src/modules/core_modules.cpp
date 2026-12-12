@@ -146,8 +146,22 @@ void register_core_modules(Runtime &rt, const AppInfo &app, const AppDirs &dirs)
   rt.register_op("window.close", {}, [&rt](Request &r) {
     auto id = target(rt, r);
     if (!id || !rt.window_info(*id)) return not_found(r);
+    const json::Value *f = r.args.get("force");
+    bool force = f && f->as_bool();
     r.responder.respond(Result::ok());  // reply first: closing the caller cancels its calls
-    rt.close_window(*id);
+    rt.request_close(*id, force);
+  });
+  rt.register_op("window.setCloseGuard", {}, [&rt](Request &r) {
+    auto id = target(rt, r);
+    if (!id || !rt.window_info(*id)) return not_found(r);
+    rt.set_close_guard(*id, r.args.get("enabled")->as_bool());
+    r.responder.respond(Result::ok());
+  });
+  rt.register_op("window.cancelClose", {}, [&rt](Request &r) {
+    auto id = target(rt, r);
+    if (!id || !rt.window_info(*id)) return not_found(r);
+    rt.cancel_close(*id);
+    r.responder.respond(Result::ok());
   });
   rt.register_op("window.setTitle", {}, [&rt](Request &r) {
     auto id = target(rt, r);
@@ -182,7 +196,7 @@ void register_core_modules(Runtime &rt, const AppInfo &app, const AppDirs &dirs)
   rt.register_op("event.emit", {}, [&rt](Request &r) {
     const std::string &name = r.args.get("name")->text();
     for (const char *native : {"deeplink.open", "dragdrop.drop", "fs.change", "process.output", "process.exit",
-                               "menu.click", "notification.click", "tray.click", "tray.menu"}) {
+                               "menu.click", "notification.click", "tray.click", "tray.menu", "window.close-requested"}) {
       if (name == native) return r.responder.respond(Result::error(code::kPermissionDenied, "native event"));
     }
     const json::Value *p = r.args.get("payload");

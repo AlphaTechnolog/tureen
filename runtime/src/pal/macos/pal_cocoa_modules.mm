@@ -250,9 +250,14 @@ NSMenuItem *app_menu_item() {
   others.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
   [app addItemWithTitle:@"Show All" action:@selector(unhideAllApplications:) keyEquivalent:@""];
   [app addItem:[NSMenuItem separatorItem]];
-  // Closing every window ends the app the same way the close buttons do.
+  // Cmd+W and the close button both reach windowShouldClose: in the runtime.
+  NSMenuItem *closeItem = [app addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
+  closeItem.target = nil;
+  [app addItem:[NSMenuItem separatorItem]];
+  // Quit is the platform terminate path: applicationShouldTerminate: asks
+  // the core, which cancels the quit if a guarded window refuses.
   NSMenuItem *quit = [app addItemWithTitle:[@"Quit " stringByAppendingString:name]
-                                    action:@selector(tureenCloseAll:)
+                                    action:@selector(terminate:)
                              keyEquivalent:@"q"];
   quit.target = NSApp;
   NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:name action:nil keyEquivalent:@""];
@@ -336,17 +341,6 @@ Http *http_for(NSURLSessionTask *task) {
   if (!g_mcb.on_menu) return;
   if (self.tray) g_mcb.on_menu(g_mcb.ctx, nullptr, self.ident.UTF8String ?: "");
   else if (tureen_cocoa_known(self.w)) g_mcb.on_menu(g_mcb.ctx, self.w, self.ident.UTF8String ?: "");
-}
-@end
-
-@interface NSApplication (Tureen)
-- (void)tureenCloseAll:(id)sender;
-@end
-
-@implementation NSApplication (Tureen)
-- (void)tureenCloseAll:(id)sender {
-  for (NSWindow *win in [self.windows copy])
-    if ([win.delegate conformsToProtocol:@protocol(WKNavigationDelegate)]) [win performClose:sender];
 }
 @end
 

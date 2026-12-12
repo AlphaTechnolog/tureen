@@ -230,7 +230,15 @@ class Runtime {
   // ---- running ----
   tureen_status init();  // registers callbacks and the scheme
   std::optional<uint64_t> open_window(const WindowOptions &opts);
-  void close_window(uint64_t window_id);
+  void close_window(uint64_t window_id);  // force close: bypasses the close guard
+  // Close guard (ADR 0016). request_close closes the window when force is set
+  // or no guard applies; with a guard it emits window.close-requested once and
+  // keeps the window open, returning false. set_close_guard(false) also clears
+  // a pending request. cancel_close keeps the window open and cancels a quit
+  // that was waiting on it.
+  bool request_close(uint64_t window_id, bool force = false);
+  void set_close_guard(uint64_t window_id, bool enabled);
+  void cancel_close(uint64_t window_id);
   std::optional<uint64_t> window_by_label(std::string_view label) const;
   std::optional<WindowInfo> window_info(uint64_t window_id) const;
   std::vector<WindowInfo> windows() const;
@@ -322,8 +330,16 @@ class Runtime {
   bool handle_navigate(tureen_window *w, const char *url);
   void handle_close(tureen_window *w);
   void handle_document(tureen_window *w);
+  // Native close and quit requests: return nonzero to allow, zero to veto.
+  // handle_quit_request calls tureen_pal_quit when every guarded window
+  // allows, so a platform's Cmd+Q path never stops the loop directly.
+  int handle_close_request(tureen_window *w);
+  int handle_quit_request();
 
  private:
+  // Asks every guarded window; returns true when none vetoes. Emits at most
+  // one window.close-requested per window until it answers.
+  bool quit_gate();
   Limits limits_;
   std::unique_ptr<RuntimeImpl> impl_;
 };

@@ -3,7 +3,7 @@
  * Open, inspect and change app windows. Windows are addressed by label; operations without a label act on the calling window.
  * @module
  */
-import { invoke, type CallOptions } from "./core.js";
+import { invoke, listen, type CallOptions } from "./core.js";
 
 /**
  * List open windows, hidden ones included.
@@ -76,16 +76,49 @@ export function create(params: CreateParams, options?: CallOptions): Promise<nul
 export interface CloseParams {
   /** Target window. Default: the calling window. */
   label?: string;
+  /** Close even when a close guard is enabled. Default false. */
+  force?: boolean;
 }
 
 /**
- * Close a window.
+ * Close a window. With a close guard enabled, the runtime emits window.close-requested and keeps the window open unless force is true.
  *
  * Permission: `window:close`. Scope: `window` on `label`.
  * @since 0.3.0 (experimental)
  */
 export function close(params: CloseParams = {}, options?: CallOptions): Promise<null> {
   return invoke<null>("window.close", params, options);
+}
+
+export interface SetCloseGuardParams {
+  /** Target window. Default: the calling window. */
+  label?: string;
+  enabled: boolean;
+}
+
+/**
+ * Ask the page before the window closes. With the guard on, the native close button, window.close without force, Cmd+W and app quit emit window.close-requested and keep the window open. The page answers by calling window.close with force true or window.cancelClose. Enabling a guard that is already on does nothing; disabling clears a pending request.
+ *
+ * Permission: `window:close`. Scope: `window` on `label`.
+ * @since 0.7.0 (experimental)
+ */
+export function setCloseGuard(params: SetCloseGuardParams, options?: CallOptions): Promise<null> {
+  return invoke<null>("window.setCloseGuard", params, options);
+}
+
+export interface CancelCloseParams {
+  /** Target window. Default: the calling window. */
+  label?: string;
+}
+
+/**
+ * Cancel a pending close request and keep the window open. Does nothing when no close request is pending.
+ *
+ * Permission: `window:close`. Scope: `window` on `label`.
+ * @since 0.7.0 (experimental)
+ */
+export function cancelClose(params: CancelCloseParams = {}, options?: CallOptions): Promise<null> {
+  return invoke<null>("window.cancelClose", params, options);
 }
 
 export interface SetTitleParams {
@@ -164,4 +197,13 @@ export interface HideParams {
  */
 export function hide(params: HideParams = {}, options?: CallOptions): Promise<null> {
   return invoke<null>("window.hide", params, options);
+}
+
+/**
+ * The window was asked to close. Call window.close with force true to close it, or window.cancelClose to keep it open. A second request while one is pending emits no second event.
+ *
+ * Event `window.close-requested`. Returns a function that removes the listener.
+ */
+export function onCloseRequested(fn: (payload: Record<string, never>) => void): () => void {
+  return listen<Record<string, never>>("window.close-requested", fn);
 }

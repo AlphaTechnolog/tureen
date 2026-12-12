@@ -182,6 +182,14 @@ static void finish_initial_load(tureen_window *w, bool ok) {
 - (void)windowDidBecomeKey:(NSNotification *)note {
   if (known(self.w)) tureen_cocoa_window_key(self.w);
 }
+// The close button, Cmd+W and performClose: end here. The core decides
+// whether a guarded window stays open; [NSWindow close] (the force path)
+// does not ask this question.
+- (BOOL)windowShouldClose:(NSWindow *)sender {
+  tureen_window *w = self.w;
+  if (!known(w) || !g_cb.on_close_request) return YES;
+  return g_cb.on_close_request(g_cb.ctx, w) != 0 ? YES : NO;
+}
 - (void)windowWillClose:(NSNotification *)note {
   tureen_window *w = self.w;
   if (!w || w->closing) return;
@@ -211,6 +219,29 @@ static void finish_initial_load(tureen_window *w, bool ok) {
 }
 @end
 
+// The PAL owns the application delegate so the platform terminate path
+// (Cmd+Q, Dock quit, applicationShouldTerminate:) asks the core. The delegate
+// never stops the loop itself: the core calls tureen_pal_quit when every
+// guarded window allows, then this returns NSTerminateCancel because the
+// runtime owns the stop.
+@interface TureenAppDelegate : NSObject <NSApplicationDelegate>
+@end
+
+static TureenAppDelegate *g_app_delegate = nil;
+
+@implementation TureenAppDelegate
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+  if (!g_cb.on_quit_request) return NSTerminateNow;
+  g_cb.on_quit_request(g_cb.ctx);
+  return NSTerminateCancel;
+}
+// Closing the last window ends the app through the core's last-window path,
+// not through AppKit, so window cleanup and the quit gate run first.
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
+  return NO;
+}
+@end
+
 static TureenSchemeHandler *g_scheme_handler;
 
 extern "C" {
@@ -221,6 +252,8 @@ tureen_status tureen_pal_init(const tureen_pal_callbacks *cb) {
   if (g_inited) return TUREEN_ERROR;
   [NSApplication sharedApplication];
   [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+  if (!g_app_delegate) g_app_delegate = [TureenAppDelegate new];
+  NSApp.delegate = g_app_delegate;
   g_cb = *cb;
   g_inited = true;
   return TUREEN_OK;

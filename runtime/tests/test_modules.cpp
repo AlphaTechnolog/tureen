@@ -1701,6 +1701,7 @@ TEST(native_event_provenance) {
   Fixture f;
   CHECK(f.ok(f.call("event.emit", R"({"name":"app:ready"})")));
   CHECK(contains(f.call("event.emit", R"({"name":"deeplink.open"})"), "E_PERMISSION_DENIED"));
+  CHECK(contains(f.call("event.emit", R"({"name":"window.close-requested"})"), "E_PERMISSION_DENIED"));
   CHECK(!f.events_contain("deeplink.open"));
   CHECK(f.ok(f.call("dragdrop.enable")));
   auto policy = f.rt->policy();
@@ -2017,6 +2018,275 @@ TEST(window_visibility_and_dev_origin) {
     CHECK(contains(fake::reply(t).value_or(""), R"("ok":true)"));
     CHECK_EQ(fake::url(fake::window(1)), std::string("tureen://app/two.html"));
     CHECK(fake::visible(fake::window(1)));
+  }
+  fake::reset();
+}
+
+// P4b: the close guard (ADR 0016). The page must answer a close request with
+// window.close force or window.cancelClose. Native close requests, window.close
+// and app quit share one per-window pending flag.
+TEST(window_close_guard) {
+  fake::reset();
+  {
+    Runtime rt;
+    std::string error;
+    auto caps = policy::parse_capabilities(json::parse(R"([
+      {"id":"windows","windows":["main","other","spare"],
+       "permissions":["window:*"],
+       "scopes":{"window":{"allow":["main","other","spare"]}}}
+    ])").value, error);
+    CHECK(caps.has_value());
+    if (!caps) return;
+    policy::Policy p;
+    p.capabilities = *caps;
+    rt.set_policy(std::move(p));
+    AppDirs dirs;
+    register_core_modules(rt, AppInfo{}, dirs);
+    std::vector<Responder> parked;
+    rt.register_op("test.park", {}, [&](Request &r) { parked.push_back(r.responder); });
+    CHECK(rt.init() == TUREEN_OK);
+    for (const char *label : {"main", "other", "spare"}) {
+      WindowOptions o;
+      o.label = label;
+      CHECK(rt.open_window(o).has_value());
+    }
+    WindowOptions hidden;
+    hidden.label = "private";
+    CHECK(rt.open_window(hidden).has_value());
+    tureen_window *main = fake::window(0);
+    tureen_window *spare = fake::window(2);
+    CHECK(main && spare);
+
+    int id = 1;
+    auto call = [&](const std::string &op, const std::string &args, tureen_window *from = nullptr) {
+      std::string msg = R"({"k":"call","id":)" + std::to_string(id++) + R"(,"op":")" + op + R"(","args":)" + args + "}";
+      int t = fake::send(from ? from : main, msg);
+      fake::settle([&] { return fake::reply(t).has_value(); }, 5000);
+      return fake::reply(t).value_or("<none>");
+    };
+    auto events = [](tureen_window *w) {
+      int n = 0;
+      for (const auto &e : fake::evaluated(w))
+        if (e.find("\"name\":\"window.close-requested\"") != std::string::npos) n++;
+      return n;
+    };
+
+    // Permission and scope: window:close for a label outside the window scope
+    // is denied, and the schema requires "enabled" for setCloseGuard.
+    CHECK(contains(call("window.setCloseGuard", R"({"label":"private","enabled":true})"), "E_PERMISSION_DENIED"));
+    CHECK(contains(call("window.close", R"({"label":"private"})"), "E_PERMISSION_DENIED"));
+    CHECK(contains(call("window.cancelClose", R"({"label":"private"})"), "E_PERMISSION_DENIED"));
+    CHECK(contains(call("window.setCloseGuard", R"({})"), "E_INVALID_ARGUMENT"));
+    CHECK(contains(call("window.setCloseGuard", R"({"enabled":true})"), R"("ok":true)"));
+    CHECK_EQ(events(main), 0);
+    // cancelClose with nothing pending is a no-op.
+    CHECK(contains(call("window.cancelClose", "{}"), R"("ok":true)"));
+    CHECK_EQ(events(main), 0);
+
+    // A guarded window.close keeps the window open and emits once.
+    CHECK(contains(call("window.close", "{}"), R"("ok":true)"));
+    CHECK_EQ(events(main), 1);
+    CHECK_EQ(rt.windows().size(), size_t(4));
+    CHECK(rt.window_by_label("main").has_value());
+    // A second request coalesces: no second event, no timeout.
+    CHECK(contains(call("window.close", "{}"), R"("ok":true)"));
+    CHECK_EQ(events(main), 1);
+    fake::advance(3600000);
+    CHECK(rt.window_by_label("main").has_value());
+    CHECK_EQ(events(main), 1);
+    CHECK_EQ(fake::timers_pending(), size_t(0));  // no close timer
+
+    // A reload drops the stale request (its listener lived in the old
+    // document) but keeps the guard: the next close asks again.
+    fake::new_document(main);
+    CHECK(contains(call("window.close", "{}"), R"("ok":true)"));
+    CHECK_EQ(events(main), 2);
+
+    // The native close button (and Cmd+W) vetoes through the same gate.
+    CHECK(!fake::request_close(main));
+    CHECK_EQ(events(main), 2);
+    CHECK(!fake::request_close(main));
+    CHECK_EQ(events(main), 2);
+    // An unguarded window allows the native close.
+    CHECK(fake::request_close(fake::window(1)));
+
+    // cancelClose clears the pending request; the next close asks again.
+    CHECK(contains(call("window.cancelClose", "{}"), R"("ok":true)"));
+    CHECK(contains(call("window.close", "{}"), R"("ok":true)"));
+    CHECK_EQ(events(main), 3);
+    CHECK(rt.window_by_label("main").has_value());
+
+    // A close prompt does not stop in-flight work; the forced close does
+    // (a window closed while a render runs).
+    (void)fake::send(main, R"({"k":"call","id":500,"op":"test.park"})");
+    CHECK(fake::settle([&] { return parked.size() == 1; }, 5000));
+    CHECK(!parked[0].cancelled());
+
+    // Force close ignores the guard and closes; the pending state goes away.
+    CHECK(contains(call("window.close", R"({"force":true})"), R"("ok":true)"));
+    CHECK(!rt.window_by_label("main").has_value());
+    CHECK(parked[0].cancelled());
+    CHECK_EQ(rt.windows().size(), size_t(3));
+
+    // Disabling the guard while a request is pending clears it; close then
+    // runs immediately.
+    CHECK(contains(call("window.setCloseGuard", R"({"label":"spare","enabled":true})", fake::window(1)), R"("ok":true)"));
+    CHECK(contains(call("window.close", R"({"label":"spare"})", fake::window(1)), R"("ok":true)"));
+    CHECK_EQ(events(spare), 1);
+    CHECK(rt.window_by_label("spare").has_value());
+    CHECK(contains(call("window.setCloseGuard", R"({"label":"spare","enabled":false})", fake::window(1)), R"("ok":true)"));
+    CHECK(contains(call("window.close", R"({"label":"spare"})", fake::window(1)), R"("ok":true)"));
+    CHECK(!rt.window_by_label("spare").has_value());
+    CHECK_EQ(events(spare), 1);
+  }
+
+  // App quit: every guarded window is asked, a veto cancels the quit without
+  // destroying windows, and a forced close resumes it.
+  fake::reset();
+  {
+    Runtime rt;
+    std::string error;
+    auto caps = policy::parse_capabilities(json::parse(R"([
+      {"id":"windows","windows":["main","other"],
+       "permissions":["window:*"],
+       "scopes":{"window":{"allow":["main","other"]}}}
+    ])").value, error);
+    CHECK(caps.has_value());
+    if (!caps) return;
+    policy::Policy p;
+    p.capabilities = *caps;
+    rt.set_policy(std::move(p));
+    AppDirs dirs;
+    register_core_modules(rt, AppInfo{}, dirs);
+    CHECK(rt.init() == TUREEN_OK);
+    for (const char *label : {"main", "other"}) {
+      WindowOptions o;
+      o.label = label;
+      CHECK(rt.open_window(o).has_value());
+    }
+    tureen_window *main = fake::window(0);
+    auto events = [](tureen_window *w) {
+      int n = 0;
+      for (const auto &e : fake::evaluated(w))
+        if (e.find("\"name\":\"window.close-requested\"") != std::string::npos) n++;
+      return n;
+    };
+    int id = 1;
+    auto call = [&](const std::string &op, const std::string &args) {
+      std::string msg = R"({"k":"call","id":)" + std::to_string(id++) + R"(,"op":")" + op + R"(","args":)" + args + "}";
+      int t = fake::send(main, msg);
+      fake::settle([&] { return fake::reply(t).has_value(); }, 5000);
+      return fake::reply(t).value_or("<none>");
+    };
+    CHECK(contains(call("window.setCloseGuard", R"({"enabled":true})"), R"("ok":true)"));
+
+    rt.quit(3);
+    CHECK_EQ(fake::quit_code(), -1);  // cancelled
+    CHECK_EQ(rt.windows().size(), size_t(2));
+    CHECK_EQ(events(main), 1);
+    // A second quit while one is pending coalesces and stays cancelled.
+    rt.quit(3);
+    CHECK_EQ(fake::quit_code(), -1);
+    CHECK_EQ(events(main), 1);
+    // The platform terminate path goes through the same gate.
+    CHECK(!fake::request_quit());
+    CHECK_EQ(fake::quit_code(), -1);
+    CHECK_EQ(events(main), 1);
+
+    // cancelClose refuses the quit; a later quit asks again.
+    CHECK(contains(call("window.cancelClose", "{}"), R"("ok":true)"));
+    rt.quit(3);
+    CHECK_EQ(fake::quit_code(), -1);
+    CHECK_EQ(events(main), 2);
+
+    // The page allows the quit by force-closing; the last guarded window is
+    // gone, so the pending quit resumes and the remaining window allows it.
+    CHECK(contains(call("window.close", R"({"force":true})"), R"("ok":true)"));
+    CHECK(!rt.window_by_label("main").has_value());
+    CHECK_EQ(fake::quit_code(), 3);
+    CHECK_EQ(rt.windows().size(), size_t(1));  // tureen_pal_quit stops, it does not destroy
+  }
+
+  // A platform terminate (Cmd+Q) that a guarded window vetoes stays pending;
+  // a forced close later resumes the quit with exit code 0.
+  fake::reset();
+  {
+    Runtime rt;
+    std::string error;
+    auto caps = policy::parse_capabilities(json::parse(R"([
+      {"id":"windows","windows":["main"],"permissions":["window:*"],
+       "scopes":{"window":{"allow":["main"]}}}
+    ])").value, error);
+    CHECK(caps.has_value());
+    if (!caps) return;
+    policy::Policy p;
+    p.capabilities = *caps;
+    rt.set_policy(std::move(p));
+    AppDirs dirs;
+    register_core_modules(rt, AppInfo{}, dirs);
+    CHECK(rt.init() == TUREEN_OK);
+    WindowOptions o;
+    o.label = "main";
+    CHECK(rt.open_window(o).has_value());
+    int t = fake::send(fake::window(0), R"({"k":"call","id":1,"op":"window.setCloseGuard","args":{"enabled":true}})");
+    CHECK(fake::settle([&] { return fake::reply(t).has_value(); }, 5000));
+    CHECK(!fake::request_quit());
+    CHECK_EQ(fake::quit_code(), -1);
+    auto id = rt.window_by_label("main");
+    CHECK(id.has_value());
+    if (!id) return;
+    CHECK(rt.request_close(*id, true));
+    CHECK(!rt.window_by_label("main").has_value());
+    CHECK_EQ(fake::quit_code(), 0);
+  }
+
+  // Quit with no guarded window proceeds immediately, through the platform
+  // terminate callback too.
+  fake::reset();
+  {
+    Runtime rt;
+    CHECK(rt.init() == TUREEN_OK);
+    CHECK(rt.open_window({}).has_value());
+    rt.quit(5);
+    CHECK_EQ(fake::quit_code(), 5);
+  }
+  fake::reset();
+  {
+    Runtime rt;
+    CHECK(rt.init() == TUREEN_OK);
+    CHECK(rt.open_window({}).has_value());
+    CHECK(fake::request_quit());
+    CHECK_EQ(fake::quit_code(), 0);
+  }
+
+  // Without window:close, all three operations are denied.
+  fake::reset();
+  {
+    Runtime rt;
+    std::string error;
+    auto caps = policy::parse_capabilities(json::parse(R"([
+      {"id":"read-only","windows":["main"],"permissions":["window:read"],
+       "scopes":{"window":{"allow":["main"]}}}
+    ])").value, error);
+    CHECK(caps.has_value());
+    if (!caps) return;
+    policy::Policy p;
+    p.capabilities = *caps;
+    rt.set_policy(std::move(p));
+    AppDirs dirs;
+    register_core_modules(rt, AppInfo{}, dirs);
+    CHECK(rt.init() == TUREEN_OK);
+    CHECK(rt.open_window({}).has_value());
+    int id = 1;
+    auto call = [&](const std::string &op, const std::string &args) {
+      std::string msg = R"({"k":"call","id":)" + std::to_string(id++) + R"(,"op":")" + op + R"(","args":)" + args + "}";
+      int t = fake::send(fake::window(0), msg);
+      fake::settle([&] { return fake::reply(t).has_value(); }, 5000);
+      return fake::reply(t).value_or("<none>");
+    };
+    CHECK(contains(call("window.setCloseGuard", R"({"enabled":true})"), "E_PERMISSION_DENIED"));
+    CHECK(contains(call("window.cancelClose", "{}"), "E_PERMISSION_DENIED"));
+    CHECK(contains(call("window.close", "{}"), "E_PERMISSION_DENIED"));
   }
   fake::reset();
 }

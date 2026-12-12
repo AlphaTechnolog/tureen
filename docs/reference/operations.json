@@ -2771,7 +2771,7 @@
     {
       "op": "window.close",
       "module": "window",
-      "summary": "Close a window.",
+      "summary": "Close a window. With a close guard enabled, the runtime emits window.close-requested and keeps the window open unless force is true.",
       "permission": "window:close",
       "scope": {
         "name": "window",
@@ -2785,6 +2785,82 @@
         "macos"
       ],
       "since": "0.3.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Target window. Default: the calling window.",
+            "format": "window-label"
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Close even when a close guard is enabled. Default false."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    {
+      "op": "window.setCloseGuard",
+      "module": "window",
+      "summary": "Ask the page before the window closes. With the guard on, the native close button, window.close without force, Cmd+W and app quit emit window.close-requested and keep the window open. The page answers by calling window.close with force true or window.cancelClose. Enabling a guard that is already on does nothing; disabling clears a pending request.",
+      "permission": "window:close",
+      "scope": {
+        "name": "window",
+        "kind": "value",
+        "param": "label",
+        "required": false
+      },
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "since": "0.7.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Target window. Default: the calling window.",
+            "format": "window-label"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    {
+      "op": "window.cancelClose",
+      "module": "window",
+      "summary": "Cancel a pending close request and keep the window open. Does nothing when no close request is pending.",
+      "permission": "window:close",
+      "scope": {
+        "name": "window",
+        "kind": "value",
+        "param": "label",
+        "required": false
+      },
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "since": "0.7.0",
       "stability": "experimental",
       "params": {
         "type": "object",
@@ -3181,6 +3257,16 @@
         "required": [
           "id"
         ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "event": "window.close-requested",
+      "module": "window",
+      "summary": "The window was asked to close. Call window.close with force true to close it, or window.cancelClose to keep it open. A second request while one is pending emits no second event.",
+      "payload": {
+        "type": "object",
+        "properties": {},
         "additionalProperties": false
       }
     }

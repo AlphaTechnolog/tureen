@@ -245,6 +245,53 @@ Windows file modes and the real platform pickers in this phase are
 **UNVERIFIED**; the file code is shared and covered by the macOS POSIX
 tests.
 
+### Cancellable close (P4b)
+
+[ADR 0016](../decisions/0016-cancellable-window-close.md) lets a page ask
+before its window closes. The guard is off by default.
+`window.setCloseGuard({ enabled })` turns it on for one window
+(`window:close`, window scope; the target defaults to the calling window).
+Enabling it twice does nothing. Disabling it also clears a pending request.
+
+With the guard on, the native close button, `window.close` without
+`force`, Cmd+W and an app quit emit `window.close-requested` to that window
+with an empty payload and keep it open:
+
+```ts
+import { window as win } from "@tureen/api";
+
+await win.setCloseGuard({ enabled: true });
+const off = win.onCloseRequested(() => {
+  void win.cancelClose();  // or: void win.close({ force: true });
+});
+```
+
+The page answers with `window.close({ force: true })`, which closes the
+window immediately, or `window.cancelClose()`, which clears the pending
+request and keeps it open. A second request while one is pending is
+coalesced: no second event and no timer. A page that never answers holds
+the window open; the operating system's force-quit still works. The guard
+belongs to the window, not the document: it survives a page reload until
+the page disables it, so the reloaded page must register a handler again or
+disable the guard. A reload drops an unanswered request and cancels a quit
+that was waiting on it; the next close asks again. A force close clears the
+pending state and does not ask again.
+
+An app quit asks every guarded window. If any window is guarded, the quit
+is cancelled and no window is destroyed; a later forced close of the last
+guarded window resumes the quit with its original exit code, while
+`window.cancelClose()` cancels it. Quitting with no guarded window proceeds
+immediately. On macOS the platform terminate path (Cmd+Q,
+`applicationShouldTerminate:`) asks the same gate through the PAL
+`on_quit_request` callback, so the PAL never stops the loop first.
+
+**VERIFIED** by [`test_modules`](../../runtime/tests/test_modules.cpp)
+(permissions and scope, force and default close, coalescing, cancel,
+disable, no timeout, in-flight work, quit veto/allow and resume) and
+[`test_pal_cocoa`](../../runtime/tests/test_pal_cocoa.mm) (Cmd+W, native
+close button, forced close and terminate veto). GTK `delete-event` and
+Windows `WM_CLOSE` are **UNVERIFIED** in this phase.
+
 ## Configuration
 
 A single `tureen.json` (JSONC accepted) validated by a published JSON Schema,
