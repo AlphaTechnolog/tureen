@@ -83,7 +83,7 @@ runtime features must be usable by any app.
 | P6a | Menu roles, item and submenu updates, event routing | P5b | done |
 | P6b | Drag events, accent, open/reveal, Tauri detection | P6a | done |
 | P7 | macOS distribution and migration mappings | P3b, P6b | done |
-| P8 | Integration, regeneration, docs checks, review | all | next |
+| P8 | Integration, regeneration, docs checks, review | all | done |
 
 P2 and P3a can run in parallel: their primary files do not overlap. P2b
 follows P2. P3b follows P3a. P4a follows P2; P4b follows P4a. P5a follows
@@ -616,6 +616,26 @@ Primary:
    close guard, program override.
 6. Commit in phase-sized Conventional Commits with `-s`; do not push without
    the user's instruction.
+
+### Completion (2026-12-12)
+
+P0–P8 are implemented and committed on `feat/tauri-parity-apis`. Final
+checks: generate clean (19 modules, 81 operations), `ctest` 42/42,
+TypeScript typechecks for the SDK and shim, the bridge test, 145-file link
+check, 144-file markdownlint and the public-content check on Linux bash 5.2
+(macOS bash 3.2 lacks `mapfile`). Evidence:
+[runtime/results/macos/p8.txt](../../runtime/results/macos/p8.txt).
+
+The security-sensitive diffs were reviewed: process argv and caps, the
+asset scheme, the grants and override stores, the close/quit gate, the
+program override, open/reveal and `__TAURI_INTERNALS__`.
+
+Deliberate differences and unverified items are listed in the phase notes:
+GTK and Windows runtime behavior is **UNVERIFIED**, real Developer ID
+signing/notarization/Gatekeeper is **UNVERIFIED**, a real GUI drag is
+**UNVERIFIED**, and migration is tested against synthetic fixtures, not a
+real Tauri app. `center` and `preventOverflow` default to `true` (Tauri
+defaults to `false`); the guides document this.
 
 ## Out of scope
 
