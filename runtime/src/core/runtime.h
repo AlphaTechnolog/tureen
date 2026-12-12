@@ -257,6 +257,9 @@ class Runtime {
   std::vector<WindowInfo> windows() const;
   bool set_window_title(uint64_t window_id, const std::string &title);
   bool set_window_size(uint64_t window_id, int width, int height);
+  // Starts a drag with the current mouse-down. TUREEN_UNSUPPORTED when the
+  // platform has no current mouse event or the pointer button is not held.
+  tureen_status start_window_drag(uint64_t window_id);
   bool focus_window(uint64_t window_id);
   bool set_window_visible(uint64_t window_id, bool visible);
   int run();

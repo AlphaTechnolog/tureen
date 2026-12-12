@@ -139,6 +139,21 @@ export function cancelClose(params: CancelCloseParams = {}, options?: CallOption
   return invoke<null>("window.cancelClose", params, options);
 }
 
+export interface StartDraggingParams {
+  /** Target window. Default: the calling window. */
+  label?: string;
+}
+
+/**
+ * Start moving a window with the mouse. Call it from a mousedown handler: where the platform needs the current mouse event, the operation returns E_UNSUPPORTED outside one. WKWebView reports no support for -webkit-app-region, so custom title bars call this or use data-tauri-drag-region.
+ *
+ * Permission: `window:modify`. Scope: `window` on `label`.
+ * @since 0.7.0 (experimental)
+ */
+export function startDragging(params: StartDraggingParams = {}, options?: CallOptions): Promise<null> {
+  return invoke<null>("window.startDragging", params, options);
+}
+
 export interface SetTitleParams {
   /** Target window. Default: the calling window. */
   label?: string;

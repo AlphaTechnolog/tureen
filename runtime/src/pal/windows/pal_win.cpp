@@ -898,6 +898,16 @@ tureen_status tureen_pal_window_set_position(tureen_window *w, int x, int y) {
   return TUREEN_OK;
 }
 
+tureen_status tureen_pal_window_start_drag(tureen_window *w) {
+  if (!known(w)) return TUREEN_INVALID_ARGUMENT;
+  // The page message arrives outside the window procedure's mouse handling;
+  // start the system move only while the primary button is held.
+  if (!(GetKeyState(VK_LBUTTON) & 0x8000)) return TUREEN_UNSUPPORTED;
+  ReleaseCapture();
+  SendMessageW(w->hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+  return TUREEN_OK;
+}
+
 tureen_status tureen_pal_window_set_maximized(tureen_window *w, int maximized) {
   if (!known(w)) return TUREEN_INVALID_ARGUMENT;
   if (!IsWindowVisible(w->hwnd)) {

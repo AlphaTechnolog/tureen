@@ -561,6 +561,28 @@ tureen_status tureen_pal_window_set_position(tureen_window *w, int x, int y) {
   return TUREEN_OK;
 }
 
+tureen_status tureen_pal_window_start_drag(tureen_window *w) {
+  if (!known(w)) return TUREEN_INVALID_ARGUMENT;
+  GdkWindow *window = gtk_widget_get_window(w->win);
+  if (!window) return TUREEN_UNSUPPORTED;
+  GdkDisplay *display = gdk_window_get_display(window);
+  GdkSeat *seat = display ? gdk_display_get_default_seat(display) : nullptr;
+  GdkDevice *pointer = seat ? gdk_seat_get_pointer(seat) : nullptr;
+  if (!pointer) return TUREEN_UNSUPPORTED;
+  // The page message arrives outside a GDK event, so gtk_get_current_event()
+  // is normally NULL and gtk_get_current_event_time() returns 0. Poll the
+  // held button instead; a 0 timestamp works on X11 and may be ignored by
+  // Wayland compositors.
+  GdkModifierType mask = static_cast<GdkModifierType>(0);
+  gint window_x = 0, window_y = 0;
+  gdk_window_get_device_position(window, pointer, &window_x, &window_y, &mask);
+  if (!(mask & GDK_BUTTON1_MASK)) return TUREEN_UNSUPPORTED;
+  gint root_x = 0, root_y = 0;
+  gdk_device_get_position(pointer, nullptr, &root_x, &root_y);
+  gtk_window_begin_move_drag(GTK_WINDOW(w->win), 1, root_x, root_y, gtk_get_current_event_time());
+  return TUREEN_OK;
+}
+
 tureen_status tureen_pal_window_set_maximized(tureen_window *w, int maximized) {
   if (!known(w)) return TUREEN_INVALID_ARGUMENT;
   if (maximized)

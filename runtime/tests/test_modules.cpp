@@ -2066,6 +2066,76 @@ TEST(window_visibility_and_dev_origin) {
   fake::reset();
 }
 
+// P5b: window.startDragging resolves the target like the other window ops and
+// hands the gesture to the PAL. A platform that cannot drag reports
+// E_UNSUPPORTED; the runtime never answers OK without asking the PAL.
+TEST(window_start_dragging) {
+  fake::reset();
+  Runtime rt;
+  std::string error;
+  auto caps = policy::parse_capabilities(json::parse(R"([
+    {"id":"main","windows":["main"],"permissions":["window:*"],
+     "scopes":{"window":{"allow":["main","ghost"]}}},
+    {"id":"other","windows":["other"],"permissions":["window:*"],
+     "scopes":{"window":{"allow":["other"]}}},
+    {"id":"reader","windows":["reader"],"permissions":["window:read"],
+     "scopes":{"window":{"allow":["reader"]}}}
+  ])").value, error);
+  CHECK(caps.has_value());
+  if (!caps) return;
+  policy::Policy p;
+  p.capabilities = *caps;
+  rt.set_policy(std::move(p));
+  AppDirs dirs;
+  register_core_modules(rt, AppInfo{}, dirs);
+  CHECK(rt.init() == TUREEN_OK);
+  for (const char *label : {"main", "other", "reader"}) {
+    WindowOptions o;
+    o.label = label;
+    CHECK(rt.open_window(o).has_value());
+  }
+  tureen_window *main = fake::window(0);
+  tureen_window *other = fake::window(1);
+  tureen_window *reader = fake::window(2);
+  CHECK(main && other && reader);
+
+  int id = 1;
+  auto call = [&](tureen_window *from, const std::string &args) {
+    std::string msg = R"({"k":"call","id":)" + std::to_string(id++) +
+                      R"(,"op":"window.startDragging","args":)" + args + "}";
+    int t = fake::send(from, msg);
+    fake::settle([&] { return fake::reply(t).has_value(); }, 5000);
+    return fake::reply(t).value_or("<none>");
+  };
+
+  // The default target is the calling window; an explicit label picks another.
+  CHECK(contains(call(main, "{}"), R"("ok":true)"));
+  CHECK_EQ(fake::start_drag_calls(main), 1);
+  CHECK(contains(call(main, R"({"label":"main"})"), R"("ok":true)"));
+  CHECK_EQ(fake::start_drag_calls(main), 2);
+  // A label outside the window scope is denied before the PAL is called.
+  CHECK(contains(call(main, R"({"label":"other"})"), "E_PERMISSION_DENIED"));
+  CHECK_EQ(fake::start_drag_calls(other), 0);
+  // A label in the scope without a window is E_NOT_FOUND.
+  CHECK(contains(call(main, R"({"label":"ghost"})"), "E_NOT_FOUND"));
+  // A window without window:modify cannot drag itself.
+  CHECK(contains(call(reader, "{}"), "E_PERMISSION_DENIED"));
+  CHECK(contains(call(main, R"({"x":1})"), "E_INVALID_ARGUMENT"));
+  // The op reports the PAL status instead of succeeding silently.
+  fake::set_start_drag_status(TUREEN_UNSUPPORTED);
+  CHECK(contains(call(main, "{}"), "E_UNSUPPORTED"));
+  CHECK_EQ(fake::start_drag_calls(main), 3);
+  fake::set_start_drag_status(TUREEN_ERROR);
+  CHECK(contains(call(main, "{}"), "E_INTERNAL"));
+  fake::set_start_drag_status(TUREEN_OK);
+  // A window with window:modify drags itself through its own capability.
+  CHECK(contains(call(other, "{}"), R"("ok":true)"));
+  CHECK_EQ(fake::start_drag_calls(other), 1);
+  CHECK(contains(call(other, R"({"label":"other"})"), R"("ok":true)"));
+  CHECK_EQ(fake::start_drag_calls(other), 2);
+  fake::reset();
+}
+
 // P4b: the close guard (ADR 0016). The page must answer a close request with
 // window.close force or window.cancelClose. Native close requests, window.close
 // and app quit share one per-window pending flag.

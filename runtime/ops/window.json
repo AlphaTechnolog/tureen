@@ -6,7 +6,7 @@
     "window:read": "List windows and read their title, size and visibility.",
     "window:create": "Open new windows on pages of the app.",
     "window:close": "Close windows.",
-    "window:modify": "Change the title, size, focus and visibility of windows."
+    "window:modify": "Move windows with the mouse, and change their title, size, focus or visibility."
   },
   "ops": [
     {
@@ -135,6 +135,22 @@
       },
       "result": { "type": "null" },
       "permission": "window:close",
+      "scope": { "name": "window", "kind": "value", "param": "label" },
+      "platforms": ["linux", "windows", "macos"],
+      "since": "0.7.0",
+      "stability": "experimental"
+    },
+    {
+      "op": "window.startDragging",
+      "summary": "Start moving a window with the mouse. Call it from a mousedown handler: where the platform needs the current mouse event, the operation returns E_UNSUPPORTED outside one. WKWebView reports no support for -webkit-app-region, so custom title bars call this or use data-tauri-drag-region.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string", "format": "window-label", "description": "Target window. Default: the calling window." }
+        }
+      },
+      "result": { "type": "null" },
+      "permission": "window:modify",
       "scope": { "name": "window", "kind": "value", "param": "label" },
       "platforms": ["linux", "windows", "macos"],
       "since": "0.7.0",

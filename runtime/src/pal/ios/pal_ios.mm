@@ -308,6 +308,8 @@ tureen_status tureen_pal_window_set_visible(tureen_window *, int) { return TUREE
 // has no position, minimize or maximize to change.
 tureen_status tureen_pal_window_get_position(tureen_window *, int *, int *) { return TUREEN_UNSUPPORTED; }
 tureen_status tureen_pal_window_set_position(tureen_window *, int, int) { return TUREEN_UNSUPPORTED; }
+// Window dragging (P5b) has no native title bar on iOS.
+tureen_status tureen_pal_window_start_drag(tureen_window *) { return TUREEN_UNSUPPORTED; }
 tureen_status tureen_pal_window_set_maximized(tureen_window *, int) { return TUREEN_UNSUPPORTED; }
 tureen_status tureen_pal_window_get_maximized(tureen_window *, int *) { return TUREEN_UNSUPPORTED; }
 tureen_status tureen_pal_window_get_fullscreen(tureen_window *, int *) { return TUREEN_UNSUPPORTED; }

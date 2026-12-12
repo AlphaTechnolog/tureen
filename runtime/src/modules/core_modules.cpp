@@ -193,6 +193,21 @@ void register_core_modules(Runtime &rt, const AppInfo &app, const AppDirs &dirs)
     rt.cancel_close(*id);
     r.responder.respond(Result::ok());
   });
+  rt.register_op("window.startDragging", {}, [&rt](Request &r) {
+    auto id = target(rt, r);
+    if (!id || !rt.window_info(*id)) return not_found(r);
+    tureen_status status = rt.start_window_drag(*id);
+    if (status == TUREEN_UNSUPPORTED) {
+      r.responder.respond(Result::error(code::kUnsupported,
+                                        "the platform cannot start a window drag without a current mouse-down event"));
+      return;
+    }
+    if (status != TUREEN_OK) {
+      r.responder.respond(Result::error(code::kInternal, "the window drag could not start"));
+      return;
+    }
+    r.responder.respond(Result::ok());
+  });
   rt.register_op("window.setTitle", {}, [&rt](Request &r) {
     auto id = target(rt, r);
     if (!id || !rt.set_window_title(*id, r.args.get("title")->text())) return not_found(r);

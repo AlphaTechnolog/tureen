@@ -32,7 +32,7 @@
     "window:read": "List windows and read their title, size and visibility.",
     "window:create": "Open new windows on pages of the app.",
     "window:close": "Close windows.",
-    "window:modify": "Change the title, size, focus and visibility of windows."
+    "window:modify": "Move windows with the mouse, and change their title, size, focus or visibility."
   },
   "operations": [
     {
@@ -2900,6 +2900,39 @@
       "module": "window",
       "summary": "Cancel a pending close request and keep the window open. Does nothing when no close request is pending.",
       "permission": "window:close",
+      "scope": {
+        "name": "window",
+        "kind": "value",
+        "param": "label",
+        "required": false
+      },
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "since": "0.7.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Target window. Default: the calling window.",
+            "format": "window-label"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    {
+      "op": "window.startDragging",
+      "module": "window",
+      "summary": "Start moving a window with the mouse. Call it from a mousedown handler: where the platform needs the current mouse event, the operation returns E_UNSUPPORTED outside one. WKWebView reports no support for -webkit-app-region, so custom title bars call this or use data-tauri-drag-region.",
+      "permission": "window:modify",
       "scope": {
         "name": "window",
         "kind": "value",

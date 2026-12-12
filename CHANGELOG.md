@@ -285,6 +285,21 @@ once releases begin.
   [migrating](docs/guides/migrating.md#window-chrome)). macOS is
   **VERIFIED** by native and unit tests; GTK and Windows are **UNVERIFIED**
   in this phase.
+- Custom titlebar dragging: `window.startDragging` (`window:modify`, window
+  scope, target defaults to the calling window) and a page-bridge binding for
+  `[data-tauri-drag-region]` that starts a native move on the primary button
+  and leaves buttons and interactive children alone. macOS uses
+  `performWindowDragWithEvent:` with the current mouse-down and returns
+  `E_UNSUPPORTED` outside one; GTK uses `gtk_window_begin_move_drag` while
+  the primary button is held; Windows uses `ReleaseCapture` plus
+  `WM_NCLBUTTONDOWN`; Android and iOS return `E_UNSUPPORTED`. WKWebView
+  reports no `-webkit-app-region` support, so the data attribute is the
+  supported path. The Tauri shim maps `Window.startDragging()`
+  ([API design](specs/core/API_DESIGN.md#window-dragging-p5b),
+  [migrating](docs/guides/migrating.md#custom-title-bars-and-dragging)).
+  The macOS error path and the missing CSS support are **VERIFIED**; the
+  native drag gesture and the GTK and Windows paths are **UNVERIFIED** in
+  this phase.
 
 ### Changed
 

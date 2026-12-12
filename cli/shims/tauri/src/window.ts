@@ -1,7 +1,7 @@
 // @module @tauri-apps/api/window
 // @map getCurrentWindow partial window:read Label from the page URL, confirmed by window.getInfo; see the Window rows.
 // @map getAllWindows partial window:read window.list.
-// @map Window partial window:read close, destroy, onCloseRequested, setTitle, setSize, setFocus, show, hide, isVisible, title, innerSize, scale factor, theme, focus, resize and drag-drop events work; other controls are logged no-ops.
+// @map Window partial window:read close, destroy, onCloseRequested, setTitle, setSize, setFocus, show, hide, isVisible, title, innerSize, scale factor, theme, focus, resize, drag-drop events and startDragging work; other controls are logged no-ops.
 // @map currentMonitor partial - Built from window.screen; one monitor only.
 // @map primaryMonitor partial - Built from window.screen; one monitor only.
 // @map availableMonitors partial - Built from window.screen; one monitor only.
@@ -95,7 +95,7 @@ const NOOPS = [
   "maximize", "unmaximize", "toggleMaximize", "minimize", "setDecorations", "setShadow",
   "setEffects", "clearEffects", "setAlwaysOnTop", "setAlwaysOnBottom", "setContentProtected", "setMinSize",
   "setMaxSize", "setSizeConstraints", "setPosition", "setIcon", "setSkipTaskbar", "setCursorGrab",
-  "setCursorVisible", "setCursorIcon", "setCursorPosition", "setIgnoreCursorEvents", "startDragging",
+  "setCursorVisible", "setCursorIcon", "setCursorPosition", "setIgnoreCursorEvents",
   "startResizeDragging", "setBadgeCount", "setBadgeLabel", "setOverlayIcon", "setProgressBar",
   "setVisibleOnAllWorkspaces", "setTitleBarStyle", "setTheme", "setBackgroundColor", "setEnabled",
   "setFocusable", "setSimpleFullscreen",
@@ -297,6 +297,11 @@ export class Window {
   async setSize(size: LogicalSize | PhysicalSize | Size): Promise<void> {
     const s = logical(size);
     await win.setSize({ label: this.label, width: Math.round(s.width), height: Math.round(s.height) });
+  }
+  async startDragging(): Promise<void> {
+    // The runtime returns E_UNSUPPORTED outside a mousedown or when the
+    // platform has no native drag; it never fakes a successful drag.
+    await win.startDragging({ label: this.label });
   }
   async setFocus(): Promise<void> {
     await win.focus({ label: this.label });

@@ -382,6 +382,38 @@ multi-monitor, maximized, damaged/oversized input, debounce, close and quit
 by [`test_modules`](../../runtime/tests/test_modules.cpp) against the fake
 PAL.
 
+### Window dragging (P5b)
+
+`window.startDragging` (`window:modify`, window scope, target defaults to the
+calling window) starts a native window move from the page. Call it from a
+`mousedown` handler: the gesture uses the current mouse-down, and the pointer
+does not need to be on the native title bar. The page bridge binds
+`[data-tauri-drag-region]` on the primary button to it; buttons and
+interactive controls inside the region keep their behavior. The Tauri shim
+maps `Window.startDragging()` to the operation.
+
+Platform behavior:
+
+- macOS uses `performWindowDragWithEvent:` with `NSApp.currentEvent`. It
+  returns `E_UNSUPPORTED` when there is no current mouse-down event, because
+  AppKit only performs the drag during one. WKWebView does not report
+  support for `-webkit-app-region` in the tested build (**VERIFIED**:
+  `CSS.supports('-webkit-app-region', 'drag')` is false), so the bridge
+  binding, not the CSS property, is the supported path. The
+  outside-a-mouse-down error is **VERIFIED** by
+  [`test_pal_cocoa`](../../runtime/tests/test_pal_cocoa.mm); the actual drag
+  gesture is **UNVERIFIED** because the native test cannot synthesize a
+  trusted mouse-down without driving the GUI.
+- GTK calls `gtk_window_begin_move_drag` with button 1 and the pointer
+  position when GDK reports the primary button held, and returns
+  `E_UNSUPPORTED` otherwise. The page message arrives outside a GDK event,
+  so the timestamp comes from `gtk_get_current_event_time()` and is often 0;
+  Wayland compositors may ignore the request. **UNVERIFIED**.
+- Windows calls `ReleaseCapture` and sends `WM_NCLBUTTONDOWN` with
+  `HTCAPTION` while the primary button is held, and returns `E_UNSUPPORTED`
+  otherwise. **UNVERIFIED**.
+- Android and iOS return `E_UNSUPPORTED`.
+
 ## Configuration
 
 A single `tureen.json` (JSONC accepted) validated by a published JSON Schema,

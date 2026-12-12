@@ -978,6 +978,29 @@ TEST(window_chrome) {
   settle(0.2);
 }
 
+TEST(window_start_drag) {
+  // The op is only valid during a mouse-down. Outside event dispatch AppKit
+  // reports no current event, which the PAL must not turn into a fake drag.
+  CHECK(tureen_pal_window_start_drag(nullptr) == TUREEN_INVALID_ARGUMENT);
+  CHECK(tureen_pal_window_start_drag(g_w) == TUREEN_UNSUPPORTED);
+  // WKWebView has no -webkit-app-region in this build if CSS.supports says
+  // no; the page bridge then binds [data-tauri-drag-region] to the op.
+  struct Probe {
+    std::atomic<bool> done{false};
+    std::atomic<bool> supported{false};
+  };
+  static Probe probe;
+  probe.done.store(false);
+  probe.supported.store(false);
+  [g_w->view evaluateJavaScript:@"CSS.supports('-webkit-app-region','drag')"
+              completionHandler:^(id result, NSError *error) {
+                probe.supported.store([result boolValue]);
+                probe.done.store(error == nil);
+              }];
+  CHECK(spin([&] { return probe.done.load(); }, 5));
+  std::printf("  WKWebView -webkit-app-region support: %s\n", probe.supported.load() ? "yes" : "no");
+}
+
 TEST(dev_origin_asset_subresource) {  // The dev server origin is http://127.0.0.1:<port>; check whether WebKit
   // lets that page load a tureen:// subresource.
   g_scheme_urls.clear();

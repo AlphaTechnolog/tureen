@@ -12,7 +12,7 @@ Tier: **core**. Import: `import { window } from "@tureen/api"`.
 | `window:read` | List windows and read their title, size and visibility. |
 | `window:create` | Open new windows on pages of the app. |
 | `window:close` | Close windows. |
-| `window:modify` | Change the title, size, focus and visibility of windows. |
+| `window:modify` | Move windows with the mouse, and change their title, size, focus or visibility. |
 
 Grant them in a capability of `tureen.json`. `window:*` grants every permission of the module.
 
@@ -142,6 +142,25 @@ null
 Cancel a pending close request and keep the window open. Does nothing when no close request is pending.
 
 - Permission: `window:close`
+- Scope: `window` (value) on parameter `label`, optional
+- Platforms: linux, windows, macos
+- Since 0.7.0, experimental
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `label` | `string (window-label)` | no | Target window. Default: the calling window. |
+
+Result:
+
+```ts
+null
+```
+
+### `window.startDragging`
+
+Start moving a window with the mouse. Call it from a mousedown handler: where the platform needs the current mouse event, the operation returns E_UNSUPPORTED outside one. WKWebView reports no support for -webkit-app-region, so custom title bars call this or use data-tauri-drag-region.
+
+- Permission: `window:modify`
 - Scope: `window` (value) on parameter `label`, optional
 - Platforms: linux, windows, macos
 - Since 0.7.0, experimental

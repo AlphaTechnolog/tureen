@@ -166,4 +166,22 @@
                               on, emit, stream, TureenError });
   Object.defineProperty(window, "__tureen", { value: api, writable: false, configurable: false });
   Object.defineProperty(window, "__tureen_recv", { value: recv, writable: false, configurable: false });
+
+  // Tauri drag regions (P5b). WKWebView does not implement
+  // -webkit-app-region, so a mousedown on [data-tauri-drag-region] starts the
+  // native drag through the window.startDragging operation. Buttons and
+  // interactive controls inside the region keep their own behavior.
+  const INTERACTIVE =
+    "button, a[href], input, textarea, select, option, label, summary, " +
+    "[contenteditable]:not([contenteditable='false']), [role='button'], [role='link'], [role='menuitem']";
+  document.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || e.defaultPrevented) return;
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    const region = target.closest("[data-tauri-drag-region]");
+    if (!region) return;
+    const interactive = target.closest(INTERACTIVE);
+    if (interactive && region.contains(interactive)) return;
+    api.invoke("window.startDragging").catch(() => {});
+  });
 })();

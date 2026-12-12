@@ -79,8 +79,8 @@ runtime features must be usable by any app.
 | P4a | Persistent grants and drop grants | P2 | done |
 | P4b | Cancellable window close guard | P4a | done |
 | P5a | Window chrome and state restore | P4b | done |
-| P5b | Custom-titlebar `startDragging` | P5a | next |
-| P6a | Menu roles, item and submenu updates, event routing | P5b | pending |
+| P5b | Custom-titlebar `startDragging` | P5a | done |
+| P6a | Menu roles, item and submenu updates, event routing | P5b | next |
 | P6b | Drag events, accent, open/reveal, Tauri detection | P6a | pending |
 | P7 | macOS distribution and migration mappings | P3b, P6b | pending |
 | P8 | Integration, regeneration, docs checks, review | all | pending |

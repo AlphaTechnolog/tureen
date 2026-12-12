@@ -1785,6 +1785,12 @@ bool Runtime::set_window_size(uint64_t id, int width, int height) {
   return w && tureen_pal_window_set_size(w->pal, width, height) == TUREEN_OK;
 }
 
+tureen_status Runtime::start_window_drag(uint64_t id) {
+  WindowState *w = impl_->window(id);
+  if (!w) return TUREEN_INVALID_ARGUMENT;
+  return tureen_pal_window_start_drag(w->pal);
+}
+
 bool Runtime::focus_window(uint64_t id) {
   WindowState *w = impl_->window(id);
   if (!w || tureen_pal_window_focus(w->pal) != TUREEN_OK) return false;

@@ -152,6 +152,12 @@ tureen_status tureen_pal_window_get_size(tureen_window *w, int *width, int *heig
  * TUREEN_UNSUPPORTED. */
 tureen_status tureen_pal_window_get_position(tureen_window *w, int *x, int *y);
 tureen_status tureen_pal_window_set_position(tureen_window *w, int x, int y);
+/* Start moving the window with the current mouse drag (P5b). Call it from a
+ * mousedown handler. macOS uses NSApp.currentEvent, so it returns
+ * TUREEN_UNSUPPORTED outside a mouse-down; GTK and Windows check the held
+ * primary button and return TUREEN_UNSUPPORTED when it is not down. The
+ * pointer does not need to be on a native title bar. */
+tureen_status tureen_pal_window_start_drag(tureen_window *w);
 /* Maximized (zoomed) state. Platforms without the concept return
  * TUREEN_UNSUPPORTED. */
 tureen_status tureen_pal_window_set_maximized(tureen_window *w, int maximized);

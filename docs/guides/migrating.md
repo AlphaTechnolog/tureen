@@ -166,6 +166,27 @@ off-screen positions and saves after a debounced move, on close and on quit.
 `restoreStateCurrent()` keeps using `localStorage`; with `state: true` the
 runtime has already restored the window, so do not call both.
 
+### Custom title bars and dragging
+
+Tauri custom title bars usually carry `data-tauri-drag-region`. The Tureen
+page bridge binds `mousedown` on that attribute (primary button) to
+`window.startDragging`; buttons, links, inputs and other interactive controls
+inside the region keep their own behavior. WKWebView reports no support for
+`-webkit-app-region: drag` in the tested build (**VERIFIED** with
+`CSS.supports`), so use the data attribute or call
+`Window.startDragging()` from your own `mousedown` handler instead of relying
+on the CSS property.
+
+`Window.startDragging()` maps to `window.startDragging` (`window:modify`,
+window scope; the target defaults to the calling window). Call it during a
+mouse-down. macOS needs the current mouse event and returns `E_UNSUPPORTED`
+outside one; GTK and Windows return `E_UNSUPPORTED` when no primary button is
+held. The pointer does not have to be on the native title bar. The macOS
+error path and the missing CSS support are **VERIFIED**; a real native drag
+gesture is **UNVERIFIED** because the tests cannot synthesize a trusted
+mouse-down. GTK and Windows are **UNVERIFIED** in this phase
+([window dragging](../../specs/core/API_DESIGN.md#window-dragging-p5b)).
+
 ### Close requests
 
 `Window.onCloseRequested(handler)` works: the first listener enables the

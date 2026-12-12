@@ -62,6 +62,11 @@ TEST(validator) {
   CHECK(!check_args("window.cancelClose", R"({})"));
   CHECK(!check_args("window.cancelClose", R"({"label":"main"})"));
   CHECK(check_args("window.cancelClose", R"({"label":"a b"})").has_value());
+  // Window dragging (P5b): only an optional target label.
+  CHECK(!check_args("window.startDragging", R"({})"));
+  CHECK(!check_args("window.startDragging", R"({"label":"main"})"));
+  CHECK(check_args("window.startDragging", R"({"label":"a b"})").has_value());
+  CHECK(check_args("window.startDragging", R"({"x":1})").has_value());
 }
 
 TEST(formats) {

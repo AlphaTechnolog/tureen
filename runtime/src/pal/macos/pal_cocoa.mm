@@ -588,6 +588,20 @@ tureen_status tureen_pal_window_set_position(tureen_window *w, int x, int y) {
   return TUREEN_OK;
 }
 
+tureen_status tureen_pal_window_start_drag(tureen_window *w) {
+  if (!known(w)) return TUREEN_INVALID_ARGUMENT;
+  // AppKit only performs the drag during a mouse-down; outside event dispatch
+  // currentEvent is nil. See tureen_pal_window_start_drag in pal.h.
+  NSEvent *event = NSApp.currentEvent;
+  if (!event) return TUREEN_UNSUPPORTED;
+  NSEventType type = event.type;
+  if (type != NSEventTypeLeftMouseDown && type != NSEventTypeRightMouseDown &&
+      type != NSEventTypeOtherMouseDown)
+    return TUREEN_UNSUPPORTED;
+  [w->win performWindowDragWithEvent:event];
+  return TUREEN_OK;
+}
+
 tureen_status tureen_pal_window_set_maximized(tureen_window *w, int maximized) {
   if (!known(w)) return TUREEN_INVALID_ARGUMENT;
   bool want = maximized != 0;
