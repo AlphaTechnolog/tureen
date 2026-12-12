@@ -1,7 +1,7 @@
 // @module @tauri-apps/api/window
 // @map getCurrentWindow partial window:read Label from the page URL, confirmed by window.getInfo; see the Window rows.
 // @map getAllWindows partial window:read window.list.
-// @map Window partial window:read close, destroy, onCloseRequested, setTitle, setSize, setFocus, show, hide, isVisible, title, innerSize, scale factor, theme, focus, resize, drag-drop events and startDragging work; other controls are logged no-ops.
+// @map Window partial window:read close, destroy, onCloseRequested, setTitle, setSize, setFocus, show, hide, isVisible, title, innerSize, scale factor, theme, focus, resize, the four drag-drop phases and startDragging work; other controls are logged no-ops.
 // @map currentMonitor partial - Built from window.screen; one monitor only.
 // @map primaryMonitor partial - Built from window.screen; one monitor only.
 // @map availableMonitors partial - Built from window.screen; one monitor only.
@@ -78,6 +78,11 @@ export interface WindowOptions {
   state?: boolean;
   preventOverflow?: boolean;
   [option: string]: unknown;
+}
+export interface DragDropEvent {
+  type: "enter" | "over" | "drop" | "leave";
+  paths: string[];
+  position: PhysicalPosition;
 }
 
 // A Window constructor without any of these creates nothing; the runtime
@@ -398,13 +403,27 @@ export class Window {
     q.addEventListener("change", fn);
     return () => q.removeEventListener("change", fn);
   }
-  async onDragDropEvent(
-    handler: EventCallback<{ type: "drop"; paths: string[]; position: PhysicalPosition }>,
-  ): Promise<UnlistenFn> {
+  async onDragDropEvent(handler: EventCallback<DragDropEvent>): Promise<UnlistenFn> {
     await dragdrop.enable().catch(() => warnOnce("dragdrop", "dragdrop:receive is not granted"));
-    return dragdrop.onDrop((p) =>
-      handler({ event: "tauri://drag-drop", id: 0, payload: { type: "drop", paths: p.paths, position: new PhysicalPosition(0, 0) } }),
-    );
+    // Tauri's payload adds the phase to the runtime's events; a platform that
+    // reports no position sends 0,0.
+    const send =
+      (type: DragDropEvent["type"]) =>
+      (p: { paths: string[]; position?: { x: number; y: number } }): void =>
+        handler({
+          event: "tauri://drag-drop",
+          id: 0,
+          payload: { type, paths: p.paths, position: new PhysicalPosition(p.position?.x ?? 0, p.position?.y ?? 0) },
+        });
+    const offs = [
+      dragdrop.onEnter(send("enter")),
+      dragdrop.onOver(send("over")),
+      dragdrop.onLeave(send("leave")),
+      dragdrop.onDrop(send("drop")),
+    ];
+    return () => {
+      for (const off of offs) off();
+    };
   }
 }
 

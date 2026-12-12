@@ -122,6 +122,7 @@ static const char *type_name(Type t) {
 
 std::optional<std::string> validate(const Schema &s, const json::Value &v, const std::string &where) {
   auto expected = [&](const char *what) { return where + ": expected " + what; };
+  if (v.is_null() && s.nullable) return std::nullopt;
   switch (s.type) {
     case Type::Any:
       return std::nullopt;

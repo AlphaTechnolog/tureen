@@ -144,7 +144,7 @@ Tier legend: **core** = in every runtime; **std** = in the `standard` profile;
 | `fs` | std | read/write text and bytes, stat, readDir, mkdir, remove, rename, watch, streams | path scopes mandatory |
 | `dialog` | std | open/save file, message, confirm, list/revoke grants | picks are session grants; `persist` makes them durable |
 | `clipboard` | std | text, image, HTML | |
-| `shell` | std | `open` URL/path with default handler | spawn lives in `process` |
+| `shell` | std | `open` URL/path with default handler, `reveal` in the file manager | spawn lives in `process` |
 | `notification` | std | show, permission state | |
 | `menu` | std | app and context menus | |
 | `tray` | opt | tray icon and menu | platform-dependent |
@@ -155,7 +155,7 @@ Tier legend: **core** = in every runtime; **std** = in the `standard` profile;
 | `store` | opt | persistent key-value store | |
 | `sql` | opt | SQLite | adds SQLite to the binary |
 | `deeplink` | opt | register and receive URL schemes | install-time registration differs per OS |
-| `dragdrop` | std | file drop events with paths gated by scopes; optional session or persisted grants | core until Phase 6; it needs a window and the `fs` scope |
+| `dragdrop` | std | drag phases and file drop events with paths gated by scopes; optional session or persisted grants | core until Phase 6; it needs a window and the `fs` scope |
 | `updater` | opt | check, download, verify signature, install | |
 | `log` | opt | structured logs to file and console | |
 | `devbridge` | dev | inspection and automation | never in release |
@@ -486,6 +486,95 @@ key equivalents, copy and paste in a text field, dynamic label/enabled/
 checked, Open Recent, merged application menu, Close/Quit gate selectors).
 GTK and Windows role dispatch and the merged application menu are
 **UNVERIFIED** beyond cross-compilation.
+
+### Drag events, accent, open/reveal and Tauri detection (P6b)
+
+**Drag phases.** While drops are enabled, a file drag over a window emits
+`dragdrop.enter`, zero or more `dragdrop.over`, and then either
+`dragdrop.drop` or `dragdrop.leave`. Every payload has `paths` and,
+where the platform reports it, `position` as `{ "x": <int>, "y": <int> }`
+in physical pixels from the top-left corner of the page area; `drop` also
+has the P4a `denied` count. The phases require `dragdrop:receive`; a
+revoked permission or `dragdrop.disable` stops them immediately.
+
+`paths` holds the canonical paths inside the window's `fs:read` scope.
+Enter, over and leave never add a grant; only a drop is user consent, and
+the P4a rule still applies: with `grant: "session"` or `"persistent"` the
+drop resolves each path, adds the grant, and then checks `fs:read` again
+before naming it. Deny rules, reserved paths and invalid paths stay
+withheld and are never granted. Leave always sends an empty list.
+
+Platform behavior:
+
+- macOS uses the WebView's `NSDraggingDestination` methods
+  (`draggingEntered:`, `draggingUpdated:`, `draggingExited:`) and converts
+  `draggingLocation` to top-left backing pixels. **VERIFIED** by
+  [`test_pal_cocoa`](../../runtime/tests/test_pal_cocoa.mm).
+- GTK has no enter signal: the first `drag-motion` is the enter, later
+  motions are over, and `drag-leave` is leave. GDK hides file names until
+  the drop, so the phases carry `paths: []`; the position is the widget
+  coordinate times the scale factor. **UNVERIFIED** in this phase.
+- Windows uses the WebView2 DOM events (`dragenter`, `dragover`,
+  `dragleave`) posted to the host through the existing web-message
+  channel, not a native `IDropTarget`. The DOM hides file names until the
+  drop, so the phases carry `paths: []`; the position is
+  `clientX`/`clientY` times `devicePixelRatio`. The host accepts the
+  message only from the app origin, as it does for drops. **UNVERIFIED**.
+- Android and iOS return `E_UNSUPPORTED`.
+
+The Tauri shim's `Window.onDragDropEvent` enables drops, subscribes to the
+four events and sends Tauri's `{ type, paths, position }` payload; a
+platform without a position sends `0,0`.
+
+**System accent.** `os.accentColor` (`os:read`) returns
+`{ "accent": "#RRGGBB" | null }`. macOS converts
+`NSColor.controlAccentColor` to sRGB (**VERIFIED** by
+[`test_pal_cocoa`](../../runtime/tests/test_pal_cocoa.mm)). Windows reads
+the current DWM accent value, which `UISettings` mirrors; the MinGW build
+has no C++/WinRT (**UNVERIFIED** at runtime). Linux returns `null`: GTK3
+and WebKitGTK expose no theme-independent accent and the runtime does not
+link libadwaita (**UNVERIFIED** on Linux in this phase; the platform
+function returns `TUREEN_UNSUPPORTED`). Mobile returns `E_UNSUPPORTED`.
+
+**Open and reveal.** `shell.open` takes exactly one of `url` or `path`.
+A URL must still match the `shell` scope. A path must be absolute, exist,
+resolve to a regular file or a folder, and pass `fs:read`; the runtime
+opens the canonical path. `shell.reveal({ path })` shows that path in the
+file manager under the same checks. Programs, application bundles and
+executable files are refused, and neither operation passes a path through
+a shell.
+
+- macOS uses `NSWorkspace openURL:` for the document or folder and
+  `activateFileViewerSelectingURLs:` for reveal. **VERIFIED** by
+  [`test_pal_cocoa`](../../runtime/tests/test_pal_cocoa.mm) for an
+  existing folder, an existing file and the refusals.
+- Linux uses `g_app_info_launch_default_for_uri` and
+  `org.freedesktop.FileManager1.ShowItems`, falling back to opening the
+  containing folder when no file manager implements the interface.
+  Executable-bit files and `.desktop` entries are refused.
+  **UNVERIFIED** in this phase.
+- Windows uses `ShellExecuteExW` and
+  `SHOpenFolderAndSelectItems`; executable file types are refused.
+  **UNVERIFIED** in this phase.
+- Android and iOS return `E_UNSUPPORTED`.
+
+**Tauri detection.** The injected page bridge defines a minimal
+`window.__TAURI_INTERNALS__` when it is absent:
+
+- `metadata.currentWindow.label` and `metadata.currentWebview.label` carry
+  the runtime window label, injected per window.
+- `transformCallback`, `callbacks` and `unregisterCallback` store page
+  callbacks; Tureen events still arrive through `__tureen`/`listen`.
+- `invoke` rejects every Tauri command with `E_UNSUPPORTED` and a message
+  that names the shim. Tureen does not pretend that an app's Tauri
+  commands exist; the shim's `invoke` is the supported route.
+
+The bridge never defines `window.__TAURI__`. A Tauri app or library that
+tests `__TAURI_INTERNALS__` detects a Tureen host, and one that calls the
+internals directly gets a clear error instead of a `TypeError`. The
+shim's `isTauri()` returns true through `__tureen`. **VERIFIED** by
+[`bridge_tauri.mjs`](../../runtime/tests/bridge_tauri.mjs) (shape,
+metadata, callbacks, invoke rejection, no `__TAURI__`).
 
 ## Configuration
 

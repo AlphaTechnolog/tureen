@@ -316,6 +316,24 @@ once releases begin.
   [migrating](docs/guides/migrating.md#menus-roles-and-open-recent)).
   macOS role dispatch and dynamic menus are **VERIFIED** by native and unit
   tests; GTK and Windows role dispatch is **UNVERIFIED** in this phase.
+- Drag phases, system accent, open/reveal and Tauri detection: with
+  `dragdrop.enable`, a file drag emits `dragdrop.enter`, `dragdrop.over` and
+  `dragdrop.leave` around `dragdrop.drop`, with scoped paths, an optional
+  physical `position` and the existing `denied` count on drop; only a drop
+  can add a grant. macOS uses `NSDraggingDestination`, GTK the first
+  `drag-motion` as enter, and Windows the WebView2 DOM drag events. The
+  Tauri shim maps the four events to `Window.onDragDropEvent`. `os.accentColor`
+  returns the macOS control accent as `#RRGGBB` (null on Linux and when
+  Windows reports no DWM value). `shell.open` accepts exactly one of `url` or
+  `path`, and `shell.reveal` shows a path in the file manager; both require an
+  existing resolved path in `fs:read` and refuse programs. The page bridge
+  defines a minimal `window.__TAURI_INTERNALS__` (labels, `transformCallback`,
+  a rejecting `invoke`) and never `window.__TAURI__`
+  ([API design](specs/core/API_DESIGN.md#drag-events-accent-openreveal-and-tauri-detection-p6b),
+  [security](specs/security/SECURITY_MODEL.md#paths)).
+  macOS drag phases, accent, path opening/reveal and the detection shape are
+  **VERIFIED**; GTK and Windows drag phases, accent and open/reveal are
+  **UNVERIFIED** (not built or run on those platforms in this phase).
 
 ### Changed
 

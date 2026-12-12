@@ -69,6 +69,8 @@ int tureen_win_request_quit(void);
 // A key press in the WebView (AcceleratorKeyPressed) or the host window.
 bool tureen_win_key(tureen_window *w, UINT vk, bool system_key, bool from_webview);
 // Files dropped on the page arrive as a web message with File objects.
+// Drag phases arrive as "tureen-drag:<phase>:<x>:<y>" strings.
 extern const wchar_t kTureenDropScript[];
 extern const wchar_t kTureenDropMessage[];
 void tureen_win_drop(tureen_window *w, ICoreWebView2WebMessageReceivedEventArgs *args);
+void tureen_win_drag(tureen_window *w, const std::string &message);

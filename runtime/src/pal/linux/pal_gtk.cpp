@@ -464,6 +464,8 @@ tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_windo
   gtk_box_pack_end(GTK_BOX(w->box), GTK_WIDGET(w->view), TRUE, TRUE, 0);
   gtk_container_add(GTK_CONTAINER(w->win), w->box);
   g_signal_connect(w->view, "drag-data-received", G_CALLBACK(tureen_gtk_drag_data_received), w);
+  g_signal_connect(w->view, "drag-motion", G_CALLBACK(tureen_gtk_drag_motion), w);
+  g_signal_connect(w->view, "drag-leave", G_CALLBACK(tureen_gtk_drag_leave), w);
   g_signal_connect(w->win, "delete-event", G_CALLBACK(on_delete_event), w);
   g_signal_connect(w->win, "destroy", G_CALLBACK(on_destroy), w);
   g_signal_connect(w->win, "configure-event", G_CALLBACK(on_configure), w);

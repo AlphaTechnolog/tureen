@@ -93,7 +93,7 @@ Shim: `tureen-shim/core.ts`.
 | `Channel` | partial |  | Local object with onmessage; a native operation cannot write to it, use events. |
 | `isTauri` | mapped |  | Returns true inside a Tureen window. |
 | `convertFileSrc` | not-implemented |  | No asset protocol for local files: use loadFileSrc(path) from this module (fs.readFile into a blob: URL). |
-| `transformCallback` | not-implemented |  | Internal Tauri IPC helper with no equivalent. |
+| `transformCallback` | mapped |  | Delegates to `window.__TAURI_INTERNALS__.transformCallback`; callbacks are stored but only Tureen `listen` events reach the page. |
 | `addPluginListener` | not-implemented |  | Mobile plugin events are not implemented. |
 | `Resource` | partial |  | Local class; close() only forgets the id. |
 | `PluginListener` | partial |  | Local class; unregister() does nothing. |
@@ -418,8 +418,8 @@ Shim: `tureen-shim/plugin-opener.ts`.
 | Export | Status | Permission | Notes |
 | --- | --- | --- | --- |
 | `openUrl` | mapped | `shell:open` | Same call; the URL must match capabilities[].scopes.shell. |
-| `openPath` | not-implemented |  | Opening files with the default application is not implemented. |
-| `revealItemInDir` | not-implemented |  | Revealing files in the file manager is not implemented. |
+| `openPath` | mapped | `shell:open` | Opens an existing file or folder in the `fs:read` scope; `openWith` is ignored because Tureen never launches a program. |
+| `revealItemInDir` | mapped | `shell:open` | One `shell.reveal` call per path; Linux opens the containing folder when the file manager implements no reveal interface. |
 
 ### `@tauri-apps/plugin-os`
 

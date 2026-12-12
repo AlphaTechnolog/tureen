@@ -167,6 +167,42 @@
   Object.defineProperty(window, "__tureen", { value: api, writable: false, configurable: false });
   Object.defineProperty(window, "__tureen_recv", { value: recv, writable: false, configurable: false });
 
+  // Tauri feature detection
+  // (specs/core/API_DESIGN.md#drag-events-accent-openreveal-and-tauri-detection-p6b).
+  // Tauri
+  // apps and libraries test window.__TAURI_INTERNALS__; expose detection,
+  // metadata and callback registration, but never window.__TAURI__. Tauri
+  // commands are not routed: the shim's invoke handles app commands, and this
+  // invoke rejects with a clear error so a bundled @tauri-apps/api cannot
+  // assume arbitrary Tauri commands exist.
+  if (!window.__TAURI_INTERNALS__) {
+    const callbacks = new Map();
+    let nextCallback = 1;
+    const label = typeof globalThis.__tureen_label === "string" ? globalThis.__tureen_label : "";
+    const internals = {
+      metadata: { currentWindow: { label }, currentWebview: { label } },
+      callbacks,
+      transformCallback(callback, once) {
+        const id = nextCallback++;
+        callbacks.set(id, (payload) => {
+          if (once) callbacks.delete(id);
+          if (typeof callback === "function") return callback(payload);
+        });
+        return id;
+      },
+      unregisterCallback(id) {
+        callbacks.delete(Number(id));
+      },
+      invoke() {
+        return Promise.reject(new TureenError(
+          "E_UNSUPPORTED",
+          "window.__TAURI_INTERNALS__.invoke: Tureen does not execute Tauri commands; " +
+            "use invoke from @tauri-apps/api (the Tureen shim) or @tureen/api"));
+      },
+    };
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { value: internals, writable: false, configurable: false });
+  }
+
   // Tauri drag regions (P5b). WKWebView does not implement
   // -webkit-app-region, so a mousedown on [data-tauri-drag-region] starts the
   // native drag through the window.startDragging operation. Buttons and

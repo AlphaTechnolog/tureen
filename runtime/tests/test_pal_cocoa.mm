@@ -11,9 +11,11 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <csignal>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -53,6 +55,23 @@ namespace {
 tureen_window *g_w = nullptr;
 std::vector<std::pair<tureen_window *, std::string>> g_menu;
 std::vector<std::vector<std::string>> g_drops;
+struct DragCall {
+  std::string phase;
+  std::vector<std::string> paths;
+  int has_position = 0;
+  int x = 0, y = 0;
+};
+std::vector<DragCall> g_drag_calls;
+
+void record_drag(const char *phase, const char *const *paths, size_t count, int has_position, int x, int y) {
+  DragCall c;
+  c.phase = phase;
+  for (size_t i = 0; i < count; i++) c.paths.emplace_back(paths[i] ? paths[i] : "");
+  c.has_position = has_position;
+  c.x = x;
+  c.y = y;
+  g_drag_calls.push_back(std::move(c));
+}
 std::vector<std::string> g_scheme_urls;
 std::vector<std::pair<std::string, std::string>> g_scheme_ranges;  // url, Range
 int g_tray_clicks = 0;
@@ -825,7 +844,15 @@ TEST(file_drops) {
   id<NSDraggingInfo> info = (id<NSDraggingInfo>)drag;
   CHECK([g_w->view tureenDroppedFiles:info] == nil);  // not enabled: WebKit handles the drag
   CHECK(tureen_pal_window_set_drop(g_w, 1) == TUREEN_OK);
+  g_drag_calls.clear();
   CHECK([g_w->view draggingEntered:info] == NSDragOperationCopy);
+  CHECK([g_w->view draggingUpdated:info] == NSDragOperationCopy);
+  [g_w->view draggingExited:info];
+  CHECK(g_drag_calls.size() == 3);
+  CHECK(g_drag_calls[0].phase == "enter" && g_drag_calls[0].paths == (std::vector<std::string>{a, b}));
+  CHECK(g_drag_calls[1].phase == "over" && g_drag_calls[1].paths == (std::vector<std::string>{a, b}));
+  CHECK(g_drag_calls[2].phase == "leave" && g_drag_calls[2].paths.empty());
+  CHECK(g_drag_calls[0].has_position == 1);  // NSDraggingInfo reports a location
   CHECK([g_w->view prepareForDragOperation:info]);
   g_drops.clear();
   CHECK([g_w->view performDragOperation:info]);
@@ -835,12 +862,48 @@ TEST(file_drops) {
   [text clearContents];
   [text setString:@"hello" forType:NSPasteboardTypeString];
   drag.draggingPasteboard = text;
+  g_drag_calls.clear();
   CHECK([g_w->view tureenDroppedFiles:info] == nil);
+  CHECK(g_drag_calls.empty());
   drag.draggingPasteboard = pb;
   CHECK(tureen_pal_window_set_drop(g_w, 0) == TUREEN_OK);
   CHECK([g_w->view tureenDroppedFiles:info] == nil);
   [pb releaseGlobally];
   [text releaseGlobally];
+}
+
+TEST(system_accent_color) {
+  char hex[8] = {};
+  CHECK(tureen_pal_accent_color(hex, sizeof hex) == TUREEN_OK);
+  CHECK(hex[0] == '#' && std::strlen(hex) == 7);
+  for (size_t i = 1; i < 7; i++) CHECK(std::isxdigit(static_cast<unsigned char>(hex[i])) != 0);
+  CHECK(tureen_pal_accent_color(nullptr, 8) == TUREEN_INVALID_ARGUMENT);
+  CHECK(tureen_pal_accent_color(hex, 4) == TUREEN_INVALID_ARGUMENT);
+}
+
+TEST(shell_open_and_reveal_paths) {
+  // Opening a document would launch its editor on the test runner. A folder
+  // goes to Finder, and reveal selects a file in Finder, which is the same
+  // NSWorkspace path after the program guard.
+  std::string folder = g_tmp + "/open-folder", doc = g_tmp + "/open.txt";
+  [NSFileManager.defaultManager createDirectoryAtPath:@(folder.c_str()) withIntermediateDirectories:YES
+                                           attributes:nil
+                                                error:nil];
+  [@"x" writeToFile:@(doc.c_str()) atomically:YES encoding:NSUTF8StringEncoding error:nil];
+  CHECK(tureen_pal_open_path(folder.c_str()) == TUREEN_OK);
+  CHECK(tureen_pal_reveal_path(doc.c_str()) == TUREEN_OK);
+  // Programs, packages, missing and relative paths are refused.
+  std::string script = g_tmp + "/open.command";
+  [@"#!/bin/sh\n" writeToFile:@(script.c_str()) atomically:YES encoding:NSUTF8StringEncoding error:nil];
+  CHECK(tureen_pal_open_path(script.c_str()) == TUREEN_INVALID_ARGUMENT);
+  CHECK(tureen_pal_open_path("/bin/ls") == TUREEN_INVALID_ARGUMENT);
+  CHECK(tureen_pal_open_path("/System/Applications/Calculator.app") == TUREEN_INVALID_ARGUMENT);
+  CHECK(tureen_pal_open_path((g_tmp + "/missing.txt").c_str()) == TUREEN_INVALID_ARGUMENT);
+  CHECK(tureen_pal_open_path("relative.txt") == TUREEN_INVALID_ARGUMENT);
+  CHECK(tureen_pal_open_path("") == TUREEN_INVALID_ARGUMENT);
+  CHECK(tureen_pal_reveal_path((g_tmp + "/missing.txt").c_str()) == TUREEN_INVALID_ARGUMENT);
+  CHECK(tureen_pal_reveal_path("relative.txt") == TUREEN_INVALID_ARGUMENT);
+  CHECK(tureen_pal_reveal_path("") == TUREEN_INVALID_ARGUMENT);
 }
 
 TEST(tray) {
@@ -1200,6 +1263,15 @@ int main() {
     mcb.on_menu = [](void *, tureen_window *w, const char *id) { g_menu.emplace_back(w, id); };
     mcb.on_drop = [](void *, tureen_window *, const char *const *paths, size_t n) {
       g_drops.emplace_back(paths, paths + n);
+    };
+    mcb.on_drag_enter = [](void *, tureen_window *, const char *const *paths, size_t n, int has, int x, int y) {
+      record_drag("enter", paths, n, has, x, y);
+    };
+    mcb.on_drag_over = [](void *, tureen_window *, const char *const *paths, size_t n, int has, int x, int y) {
+      record_drag("over", paths, n, has, x, y);
+    };
+    mcb.on_drag_leave = [](void *, tureen_window *, const char *const *paths, size_t n, int has, int x, int y) {
+      record_drag("leave", paths, n, has, x, y);
     };
     mcb.on_tray_click = [](void *) { g_tray_clicks++; };
     tureen_pal_set_module_callbacks(&mcb);

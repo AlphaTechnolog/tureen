@@ -309,7 +309,7 @@ Highlights:
 | --- | --- |
 | `core` | `invoke` dispatches to `tureen-shim/commands.ts`; `plugin:*` commands reject; `convertFileSrc` is not implemented, use `loadFileSrc` |
 | `event` | `listen`, `once`, `emit`; `/` in names becomes `.` |
-| `window`, `webviewWindow` | Title, size, focus, close, destroy, onCloseRequested, fullscreen, info; `new Window(label, options)` passes the chrome fields; other controls warn once and do nothing |
+| `window`, `webviewWindow` | Title, size, focus, close, destroy, onCloseRequested, fullscreen, info, drag-drop phases; `new Window(label, options)` passes the chrome fields; other controls warn once and do nothing |
 | `path` | Directories, `join`, `resolve`, `BaseDirectory` |
 | `menu`, `tray` | Classes over `menu.setWindowMenu`, `menu.setItem`, `menu.setSubmenuItems`, `menu.popup` and `tray.set`; predefined items are native roles, and item/submenu mutations update the set menu |
 | `plugin-fs` | Calls with `baseDir`, file handles and `watch` over the fs module |
@@ -365,8 +365,8 @@ must use the renamed name. Events emitted or listened to in Rust are
 | http | partial | `http.fetch` with an URL scope; no streaming |
 | log | mapped | `log.write` |
 | notification | partial | `notification.show`; actions and channels are not implemented |
-| opener | partial | `shell.open` for URLs; paths and reveal are not implemented |
-| os | partial | `os.info`; hostname is not implemented |
+| opener | partial | `shell.open` for URLs and existing files/folders in `fs:read`, and `shell.reveal`; `openWith` is ignored because Tureen never launches a program |
+| os | partial | `os.info` and `os.accentColor`; hostname is not implemented |
 | process | partial | `app.exit`; relaunch is not implemented |
 | shell | partial | `process.run`/`spawn` with declared commands; no sidecars |
 | single-instance | partial | `modules.deeplink.singleInstance` forwards deep links (Linux) |
@@ -380,6 +380,17 @@ must use the renamed name. Events emitted or listened to in Rust are
 
 Tauri delivers file drops to the page without a permission. Tureen needs
 `dragdrop:receive`; without it the shim warns once and no drop arrives.
+`Window.onDragDropEvent` maps `enter`, `over`, `drop` and `leave` with
+`paths` and a physical `position`. Enter, over and leave never grant
+access; only a drop can add a session or persisted `fs:read` grant.
+
+Tauri apps and libraries detect the host through
+`window.__TAURI_INTERNALS__`. Under Tureen the page bridge defines a
+minimal object with the current window/webview labels, `transformCallback`
+and a rejecting `invoke`; `window.__TAURI__` stays undefined. A bundled
+`@tauri-apps/api` that calls the internals directly fails with
+`E_UNSUPPORTED` instead of a `TypeError`; app commands still go through
+the Tureen shim.
 
 ## Capabilities
 

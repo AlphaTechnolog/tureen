@@ -10,7 +10,7 @@
     "dialog:save": "Show the save-file dialog.",
     "dialog:message": "Show message and confirmation dialogs.",
     "dialog:grants": "List and revoke the paths this window was given through dialogs.",
-    "dragdrop:receive": "Receive the paths of files dropped on the window.",
+    "dragdrop:receive": "Receive file drag phases and the paths of files dropped on the window.",
     "event:emit": "Send events to other windows and to native listeners.",
     "fs:read": "Read files, list directories, stat and watch paths in scope.",
     "fs:write": "Create, write, rename, copy and remove files and directories in scope.",
@@ -18,12 +18,12 @@
     "log:write": "Write log records.",
     "menu:set": "Set or remove the menu bar of the calling window, show context menus and change menu items.",
     "notification:show": "Show notifications and read whether they are allowed.",
-    "os:read": "Read the platform, architecture, OS version and locale.",
+    "os:read": "Read the platform, architecture, OS version, locale and accent color.",
     "path:read": "Resolve well-known directories.",
     "process:run": "Run declared commands and wait for them.",
     "process:spawn": "Start declared commands, write to them and stop them.",
     "process:configure": "Set or clear a program override for a command that declares allowOverride.",
-    "shell:open": "Open URLs and files in scope with the default handler.",
+    "shell:open": "Open URLs and files in scope with the default handler, and reveal them in the file manager.",
     "store:read": "Read keys and values.",
     "store:write": "Set, delete and clear keys.",
     "tray:set": "Show, change and remove the app's tray icon.",
@@ -591,7 +591,7 @@
     {
       "op": "dragdrop.enable",
       "module": "dragdrop",
-      "summary": "Start sending dragdrop.drop events to the calling window.",
+      "summary": "Start sending dragdrop.enter, over, leave and drop events to the calling window.",
       "permission": "dragdrop:receive",
       "platforms": [
         "linux",
@@ -622,7 +622,7 @@
     {
       "op": "dragdrop.disable",
       "module": "dragdrop",
-      "summary": "Stop sending dragdrop.drop events to the calling window.",
+      "summary": "Stop sending drag and drop events to the calling window.",
       "permission": "dragdrop:receive",
       "platforms": [
         "linux",
@@ -1870,6 +1870,41 @@
       }
     },
     {
+      "op": "os.accentColor",
+      "module": "os",
+      "summary": "Return the system accent color as #RRGGBB, or null when the platform reports none. macOS reads the control accent color; Windows reads the current DWM accent value; Linux has no theme-independent source and returns null.",
+      "permission": "os:read",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "since": "0.6.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "accent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "#RRGGBB, or null when the platform reports no accent color.",
+            "format": "color"
+          }
+        },
+        "required": [
+          "accent"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "op": "path.appDataDir",
       "module": "path",
       "summary": "Per-app data directory: $XDG_DATA_HOME/<id> on Linux, %APPDATA%\\<id> on Windows, ~/Library/Application Support/<id> on macOS.",
@@ -2409,13 +2444,13 @@
     {
       "op": "shell.open",
       "module": "shell",
-      "summary": "Open a URL (http, https, mailto) or a file:// URL with the default handler. The URL must match the shell scope.",
+      "summary": "Open a URL (http, https, mailto), a file URL, or an existing file or folder. Exactly one of url and path is required. A URL must match the shell scope; a path is resolved and must be in the fs:read scope. Programs and application bundles are refused.",
       "permission": "shell:open",
       "scope": {
         "name": "shell",
         "kind": "url",
         "param": "url",
-        "required": true
+        "required": false
       },
       "platforms": [
         "linux",
@@ -2429,12 +2464,46 @@
         "properties": {
           "url": {
             "type": "string",
+            "description": "A URL to open with the default handler.",
             "format": "url",
             "maxLength": 8192
+          },
+          "path": {
+            "type": "string",
+            "description": "An existing absolute file or folder to open with the default handler. Mutually exclusive with url.",
+            "format": "tureen-path",
+            "maxLength": 4096
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    {
+      "op": "shell.reveal",
+      "module": "shell",
+      "summary": "Show an existing file or folder in the file manager. The resolved path must be in the fs:read scope. Linux opens the containing folder when the file manager implements no reveal interface.",
+      "permission": "shell:open",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "since": "0.6.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "format": "tureen-path",
+            "maxLength": 4096
           }
         },
         "required": [
-          "url"
+          "path"
         ],
         "additionalProperties": false
       },
@@ -3376,6 +3445,120 @@
       }
     },
     {
+      "event": "dragdrop.enter",
+      "module": "dragdrop",
+      "summary": "A file drag entered the window.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "paths": {
+            "type": "array",
+            "description": "Dragged paths inside the fs:read scope. Empty where the platform reports no paths before the drop.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "position": {
+            "type": "object",
+            "description": "Pointer position in physical pixels from the top-left corner of the page area, when the platform reports it.",
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "paths"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "event": "dragdrop.over",
+      "module": "dragdrop",
+      "summary": "A file drag moved over the window.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "paths": {
+            "type": "array",
+            "description": "Dragged paths inside the fs:read scope. Empty where the platform reports no paths before the drop.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "position": {
+            "type": "object",
+            "description": "Pointer position in physical pixels from the top-left corner of the page area, when the platform reports it.",
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "paths"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "event": "dragdrop.leave",
+      "module": "dragdrop",
+      "summary": "A file drag left the window without a drop.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "paths": {
+            "type": "array",
+            "description": "Empty: no paths are delivered for a drag that leaves.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "position": {
+            "type": "object",
+            "description": "The last known pointer position in physical pixels, when known.",
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "paths"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "event": "dragdrop.drop",
       "module": "dragdrop",
       "summary": "Files were dropped on the window.",
@@ -3391,6 +3574,23 @@
           "denied": {
             "type": "integer",
             "description": "Dropped paths outside the fs scope, not listed."
+          },
+          "position": {
+            "type": "object",
+            "description": "The last known pointer position in physical pixels, when known.",
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

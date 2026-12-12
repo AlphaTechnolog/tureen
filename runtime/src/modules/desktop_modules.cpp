@@ -337,6 +337,7 @@ struct Desktop {
   StdContext *ctx = nullptr;
   std::set<uint64_t> drop_windows;
   std::map<uint64_t, std::string> drop_grants;  // window -> none|session|persistent
+  std::map<uint64_t, std::pair<int, int>> drag_at;  // last known drag position
   std::map<uint64_t, uint64_t> notifications;  // notification id -> window id
   uint64_t tray_owner = 0;
   std::map<uint64_t, std::vector<MenuNode>> menus;  // window -> parsed menu bar
@@ -348,6 +349,32 @@ json::Value id_payload(const char *id) {
   json::Value p = json::Value::object();
   p.set("id", json::Value::string(id ? id : ""));
   return p;
+}
+
+// Drag phases and drops share one gate: the platform enabled drops for the
+// window and the window may receive dragdrop events.
+bool drag_allowed(Desktop *ds, uint64_t wid) {
+  return wid != 0 && ds->drop_windows.count(wid) != 0 &&
+         ds->rt->check_scope(wid, "dragdrop:receive", "dragdrop", "value", "").allowed;
+}
+
+// The paths of a drag the page may see: canonical and inside its fs:read
+// scope. Enter and over never add a grant; only a drop is consent.
+json::Value drag_paths(Desktop *ds, uint64_t wid, const char *const *paths, size_t count) {
+  json::Value list = json::Value::array();
+  for (size_t i = 0; i < count && i < 4096; i++) {
+    auto p = resolve_path(paths[i] ? paths[i] : "");
+    if (!p) continue;
+    if (ds->rt->check_scope(wid, "fs:read", "fs", "path", *p).allowed) list.push(json::Value::string(*p));
+  }
+  return list;
+}
+
+void put_position(const std::pair<int, int> &at, json::Value &payload) {
+  json::Value pos = json::Value::object();
+  pos.set("x", json::Value::number(at.first));
+  pos.set("y", json::Value::number(at.second));
+  payload.set("position", std::move(pos));
 }
 
 }  // namespace
@@ -387,8 +414,7 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
   cb.on_drop = [](void *c, tureen_window *w, const char *const *paths, size_t count) {
     auto *ds = static_cast<Desktop *>(c);
     uint64_t wid = ds->rt->window_id_of(w);
-    if (!wid || !ds->drop_windows.count(wid) ||
-        !ds->rt->check_scope(wid, "dragdrop:receive", "dragdrop", "value", "").allowed) return;
+    if (!drag_allowed(ds, wid)) return;
     std::string grant = ds->drop_grants.count(wid) ? ds->drop_grants[wid] : "none";
     auto add_grant = [&](const std::string &path, bool folder) {
       if (grant == "session") {
@@ -427,13 +453,52 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
     json::Value payload = json::Value::object();
     payload.set("paths", std::move(list));
     payload.set("denied", json::Value::number(denied));
+    auto at = ds->drag_at.find(wid);
+    if (at != ds->drag_at.end()) put_position(at->second, payload);
+    ds->drag_at.erase(wid);
     ds->rt->emit(wid, "dragdrop.drop", payload, true);
+  };
+  cb.on_drag_enter = [](void *c, tureen_window *w, const char *const *paths, size_t count, int has_position, int x,
+                        int y) {
+    auto *ds = static_cast<Desktop *>(c);
+    uint64_t wid = ds->rt->window_id_of(w);
+    if (!drag_allowed(ds, wid)) return;
+    if (has_position) ds->drag_at[wid] = {x, y};
+    json::Value payload = json::Value::object();
+    payload.set("paths", drag_paths(ds, wid, paths, count));
+    if (has_position) put_position({x, y}, payload);
+    ds->rt->emit(wid, "dragdrop.enter", payload, true);
+  };
+  cb.on_drag_over = [](void *c, tureen_window *w, const char *const *paths, size_t count, int has_position, int x,
+                       int y) {
+    auto *ds = static_cast<Desktop *>(c);
+    uint64_t wid = ds->rt->window_id_of(w);
+    if (!drag_allowed(ds, wid)) return;
+    if (has_position) ds->drag_at[wid] = {x, y};
+    json::Value payload = json::Value::object();
+    payload.set("paths", drag_paths(ds, wid, paths, count));
+    if (has_position) put_position({x, y}, payload);
+    ds->rt->emit(wid, "dragdrop.over", payload, true);
+  };
+  cb.on_drag_leave = [](void *c, tureen_window *w, const char *const *paths, size_t count, int has_position, int x,
+                        int y) {
+    auto *ds = static_cast<Desktop *>(c);
+    uint64_t wid = ds->rt->window_id_of(w);
+    if (!drag_allowed(ds, wid)) return;
+    json::Value payload = json::Value::object();
+    payload.set("paths", drag_paths(ds, wid, paths, count));
+    // Leave carries the last known position when the platform reports none.
+    if (has_position) put_position({x, y}, payload);
+    else if (ds->drag_at.count(wid)) put_position(ds->drag_at[wid], payload);
+    ds->drag_at.erase(wid);
+    ds->rt->emit(wid, "dragdrop.leave", payload, true);
   };
   tureen_pal_set_module_callbacks(&cb);
   rt.on_window_closed([d](uint64_t wid) {
     d->menus.erase(wid);
     d->drop_windows.erase(wid);
     d->drop_grants.erase(wid);
+    d->drag_at.erase(wid);
     for (auto it = d->notifications.begin(); it != d->notifications.end();)
       it = it->second == wid ? d->notifications.erase(it) : std::next(it);
     if (d->tray_owner == wid) {
@@ -626,16 +691,39 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
   });
 
   // ---- shell ----
-  rt.register_op("shell.open", {}, [](Request &r) {
-    const std::string &url = r.args.get("url")->text();
+  // Opens a document or folder that already exists and is in the fs:read
+  // scope. Symlinks are resolved first. Programs and application bundles are
+  // refused by the PAL, which also never passes the path through a shell.
+  auto open_existing_path = [&rt](Request &r, const std::string &path, bool reveal) {
+    auto resolved = resolve_path(path);
+    if (!resolved)
+      return r.responder.respond(Result::error(code::kInvalidArgument, "path: expected an absolute path"));
+    std::error_code ec;
+    auto st = std::filesystem::status(std::filesystem::u8path(*resolved), ec);
+    if (ec || !(std::filesystem::is_regular_file(st) || std::filesystem::is_directory(st)))
+      return r.responder.respond(Result::error(code::kNotFound, "path: expected an existing file or folder"));
+    if (!allow_path(rt, r, "fs:read", *resolved)) return;
+    tureen_status s = reveal ? tureen_pal_reveal_path(resolved->c_str()) : tureen_pal_open_path(resolved->c_str());
+    r.responder.respond(s == TUREEN_OK ? Result::ok() : failed(s, reveal ? "revealing the path" : "opening the path"));
+  };
+  rt.register_op("shell.open", {}, [open_existing_path](Request &r) {
+    const json::Value *url = r.args.get("url");
+    const json::Value *path = r.args.get("path");
+    if ((url != nullptr) == (path != nullptr))
+      return r.responder.respond(Result::error(code::kInvalidArgument, "pass exactly one of url and path"));
+    if (path) return open_existing_path(r, path->text(), false);
+    const std::string &text = url->text();
     static const char *kSchemes[] = {"http://", "https://", "mailto:", "file://"};
     bool ok = false;
-    for (const char *s : kSchemes) ok = ok || url.rfind(s, 0) == 0;
-    if (!ok || !scoped_url(url))
+    for (const char *s : kSchemes) ok = ok || text.rfind(s, 0) == 0;
+    if (!ok || !scoped_url(text))
       return r.responder.respond(
           Result::error(code::kInvalidArgument, "url: only http, https, mailto and file URLs are opened"));
-    tureen_status s = tureen_pal_open_uri(url.c_str());
+    tureen_status s = tureen_pal_open_uri(text.c_str());
     r.responder.respond(s == TUREEN_OK ? Result::ok() : failed(s, "opening the URL"));
+  });
+  rt.register_op("shell.reveal", {}, [open_existing_path](Request &r) {
+    open_existing_path(r, r.args.get("path")->text(), true);
   });
 
   // ---- notification ----
@@ -790,11 +878,13 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
     if (s != TUREEN_OK) return r.responder.respond(failed(s, "file drops"));
     if (on) {
       d->drop_windows.insert(r.window_id);
+      d->drag_at.erase(r.window_id);
       std::string grant = str_arg(r, "grant", "none");
       d->drop_grants[r.window_id] = grant == "session" || grant == "persistent" ? grant : "none";
     } else {
       d->drop_windows.erase(r.window_id);
       d->drop_grants.erase(r.window_id);
+      d->drag_at.erase(r.window_id);
     }
     r.responder.respond(Result::ok());
   };

@@ -2,17 +2,20 @@
 //  - dialogs:       IFileOpenDialog / IFileSaveDialog, MessageBoxW
 //  - clipboard:     CF_UNICODETEXT, "HTML Format" (CF_HTML) and "PNG"
 //  - shell:         ShellExecuteExW; local file URLs only, never executable types
+//  - appearance:    the current DWM accent value (the value UISettings reports)
 //  - notifications: a Shell_NotifyIconW balloon (Windows 10 and 11 show it as
 //                   a toast); no AppUserModelID or Start menu shortcut needed
 //  - menus:         Win32 menu bar and TrackPopupMenuEx; shortcuts come from
 //                   AcceleratorKeyPressed while the WebView has the focus
 //  - drops:         files dropped on the page reach the host as File objects
-//                   (postMessageWithAdditionalObjects) and their paths
+//                   (postMessageWithAdditionalObjects) and their paths; drag
+//                   phases arrive as messages from the DOM, not IDropTarget
 //  - tray:          Shell_NotifyIconW; the PNG icon via CreateIconFromResourceEx
 //  - http:          WinHTTP on a worker thread, no automatic redirects,
 //                   no cookies, no automatic authentication
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <shlwapi.h>
 #include <shobjidl.h>
 #include <windowsx.h>
@@ -706,16 +709,40 @@ const wchar_t kTureenDropMessage[] = L"tureen-drop";
 // Files dropped on the page: the paths travel as File objects. The page can
 // also send File objects the user picked in an <input type=file>; they are
 // files the user chose too, and the core filters every path by fs:read.
+// Drag phases reach the host through the same channel with a position only:
+// the DOM hides file names until the drop.
 const wchar_t kTureenDropScript[] = LR"js((() => {
   "use strict";
   const wv = window.chrome && window.chrome.webview;
   if (!wv || typeof wv.postMessageWithAdditionalObjects !== "function" || window !== window.top) return;
   const post = wv.postMessageWithAdditionalObjects.bind(wv);
+  const send = (text) => {
+    const result = wv.postMessage(text);
+    if (result && typeof result.catch === "function") result.catch(() => {});
+  };
   const files = (e) => e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types, "Files") >= 0;
-  window.addEventListener("dragover", (e) => { if (files(e)) e.preventDefault(); });
+  const phase = (name, e) =>
+    send("tureen-drag:" + name + ":" + Math.round(e.clientX * devicePixelRatio) + ":" +
+         Math.round(e.clientY * devicePixelRatio));
+  let depth = 0;
+  window.addEventListener("dragenter", (e) => {
+    if (!files(e)) return;
+    e.preventDefault();
+    if (depth++ === 0) phase("enter", e);
+  });
+  window.addEventListener("dragover", (e) => {
+    if (!files(e)) return;
+    e.preventDefault();
+    phase("over", e);
+  });
+  window.addEventListener("dragleave", (e) => {
+    if (!files(e) || depth === 0) return;
+    if (--depth === 0) phase("leave", e);
+  });
   window.addEventListener("drop", (e) => {
     if (!files(e)) return;
     e.preventDefault();
+    depth = 0;
     if (e.dataTransfer.files.length) post("tureen-drop", e.dataTransfer.files);
   });
 })();)js";
@@ -809,6 +836,26 @@ void tureen_win_drop(tureen_window *w, ICoreWebView2WebMessageReceivedEventArgs 
   std::vector<const char *> ptrs;
   for (const auto &s : paths) ptrs.push_back(s.c_str());
   if (!ptrs.empty()) g_mcb.on_drop(g_mcb.ctx, w, ptrs.data(), ptrs.size());
+}
+
+// "tureen-drag:<phase>:<x>:<y>" from kTureenDropScript. The DOM reports no
+// file names before the drop, so the phases carry a position only.
+void tureen_win_drag(tureen_window *w, const std::string &message) {
+  if (!w->drop_enabled) return;
+  size_t a = message.find(':'), b = message.find(':', a + 1), c = message.find(':', b + 1);
+  if (a == std::string::npos || b == std::string::npos || c == std::string::npos) return;
+  std::string name = message.substr(a + 1, b - a - 1);
+  char *end = nullptr;
+  long x = std::strtol(message.c_str() + b + 1, &end, 10);
+  if (!end || *end != ':') return;
+  long y = std::strtol(end + 1, &end, 10);
+  if (!end || *end != '\0') return;
+  if (x < -100000 || x > 100000 || y < -100000 || y > 100000) return;
+  auto cb = name == "enter" ? g_mcb.on_drag_enter : name == "over" ? g_mcb.on_drag_over
+            : name == "leave" ? g_mcb.on_drag_leave
+                              : nullptr;
+  if (!cb) return;
+  cb(g_mcb.ctx, w, nullptr, 0, 1, static_cast<int>(x), static_cast<int>(y));
 }
 
 extern "C" {
@@ -1042,6 +1089,50 @@ tureen_status tureen_pal_open_uri(const char *uri) {
   sei.lpFile = target.c_str();
   sei.nShow = SW_SHOWNORMAL;
   return ShellExecuteExW(&sei) ? TUREEN_OK : TUREEN_ERROR;
+}
+
+tureen_status tureen_pal_open_path(const char *path) {
+  if (!path || !*path) return TUREEN_INVALID_ARGUMENT;
+  std::wstring target = widen(path);
+  if (PathIsUNCW(target.c_str()) || PathIsRelativeW(target.c_str())) return TUREEN_INVALID_ARGUMENT;
+  DWORD attrs = GetFileAttributesW(target.c_str());
+  if (attrs == INVALID_FILE_ATTRIBUTES) return TUREEN_ERROR;
+  // Same rule as a file URL through shell.open: documents and folders only.
+  if (!(attrs & FILE_ATTRIBUTE_DIRECTORY) && executable_type(target.c_str())) return TUREEN_INVALID_ARGUMENT;
+  SHELLEXECUTEINFOW sei{};
+  sei.cbSize = sizeof sei;
+  sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+  sei.lpVerb = L"open";
+  sei.lpFile = target.c_str();
+  sei.nShow = SW_SHOWNORMAL;
+  return ShellExecuteExW(&sei) ? TUREEN_OK : TUREEN_ERROR;
+}
+
+tureen_status tureen_pal_reveal_path(const char *path) {
+  if (!path || !*path) return TUREEN_INVALID_ARGUMENT;
+  std::wstring target = widen(path);
+  if (PathIsUNCW(target.c_str()) || PathIsRelativeW(target.c_str())) return TUREEN_INVALID_ARGUMENT;
+  if (GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES) return TUREEN_ERROR;
+  PIDLIST_ABSOLUTE pidl = nullptr;
+  SFGAOF attrs = 0;
+  if (FAILED(SHParseDisplayName(target.c_str(), nullptr, &pidl, 0, &attrs)) || !pidl) return TUREEN_ERROR;
+  HRESULT hr = SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
+  CoTaskMemFree(pidl);
+  return SUCCEEDED(hr) ? TUREEN_OK : TUREEN_ERROR;
+}
+
+tureen_status tureen_pal_accent_color(char *out, size_t len) {
+  if (!out || len < 8) return TUREEN_INVALID_ARGUMENT;
+  // UISettings reports the same value. This build has no C++/WinRT (the
+  // mingw toolchain), so read the DWM accent value it mirrors: 0xAABBGGRR.
+  DWORD value = 0, size = sizeof value, type = 0;
+  if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", L"AccentColor", RRF_RT_REG_DWORD, &type,
+                   &value, &size) != ERROR_SUCCESS)
+    return TUREEN_UNSUPPORTED;
+  int r = static_cast<int>(value & 0xFF), g = static_cast<int>((value >> 8) & 0xFF),
+      b = static_cast<int>((value >> 16) & 0xFF);
+  std::snprintf(out, len, "#%02X%02X%02X", r, g, b);
+  return TUREEN_OK;
 }
 
 // ---- notifications ----

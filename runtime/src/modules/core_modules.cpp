@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "ops.h"
+#include "tureen/pal_modules.h"
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -240,8 +241,9 @@ void register_core_modules(Runtime &rt, const AppInfo &app, const AppDirs &dirs)
   // ---- event ----
   rt.register_op("event.emit", {}, [&rt](Request &r) {
     const std::string &name = r.args.get("name")->text();
-    for (const char *native : {"deeplink.open", "dragdrop.drop", "fs.change", "process.output", "process.exit",
-                               "menu.click", "notification.click", "tray.click", "tray.menu", "window.close-requested"}) {
+    for (const char *native : {"deeplink.open", "dragdrop.enter", "dragdrop.over", "dragdrop.leave", "dragdrop.drop",
+                               "fs.change", "process.output", "process.exit", "menu.click", "notification.click",
+                               "tray.click", "tray.menu", "window.close-requested"}) {
       if (name == native) return r.responder.respond(Result::error(code::kPermissionDenied, "native event"));
     }
     const json::Value *p = r.args.get("payload");
@@ -293,6 +295,13 @@ void register_core_modules(Runtime &rt, const AppInfo &app, const AppDirs &dirs)
     const ops::OpSpec *s = ops::find(r.args.get("op")->text());
     bool yes = s && (s->platforms & ops::current_platform()) != 0;
     r.responder.respond(Result::ok(json::Value::boolean(yes)));
+  });
+  rt.register_op("os.accentColor", {}, [](Request &r) {
+    char hex[8] = {};
+    tureen_status s = tureen_pal_accent_color(hex, sizeof hex);
+    json::Value o = json::Value::object();
+    o.set("accent", s == TUREEN_OK ? json::Value::string(hex) : json::Value());
+    r.responder.respond(Result::ok(std::move(o)));
   });
 }
 

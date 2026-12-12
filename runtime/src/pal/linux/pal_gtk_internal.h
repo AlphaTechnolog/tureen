@@ -20,6 +20,7 @@ struct tureen_window {
   // Pending dialogs and popups: called with closing = true when the window goes.
   std::set<std::function<void()> *> pending;
   bool drop_enabled = false;
+  bool drag_inside = false;  // a file drag is over the view (Linux reports no enter signal)
   // Size asked with set_size and not yet confirmed by a configure event:
   // gtk_window_resize is asynchronous, so get_size reports it meanwhile.
   int want_w = 0, want_h = 0;
@@ -38,6 +39,8 @@ void tureen_gtk_window_destroyed(tureen_window *w);
 int tureen_gtk_request_quit(void);
 void tureen_gtk_drag_data_received(GtkWidget *view, GdkDragContext *ctx, gint x, gint y, GtkSelectionData *data,
                                    guint info, guint time, gpointer w);
+gboolean tureen_gtk_drag_motion(GtkWidget *view, GdkDragContext *ctx, gint x, gint y, guint time, gpointer w);
+void tureen_gtk_drag_leave(GtkWidget *view, GdkDragContext *ctx, guint time, gpointer w);
 
 // pal_gtk_memory.cpp
 void tureen_gtk_configure_view(WebKitSettings *s);

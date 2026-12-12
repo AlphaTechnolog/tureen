@@ -104,6 +104,16 @@ size_t menu_size(tureen_window *w);         // top-level items, 0: none
 void click_menu(tureen_window *w, const std::string &id);  // w null: tray
 bool drop_enabled(tureen_window *w);
 void drop(tureen_window *w, const std::vector<std::string> &paths);
+// Drag phases. A position is passed only when `valid` is set.
+struct DragPosition {
+  bool valid = false;
+  int x = 0, y = 0;
+};
+void drag_enter(tureen_window *w, const std::vector<std::string> &paths, DragPosition at = {});
+void drag_over(tureen_window *w, const std::vector<std::string> &paths, DragPosition at = {});
+void drag_leave(tureen_window *w, DragPosition at = {});
+// System accent color: null (unsupported) by default.
+void set_accent(std::optional<std::string> accent);
 bool tray_visible();
 std::string tray_tooltip();
 void click_tray();

@@ -81,8 +81,8 @@ runtime features must be usable by any app.
 | P5a | Window chrome and state restore | P4b | done |
 | P5b | Custom-titlebar `startDragging` | P5a | done |
 | P6a | Menu roles, item and submenu updates, event routing | P5b | done |
-| P6b | Drag events, accent, open/reveal, Tauri detection | P6a | next |
-| P7 | macOS distribution and migration mappings | P3b, P6b | pending |
+| P6b | Drag events, accent, open/reveal, Tauri detection | P6a | done |
+| P7 | macOS distribution and migration mappings | P3b, P6b | next |
 | P8 | Integration, regeneration, docs checks, review | all | pending |
 
 P2 and P3a can run in parallel: their primary files do not overlap. P2b

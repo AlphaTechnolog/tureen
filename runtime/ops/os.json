@@ -3,7 +3,7 @@
   "summary": "Information about the operating system and the features the runtime supports on it.",
   "tier": "core",
   "permissions": {
-    "os:read": "Read the platform, architecture, OS version and locale."
+    "os:read": "Read the platform, architecture, OS version, locale and accent color."
   },
   "ops": [
     {
@@ -37,6 +37,27 @@
       "permission": "os:read",
       "platforms": ["linux", "windows", "macos", "android"],
       "since": "0.3.0",
+      "stability": "experimental"
+    },
+    {
+      "op": "os.accentColor",
+      "summary": "Return the system accent color as #RRGGBB, or null when the platform reports none. macOS reads the control accent color; Windows reads the current DWM accent value; Linux has no theme-independent source and returns null.",
+      "params": { "type": "object", "properties": {} },
+      "result": {
+        "type": "object",
+        "properties": {
+          "accent": {
+            "type": "string",
+            "format": "color",
+            "nullable": true,
+            "description": "#RRGGBB, or null when the platform reports no accent color."
+          }
+        },
+        "required": ["accent"]
+      },
+      "permission": "os:read",
+      "platforms": ["linux", "windows", "macos"],
+      "since": "0.6.0",
       "stability": "experimental"
     }
   ]

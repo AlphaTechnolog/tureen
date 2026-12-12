@@ -3,7 +3,7 @@
 // @map Channel partial - Local object with onmessage; a native operation cannot write to it, use events.
 // @map isTauri mapped - Returns true inside a Tureen window.
 // @map convertFileSrc mapped - Returns assetUrl(path), which the runtime serves from tureen://app/__tureen/file (or https://tureen.localhost on Windows, or the loopback dev asset origin in `tureen dev`) with Range support.
-// @map transformCallback not-implemented - Internal Tauri IPC helper with no equivalent.
+// @map transformCallback mapped - Delegates to window.__TAURI_INTERNALS__.transformCallback; the bridge stores the callback but only events delivered through Tureen's listen() invoke it.
 // @map addPluginListener not-implemented - Mobile plugin events are not implemented.
 // @map Resource partial - Local class; close() only forgets the id.
 // @map PluginListener partial - Local class; unregister() does nothing.
@@ -97,7 +97,13 @@ export async function loadFileSrc(filePath: string, type = ""): Promise<string> 
   return URL.createObjectURL(new Blob([bytes as BlobPart], type ? { type } : {}));
 }
 
-export function transformCallback(): number {
+export function transformCallback<T = unknown>(callback?: (response: T) => void, once?: boolean): number {
+  const internals = (
+    globalThis as {
+      __TAURI_INTERNALS__?: { transformCallback?: (callback?: (response: T) => void, once?: boolean) => number };
+    }
+  ).__TAURI_INTERNALS__;
+  if (internals?.transformCallback) return internals.transformCallback(callback, once);
   throw unsupported("transformCallback", "internal Tauri IPC helper");
 }
 

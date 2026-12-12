@@ -98,7 +98,7 @@ struct Fixture {
         "id": "all", "windows": ["*"],
         "permissions": ["fs:*", "dialog:*", "clipboard:*", "shell:open", "notification:show", "menu:set",
                         "dragdrop:receive", "tray:set", "store:*", "log:write", "process:*", "http:fetch",
-                        "deeplink:read", "updater:*", "event:emit"],
+                        "deeplink:read", "updater:*", "event:emit", "os:read"],
         "scopes": {
           "fs": {"allow": [)" + quote(root + "/**") + "," + quote(root) + R"(]},
           "shell": {"allow": ["https://*", "https://**"]},
@@ -1104,6 +1104,122 @@ TEST(drop_grants_persist_across_restart) {
   }
 }
 
+TEST(drag_phases_and_positions) {
+  LINUX_MODULES_ONLY();
+  Fixture f;
+  std::string inside = f.root + "/inside.txt";
+  std::string outside = f.outside + "/outside.txt";
+  write_file(inside, "inside");
+  write_file(outside, "outside");
+  auto drag_events = [&] {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const auto &e : fake::evaluated(f.w)) {
+      size_t n = e.find("\"name\":\"dragdrop.");
+      if (n == std::string::npos) continue;
+      size_t a = n + 8;  // just past `"name":"`
+      size_t b = e.find('"', a);
+      out.emplace_back(e.substr(a, b - a), e);
+    }
+    return out;
+  };
+  fake::drag_enter(f.w, {inside}, {true, 1, 1});
+  CHECK(drag_events().empty());  // drops are not enabled yet
+
+  CHECK(f.ok(f.call("dragdrop.enable")));
+  fake::drag_enter(f.w, {inside, outside}, {true, 4, 5});
+  fake::drag_over(f.w, {}, {true, 6, 7});
+  fake::drag_leave(f.w);
+  auto events = drag_events();
+  CHECK(events.size() == 3);
+  CHECK(events[0].first == "dragdrop.enter" && events[1].first == "dragdrop.over" &&
+        events[2].first == "dragdrop.leave");
+  // Enter and over name only paths inside fs:read; no grant is added.
+  CHECK(contains(events[0].second, quote(inside)));
+  CHECK(!contains(events[0].second, quote(outside)));
+  CHECK(contains(events[0].second, R"("position":{"x":4,"y":5})"));
+  CHECK(contains(events[1].second, R"("paths":[])"));
+  CHECK(contains(events[1].second, R"("position":{"x":6,"y":7})"));
+  // Leave reports the last known position when the platform reports none.
+  CHECK(contains(events[2].second, R"("position":{"x":6,"y":7})"));
+  CHECK(contains(f.call("dialog.listGrants"), R"("value":[])"));  // enter and over never grant
+
+  // The drop keeps the P4a grant behavior and the paths rule, and carries the
+  // last over position.
+  CHECK(f.ok(f.call("dragdrop.enable")));  // grant none
+  fake::drag_enter(f.w, {inside}, {true, 1, 2});
+  fake::drag_over(f.w, {}, {true, 9, 10});
+  fake::drop(f.w, {inside, outside});
+  fake::drain_once(1);
+  events = drag_events();
+  CHECK(events.size() == 6);
+  CHECK(events[3].first == "dragdrop.enter" && events[4].first == "dragdrop.over" && events[5].first == "dragdrop.drop");
+  CHECK(contains(events[5].second, quote(inside)));
+  CHECK(!contains(events[5].second, quote(outside)));
+  CHECK(contains(events[5].second, R"("denied":1)"));
+  CHECK(contains(events[5].second, R"("position":{"x":9,"y":10})"));
+
+  // A session grant from a folder drop is usable right after the event.
+  CHECK(f.ok(f.call("dragdrop.enable", R"({"grant":"session"})")));
+  std::string dropped = f.outside + "/granted.txt";
+  write_file(dropped, "granted");
+  fake::drag_over(f.w, {}, {true, 11, 12});
+  fake::drop(f.w, {f.outside});
+  CHECK(contains(f.call("fs.readTextFile", R"({"path":)" + quote(dropped) + "}"), R"("value":"granted")"));
+
+  CHECK(f.ok(f.call("dragdrop.disable")));
+  size_t before = drag_events().size();
+  fake::drag_enter(f.w, {inside}, {true, 1, 1});
+  CHECK(drag_events().size() == before);  // disabled: no phases
+
+  CHECK(f.ok(f.call("dragdrop.enable")));
+  auto policy = f.rt->policy();
+  policy.capabilities.front().deny.push_back("dragdrop:receive");
+  f.rt->set_policy(std::move(policy));
+  fake::drag_enter(f.w, {inside}, {true, 1, 1});
+  CHECK(drag_events().size() == before);  // denied: no phases
+}
+
+TEST(os_accent_color) {
+  LINUX_MODULES_ONLY();
+  Fixture f;
+  CHECK(contains(f.call("os.accentColor"), R"("accent":null)"));
+  fake::set_accent(std::string("#0A5BD3"));
+  CHECK(contains(f.call("os.accentColor"), R"("accent":"#0A5BD3")"));
+  fake::set_accent(std::nullopt);
+  CHECK(contains(f.call("os.accentColor"), R"("accent":null)"));
+}
+
+TEST(shell_paths_and_reveal) {
+  LINUX_MODULES_ONLY();
+  Fixture f;
+  std::string file = f.root + "/doc.txt";
+  std::string folder = f.root + "/folder";
+  std::string outside = f.outside + "/doc.txt";
+  write_file(file, "doc");
+  write_file(outside, "doc");
+  fsys::create_directories(folder);
+
+  CHECK(f.ok(f.call("shell.open", R"({"path":)" + quote(file) + "}")));
+  CHECK(f.ok(f.call("shell.open", R"({"path":)" + quote(folder) + "}")));
+  auto opened = fake::opened_uris();
+  CHECK(opened.size() == 2 && opened[0] == file && opened[1] == folder);
+
+  CHECK(contains(f.call("shell.open", R"({"path":)" + quote(outside) + "}"), "E_PERMISSION_DENIED"));
+  CHECK(contains(f.call("shell.open", R"({"path":"relative.txt"})"), "E_INVALID_ARGUMENT"));
+  CHECK(contains(f.call("shell.open", R"({"path":)" + quote(f.root + "/missing.txt") + "}"), "E_NOT_FOUND"));
+  CHECK(contains(f.call("shell.open", R"({"url":"https://example.org/page","path":)" + quote(file) + "}"),
+                 "E_INVALID_ARGUMENT"));
+  CHECK(contains(f.call("shell.open"), "E_INVALID_ARGUMENT"));
+  CHECK(fake::opened_uris().size() == 2);  // only the two allowed paths reached the PAL
+
+  CHECK(f.ok(f.call("shell.reveal", R"({"path":)" + quote(file) + "}")));
+  CHECK(fake::opened_uris().size() == 3 && fake::opened_uris().back() == "reveal:" + file);
+  CHECK(contains(f.call("shell.reveal", R"({"path":)" + quote(outside) + "}"), "E_PERMISSION_DENIED"));
+  CHECK(contains(f.call("shell.reveal", R"({"path":)" + quote(f.root + "/missing.txt") + "}"), "E_NOT_FOUND"));
+  CHECK(contains(f.call("shell.reveal", R"({"path":"relative.txt"})"), "E_INVALID_ARGUMENT"));
+  CHECK(fake::opened_uris().size() == 3);
+}
+
 TEST(tray_decode_budget) {
   std::string header("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16);
   header.resize(33);
@@ -1822,6 +1938,9 @@ TEST(native_event_provenance) {
   Fixture f;
   CHECK(f.ok(f.call("event.emit", R"({"name":"app:ready"})")));
   CHECK(contains(f.call("event.emit", R"({"name":"deeplink.open"})"), "E_PERMISSION_DENIED"));
+  CHECK(contains(f.call("event.emit", R"({"name":"dragdrop.enter"})"), "E_PERMISSION_DENIED"));
+  CHECK(contains(f.call("event.emit", R"({"name":"dragdrop.over"})"), "E_PERMISSION_DENIED"));
+  CHECK(contains(f.call("event.emit", R"({"name":"dragdrop.leave"})"), "E_PERMISSION_DENIED"));
   CHECK(contains(f.call("event.emit", R"({"name":"window.close-requested"})"), "E_PERMISSION_DENIED"));
   CHECK(!f.events_contain("deeplink.open"));
   CHECK(f.ok(f.call("dragdrop.enable")));

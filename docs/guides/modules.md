@@ -107,7 +107,11 @@ const png = await clipboard.readImage(); // PNG bytes
 
 ## shell
 
-Permission `shell:open`; scope `shell` (URLs).
+Permission `shell:open`; scope `shell` (URLs). `shell.open` takes exactly
+one of `url` or `path`. A `path` must exist, be absolute, resolve to a
+regular file or folder, and pass `fs:read`; programs and application
+bundles are refused. `shell.reveal` shows an existing path in the file
+manager under the same checks.
 
 ```jsonc
 "scopes": { "shell": { "allow": ["https://example.org/**"] } }
@@ -117,6 +121,19 @@ Permission `shell:open`; scope `shell` (URLs).
 import { shell } from "@tureen/api";
 
 await shell.open({ url: "https://example.org/help" });
+await shell.open({ path: "/data/notes/readme.pdf" });
+await shell.reveal({ path: "/data/exports/clip.mp4" });
+```
+
+## os
+
+Permission `os:read`.
+
+```ts
+import { os } from "@tureen/api";
+
+const info = await os.info();
+const { accent } = await os.accentColor(); // "#RRGGBB" when the platform reports one; null on Linux
 ```
 
 ## notification
@@ -149,17 +166,24 @@ const choice = await menu.popup({ items: [{ id: "copy", label: "Copy" }] }); // 
 
 ## dragdrop
 
-Permission `dragdrop:receive`. Dropped paths outside what `fs:read` allows
-are withheld and counted in `denied`. `grant: "session"` or `"persistent"`
+Permission `dragdrop:receive`. A file drag emits `dragdrop.enter`, zero or
+more `dragdrop.over`, and then `dragdrop.drop` or `dragdrop.leave`. Each
+payload has `paths` and, when the platform reports it, `position`
+(`{x, y}` physical pixels from the page's top-left corner). Enter, over
+and leave never add a grant. Dropped paths outside what `fs:read` allows
+are withheld and counted in `denied`; `grant: "session"` or `"persistent"`
 turns a delivered drop into a user grant before `dragdrop.drop` is sent;
 deny rules, a missing `fs:read` permission and reserved paths are never
-granted.
+granted. GTK and Windows report no paths before the drop.
 
 ```ts
 import { dragdrop } from "@tureen/api";
 
 await dragdrop.enable({ grant: "session" });
-dragdrop.onDrop((e) => console.log(e.paths, e.denied));
+dragdrop.onEnter((e) => console.log("enter", e.position));
+dragdrop.onOver((e) => console.log("over", e.position));
+dragdrop.onLeave((e) => console.log("leave", e.position));
+dragdrop.onDrop((e) => console.log(e.paths, e.denied, e.position));
 ```
 
 ## tray

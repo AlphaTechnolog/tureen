@@ -1624,7 +1624,9 @@ std::optional<uint64_t> Runtime::open_window(const WindowOptions &o, tureen_stat
   d.width = width;
   d.height = height;
   d.url = o.url.c_str();
-  std::string init = "((adaptInvoke)=>{\n" + impl_->bridge + "\n})(" + impl_->invoke_adapter + ");\n" + impl_->init_extra;
+  std::string init = "globalThis.__tureen_label=" + json::write(json::Value::string(label)) +
+                     ";\n((adaptInvoke)=>{\n" + impl_->bridge + "\n})(" + impl_->invoke_adapter + ");\n" +
+                     impl_->init_extra;
   d.init_js = init.data();
   d.init_js_len = init.size();
   d.devtools = o.devtools ? 1 : 0;

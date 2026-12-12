@@ -253,6 +253,11 @@ void add_channel_handlers(tureen_window *w) {
               if (origin == "tureen://app" || origin == origin_of(to_app_url(w->url))) tureen_win_drop(w, a);
               return S_OK;
             }
+            if (text.rfind("tureen-drag:", 0) == 0) {
+              // Same-origin check as drops; the phases grant nothing.
+              if (origin == "tureen://app" || origin == origin_of(to_app_url(w->url))) tureen_win_drag(w, text);
+              return S_OK;
+            }
             size_t colon = text.find(':');
             if (colon == std::string::npos || colon == 0 || colon > 16) return S_OK;
             auto *r = new tureen_reply{w, text.substr(0, colon)};

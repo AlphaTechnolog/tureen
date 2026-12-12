@@ -1,16 +1,20 @@
 // macOS PAL for the standard modules (include/tureen/pal_modules.h):
 //  - dialogs:       NSOpenPanel, NSSavePanel and NSAlert as window sheets
 //  - clipboard:     NSPasteboard (text, HTML, PNG; TIFF images are converted to PNG)
-//  - shell:         NSWorkspace openURL; file URLs never start programs
+//  - shell:         NSWorkspace openURL and activateFileViewerSelectingURLs;
+//                   file URLs and paths never start programs
+//  - appearance:    NSColor.controlAccentColor converted to sRGB
 //  - notifications: UNUserNotificationCenter, only in a bundled .app; unavailable otherwise
 //  - menus:         one NSMenu per window, installed as the main menu while the window is key
-//  - drops:         dragging overrides on the WebView (file URLs)
+//  - drops:         dragging overrides on the WebView (enter, over, leave, drop)
 //  - tray:          NSStatusItem
 //  - http:          NSURLSession (ephemeral: no cookies, cache or stored credentials), no automatic redirects
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <UserNotifications/UserNotifications.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -81,6 +85,17 @@ std::string file_path(NSURL *url) {
   NSURL *u = url.filePathURL;  // file reference URLs (file:///.file/id=...)
   const char *p = u.path.fileSystemRepresentation;
   return p ? std::string(p) : std::string();
+}
+
+// Physical pixels from the page area's top-left corner. NSDraggingInfo
+// reports the pointer in the window's base (bottom-left) coordinate system.
+void drag_point(NSView *view, NSPoint location, int *has_position, int *x, int *y) {
+  NSPoint p = [view convertPoint:location fromView:nil];
+  NSPoint b = [view convertPointToBacking:p];
+  NSRect bounds = [view convertRectToBacking:view.bounds];
+  *x = static_cast<int>(std::lround(b.x));
+  *y = static_cast<int>(std::lround(NSMaxY(bounds) - b.y));
+  *has_position = 1;
 }
 
 }  // namespace
@@ -666,22 +681,50 @@ void tureen_cocoa_window_key(tureen_window *w) { install_menu(w); }
 @implementation TureenWebView
 - (NSArray<NSURL *> *)tureenDroppedFiles:(id<NSDraggingInfo>)info {
   tureen_window *w = self.tureenWindow;
-  if (!tureen_cocoa_known(w) || !w->drop_enabled || !g_mcb.on_drop) return nil;
+  if (!tureen_cocoa_known(w) || !w->drop_enabled ||
+      (!g_mcb.on_drop && !g_mcb.on_drag_enter && !g_mcb.on_drag_over && !g_mcb.on_drag_leave))
+    return nil;
   NSArray<NSURL *> *urls = [info.draggingPasteboard readObjectsForClasses:@[ NSURL.class ]
                                                                   options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
   return urls.count ? urls : nil;
 }
+// phase: 0 enter, 1 over, 2 leave. Leave has no paths.
+- (void)tureenDragPhase:(int)phase info:(id<NSDraggingInfo>)info urls:(NSArray<NSURL *> *)urls {
+  void (*cb)(void *, tureen_window *, const char *const *, size_t, int, int, int) =
+      phase == 0 ? g_mcb.on_drag_enter : phase == 1 ? g_mcb.on_drag_over : g_mcb.on_drag_leave;
+  if (!cb) return;
+  std::vector<std::string> paths;
+  for (NSURL *u in urls) {
+    if (paths.size() >= 4096) break;
+    std::string p = file_path(u);
+    if (!p.empty()) paths.push_back(p);
+  }
+  std::vector<const char *> ptrs;
+  for (const auto &s : paths) ptrs.push_back(s.c_str());
+  int has_position = 0, x = 0, y = 0;
+  drag_point(self, info.draggingLocation, &has_position, &x, &y);
+  cb(g_mcb.ctx, self.tureenWindow, ptrs.data(), ptrs.size(), has_position, x, y);
+}
 // While drops are enabled, file drags go to the runtime, not to the page.
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info {
-  if ([self tureenDroppedFiles:info]) return NSDragOperationCopy;
+  NSArray<NSURL *> *urls = [self tureenDroppedFiles:info];
+  if (urls) {
+    [self tureenDragPhase:0 info:info urls:urls];
+    return NSDragOperationCopy;
+  }
   return [super draggingEntered:info];
 }
 - (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)info {
-  if ([self tureenDroppedFiles:info]) return NSDragOperationCopy;
+  NSArray<NSURL *> *urls = [self tureenDroppedFiles:info];
+  if (urls) {
+    [self tureenDragPhase:1 info:info urls:urls];
+    return NSDragOperationCopy;
+  }
   return [super draggingUpdated:info];
 }
 - (void)draggingExited:(id<NSDraggingInfo>)info {
-  if (![self tureenDroppedFiles:info]) [super draggingExited:info];
+  if (![self tureenDroppedFiles:info]) return [super draggingExited:info];
+  [self tureenDragPhase:2 info:info urls:nil];
 }
 - (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)info {
   if ([self tureenDroppedFiles:info]) return YES;
@@ -698,7 +741,7 @@ void tureen_cocoa_window_key(tureen_window *w) { install_menu(w); }
   }
   std::vector<const char *> ptrs;
   for (const auto &s : paths) ptrs.push_back(s.c_str());
-  if (!ptrs.empty()) g_mcb.on_drop(g_mcb.ctx, self.tureenWindow, ptrs.data(), ptrs.size());
+  if (!ptrs.empty() && g_mcb.on_drop) g_mcb.on_drop(g_mcb.ctx, self.tureenWindow, ptrs.data(), ptrs.size());
   return YES;
 }
 - (void)concludeDragOperation:(id<NSDraggingInfo>)info {
@@ -867,6 +910,42 @@ tureen_status tureen_pal_open_uri(const char *uri) {
     return TUREEN_INVALID_ARGUMENT;
   }
   return [NSWorkspace.sharedWorkspace openURL:url] ? TUREEN_OK : TUREEN_ERROR;
+}
+
+tureen_status tureen_pal_open_path(const char *path) {
+  if (!path || !*path) return TUREEN_INVALID_ARGUMENT;
+  NSString *p = ns(path);
+  if (!p.isAbsolutePath) return TUREEN_INVALID_ARGUMENT;
+  // Same rule as a file URL through shell.open: documents and folders only.
+  if (launches_code(p)) return TUREEN_INVALID_ARGUMENT;
+  return [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:p]] ? TUREEN_OK : TUREEN_ERROR;
+}
+
+tureen_status tureen_pal_reveal_path(const char *path) {
+  if (!path || !*path) return TUREEN_INVALID_ARGUMENT;
+  NSString *p = ns(path);
+  if (!p.isAbsolutePath || ![NSFileManager.defaultManager fileExistsAtPath:p]) return TUREEN_INVALID_ARGUMENT;
+  [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:p] ]];
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_accent_color(char *out, size_t len) {
+  if (!out || len < 8) return TUREEN_INVALID_ARGUMENT;
+  if (@available(macOS 10.14, *)) {
+    NSColor *accent = NSColor.controlAccentColor;
+    NSColor *rgb = accent ? [accent colorUsingColorSpace:NSColorSpace.sRGBColorSpace] : nil;
+    if (!rgb) return TUREEN_UNSUPPORTED;
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    @try {
+      [rgb getRed:&r green:&g blue:&b alpha:&a];
+    } @catch (NSException *e) {
+      return TUREEN_UNSUPPORTED;
+    }
+    std::snprintf(out, len, "#%02X%02X%02X", static_cast<int>(std::lround(r * 255)),
+                  static_cast<int>(std::lround(g * 255)), static_cast<int>(std::lround(b * 255)));
+    return TUREEN_OK;
+  }
+  return TUREEN_UNSUPPORTED;
 }
 
 int tureen_pal_notification_state(void) {

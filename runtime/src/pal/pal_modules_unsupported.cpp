@@ -22,6 +22,9 @@ tureen_status tureen_pal_clipboard_write(tureen_clip_kind, const uint8_t *, size
 }
 
 tureen_status tureen_pal_open_uri(const char *) { return TUREEN_UNSUPPORTED; }
+tureen_status tureen_pal_open_path(const char *) { return TUREEN_UNSUPPORTED; }
+tureen_status tureen_pal_reveal_path(const char *) { return TUREEN_UNSUPPORTED; }
+tureen_status tureen_pal_accent_color(char *, size_t) { return TUREEN_UNSUPPORTED; }
 
 int tureen_pal_notification_state(void) { return -1; }
 int tureen_pal_single_instance(const char *, const char *const *, size_t, tureen_open_urls_fn, void *) { return -1; }

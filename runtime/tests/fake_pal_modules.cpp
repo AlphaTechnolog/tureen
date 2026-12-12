@@ -1,4 +1,5 @@
 // Fake standard-module services: scripted answers, recorded calls.
+#include <cstring>
 #include <deque>
 #include <map>
 #include <memory>
@@ -18,6 +19,7 @@ struct DialogCopy {
 DialogCopy g_last;
 std::map<int, std::string> g_clip;
 std::vector<std::string> g_uris;
+std::optional<std::string> g_accent;
 int g_note_state = 1;
 std::vector<std::string> g_notes;
 uint64_t g_next_note = 1;
@@ -60,6 +62,7 @@ void reset_modules() {
   g_last = {};
   g_clip.clear();
   g_uris.clear();
+  g_accent.reset();
   g_note_state = 1;
   g_notes.clear();
   g_next_note = 1;
@@ -78,6 +81,7 @@ std::string last_dialog_title() { return g_dialog_title; }
 std::string clipboard(tureen_clip_kind k) { return g_clip[k]; }
 void set_clipboard(tureen_clip_kind k, std::string d) { g_clip[k] = std::move(d); }
 std::vector<std::string> opened_uris() { return g_uris; }
+void set_accent(std::optional<std::string> accent) { g_accent = std::move(accent); }
 void set_notification_state(int s) { g_note_state = s; }
 std::vector<std::string> notifications() { return g_notes; }
 void click_notification(uint64_t id) {
@@ -113,6 +117,28 @@ void drop(tureen_window *w, const std::vector<std::string> &paths) {
   for (const auto &s : paths) p.push_back(s.c_str());
   g_mcb.on_drop(g_mcb.ctx, w, p.data(), p.size());
 }
+
+namespace {
+void drag_phase(tureen_window *w, int phase, const std::vector<std::string> &paths, fake::DragPosition at) {
+  if (!drop_enabled(w)) return;
+  auto cb = phase == 0   ? g_mcb.on_drag_enter
+            : phase == 1 ? g_mcb.on_drag_over
+                         : g_mcb.on_drag_leave;
+  if (!cb) return;
+  std::vector<const char *> p;
+  for (const auto &s : paths) p.push_back(s.c_str());
+  cb(g_mcb.ctx, w, p.data(), p.size(), at.valid ? 1 : 0, at.x, at.y);
+}
+}  // namespace
+
+void drag_enter(tureen_window *w, const std::vector<std::string> &paths, fake::DragPosition at) {
+  drag_phase(w, 0, paths, at);
+}
+void drag_over(tureen_window *w, const std::vector<std::string> &paths, fake::DragPosition at) {
+  drag_phase(w, 1, paths, at);
+}
+void drag_leave(tureen_window *w, fake::DragPosition at) { drag_phase(w, 2, {}, at); }
+
 bool tray_visible() { return g_tray; }
 std::string tray_tooltip() { return g_tray_tip; }
 void click_tray() {
@@ -202,6 +228,26 @@ tureen_status tureen_pal_clipboard_write(tureen_clip_kind kind, const uint8_t *d
 tureen_status tureen_pal_open_uri(const char *uri) {
   if (!uri) return TUREEN_INVALID_ARGUMENT;
   g_uris.emplace_back(uri);
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_open_path(const char *path) {
+  if (!path) return TUREEN_INVALID_ARGUMENT;
+  g_uris.emplace_back(path);
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_reveal_path(const char *path) {
+  if (!path) return TUREEN_INVALID_ARGUMENT;
+  g_uris.emplace_back(std::string("reveal:") + path);
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_accent_color(char *out, size_t len) {
+  if (!out || len < 8) return TUREEN_INVALID_ARGUMENT;
+  if (!g_accent) return TUREEN_UNSUPPORTED;
+  if (g_accent->size() != 7 || (*g_accent)[0] != '#') return TUREEN_ERROR;
+  std::memcpy(out, g_accent->c_str(), 8);
   return TUREEN_OK;
 }
 

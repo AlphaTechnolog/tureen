@@ -97,6 +97,24 @@ TEST(formats) {
   CHECK(!check_format("event-name", ""));
 }
 
+TEST(nullable_results_and_p6b_params) {
+  // os.accentColor: a #RRGGBB string or null.
+  const OpSpec *accent = find("os.accentColor");
+  CHECK(accent != nullptr && accent->result != nullptr);
+  if (accent && accent->result) {
+    CHECK(!validate(*accent->result, json::parse(R"({"accent":"#112233"})").value));
+    CHECK(!validate(*accent->result, json::parse(R"({"accent":null})").value));
+    CHECK(validate(*accent->result, json::parse(R"({"accent":5})").value).has_value());
+  }
+  // shell.open takes url or path; exactly one is enforced by the handler.
+  CHECK(!check_args("shell.open", R"({"url":"https://example.org/"})"));
+  CHECK(!check_args("shell.open", R"({"path":"/data/a.txt"})"));
+  CHECK(!check_args("shell.open", R"({})"));
+  CHECK(check_args("shell.open", R"({"url":"not a url x"})").has_value());
+  CHECK(!check_args("shell.reveal", R"({"path":"/data/a.txt"})"));
+  CHECK(check_args("shell.reveal", R"({})").has_value());
+}
+
 // process.run/spawn take maps keyed by manifest-declared group and block
 // names: additionalProperties with a row schema, bounded by maxProperties.
 TEST(process_template_maps) {
