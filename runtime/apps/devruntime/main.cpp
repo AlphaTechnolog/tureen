@@ -404,6 +404,7 @@ class DevHost {
       o.url = base_url() + s.url;
       o.visible = s.visible;
       o.devtools = true;
+      o.from_manifest = true;
       if (!rt.open_window(o)) return false;
     }
     return true;

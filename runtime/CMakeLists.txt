@@ -106,7 +106,8 @@ add_library(tureen_pack STATIC src/core/pack.cpp)
 target_include_directories(tureen_pack PUBLIC src/core)
 
 # ---- core (platform independent) ----
-add_library(tureen_core STATIC src/core/util.cpp src/core/asset_file.cpp src/core/runtime.cpp "${BRIDGE_CPP}")
+add_library(tureen_core STATIC src/core/util.cpp src/core/asset_file.cpp src/core/grant_store.cpp src/core/runtime.cpp
+  "${BRIDGE_CPP}")
 target_include_directories(tureen_core PUBLIC include src/core)
 target_link_libraries(tureen_core PUBLIC tureen_policy Threads::Threads)
 
@@ -514,7 +515,7 @@ endif()
 
 # ---- fuzzers ----
 if(TUREEN_FUZZ)
-  foreach(f json envelope scheme path policy pack mcp_frame source_map)
+  foreach(f json envelope scheme path policy pack mcp_frame source_map grants)
     add_executable(fuzz_${f} fuzz/fuzz_${f}.cpp)
     target_compile_options(fuzz_${f} PRIVATE -fsanitize=fuzzer)
     target_link_options(fuzz_${f} PRIVATE -fsanitize=fuzzer)

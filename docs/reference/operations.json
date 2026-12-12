@@ -336,6 +336,10 @@
               ],
               "additionalProperties": false
             }
+          },
+          "persist": {
+            "type": "boolean",
+            "description": "Keep the grants across restarts. Default false. Persisted grants apply only to a window created from tureen.json windows[] with the same label and only while its capability still grants fs:read."
           }
         },
         "additionalProperties": false
@@ -402,6 +406,10 @@
               ],
               "additionalProperties": false
             }
+          },
+          "persist": {
+            "type": "boolean",
+            "description": "Keep the grants across restarts. Default false. Persisted grants apply only to a window created from tureen.json windows[] with the same label and only while its capability still grants fs:write."
           }
         },
         "additionalProperties": false
@@ -495,7 +503,7 @@
     {
       "op": "dialog.listGrants",
       "module": "dialog",
-      "summary": "List the session grants of the calling window.",
+      "summary": "List the session grants of the calling window and, for a window created from tureen.json windows[], its persisted grants.",
       "permission": "dialog:grants",
       "platforms": [
         "linux",
@@ -529,13 +537,23 @@
             },
             "recursive": {
               "type": "boolean"
+            },
+            "persisted": {
+              "type": "boolean",
+              "description": "True for a grant stored in the app-global grants file."
+            },
+            "addedAt": {
+              "type": "integer",
+              "description": "Epoch milliseconds when the grant was added or last refreshed."
             }
           },
           "required": [
             "id",
             "path",
             "access",
-            "recursive"
+            "recursive",
+            "persisted",
+            "addedAt"
           ],
           "additionalProperties": false
         }
@@ -544,7 +562,7 @@
     {
       "op": "dialog.revokeGrant",
       "module": "dialog",
-      "summary": "Revoke a session grant of the calling window. Returns false if there is no such grant.",
+      "summary": "Revoke a session or persisted grant of the calling window. A persisted entry is deleted from the store. Returns false if there is no such grant.",
       "permission": "dialog:grants",
       "platforms": [
         "linux",
@@ -584,7 +602,17 @@
       "stability": "experimental",
       "params": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "grant": {
+            "type": "string",
+            "description": "Grant fs:read for every delivered drop: none (default), until this window closes, or across restarts for a window created from tureen.json windows[]. Withheld paths are never granted.",
+            "enum": [
+              "none",
+              "session",
+              "persistent"
+            ]
+          }
+        },
         "additionalProperties": false
       },
       "result": {

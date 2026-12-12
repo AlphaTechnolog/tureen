@@ -48,13 +48,17 @@ const stop = fs.onChange((e) => console.log(e.watch, e.changes));
 Permissions `dialog:open`, `dialog:save`, `dialog:message`,
 `dialog:grants`. A path the user picks is readable (open) or writable
 (save) by this window until the window closes or the grant is revoked,
-even outside the `fs` scope.
+even outside the `fs` scope. Add `persist: true` to keep the grant across
+restarts; persisted picks are stored per manifest window label in
+`$APPDATA/.tureen/grants.json` and still need the window's `fs:read` or
+`fs:write` permission. `listGrants` reports `persisted` and `addedAt`.
 
 ```ts
 import { dialog, fs } from "@tureen/api";
 
-const [picked] = await dialog.open({ filters: [{ name: "Text", extensions: ["txt"] }] });
-if (picked) console.log(await fs.readTextFile({ path: picked }));
+// A project reopens its media without asking again.
+const [picked] = await dialog.open({ filters: [{ name: "Video", extensions: ["mp4"] }], persist: true });
+if (picked) console.log(await fs.stat({ path: picked }));
 
 if (await dialog.confirm({ message: "Delete all items?" })) {
   /* ... */
@@ -120,12 +124,15 @@ const choice = await menu.popup({ items: [{ id: "copy", label: "Copy" }] }); // 
 ## dragdrop
 
 Permission `dragdrop:receive`. Dropped paths outside what `fs:read` allows
-are withheld and counted in `denied`.
+are withheld and counted in `denied`. `grant: "session"` or `"persistent"`
+turns a delivered drop into a user grant before `dragdrop.drop` is sent;
+deny rules, a missing `fs:read` permission and reserved paths are never
+granted.
 
 ```ts
 import { dragdrop } from "@tureen/api";
 
-await dragdrop.enable();
+await dragdrop.enable({ grant: "session" });
 dragdrop.onDrop((e) => console.log(e.paths, e.denied));
 ```
 

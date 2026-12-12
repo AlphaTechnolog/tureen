@@ -1,6 +1,6 @@
 # 0013. Persistent file grants
 
-- Status: **Proposed** (2026-12-12)
+- Status: **Accepted** (2026-12-12)
 - Date: 2026-12-12
 
 ## Context
@@ -73,3 +73,36 @@ access to any file.
   from another account or machine still re-picks the media.
 - This supersedes the "persistent grants are deferred" sentence in
   ADR 0010. The rest of ADR 0010 stands.
+
+## Implementation (P4a)
+
+- `Runtime::configure_grant_store` creates `$APPDATA/.tureen` (mode 0700),
+  registers it with `Runtime::add_private_path` and loads `grants.json`
+  before the first window. `WindowOptions::from_manifest` marks the entries
+  of `tureen.json` `windows[]`; only those windows may own or apply a
+  persisted grant. The release and dev hosts set it.
+- The file is `{ "version": 1, "app": "<app id>", "windows": { "<label>":
+  [ { "id", "path", "access", "recursive", "addedAt" } ] } }`, where
+  `access` is `fs:read` or `fs:write`. A wrong app id, duplicate id or
+  entry, unknown key, relative path, value outside the caps, malformed JSON
+  or a file over 1 MiB fails the whole file. The parser is in
+  [`grant_store.cpp`](../../runtime/src/core/grant_store.cpp) and has a
+  libFuzzer target (`fuzz_grants`).
+- Persisted entries become session-style capabilities in
+  `Runtime::rebuild_session_caps`, one per entry and manifest window. They
+  add allow rules only: the policy engine will not let them grant a
+  permission the static capabilities lack, and deny rules still win.
+  `Runtime::revoke_grant` writes the deletion before rebuilding the policy;
+  a failed write keeps the grant and returns an I/O error.
+- `dialog.open`, `dialog.save` and `dragdrop.enable` expose the options in
+  [`runtime/ops`](../../runtime/ops/); `dialog.listGrants` adds `persisted`
+  and `addedAt`, and `dialog.revokeGrant` handles both kinds. A dynamic
+  window or an unavailable store falls back to a session grant, with a log
+  line.
+- Evidence: **VERIFIED** on macOS by
+  [`test_modules`](../../runtime/tests/test_modules.cpp) and
+  [`test_runtime`](../../runtime/tests/test_runtime.cpp); Linux uses the
+  same POSIX file code but was not run in this phase (**UNVERIFIED**).
+  Windows file modes and the atomic replace are **UNVERIFIED**. The full
+  platform picker flow is **VERIFIED** for session grants but the
+  persistence path is the same code for both.

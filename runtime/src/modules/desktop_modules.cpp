@@ -1,6 +1,7 @@
 // dialog, clipboard, shell, notification, menu, dragdrop, tray, deeplink and
 // http: modules that call the platform layer (include/tureen/pal_modules.h).
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <set>
 
@@ -218,6 +219,7 @@ struct Desktop {
   Runtime *rt = nullptr;
   StdContext *ctx = nullptr;
   std::set<uint64_t> drop_windows;
+  std::map<uint64_t, std::string> drop_grants;  // window -> none|session|persistent
   std::map<uint64_t, uint64_t> notifications;  // notification id -> window id
   uint64_t tray_owner = 0;
   std::set<std::string> menu_ids;  // ids of the current window menus (not checked; for debugging)
@@ -237,6 +239,10 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
   auto d = std::make_shared<Desktop>();
   d->rt = &rt;
   d->ctx = &ctx;
+  // Persisted grants (ADR 0013) are app-global and live in the same private
+  // directory as the program overrides. Load before any window exists.
+  rt.configure_grant_store(ctx.dirs.app_data, ctx.app.id,
+                           [&ctx](const char *level, const std::string &message) { app_log(ctx, level, message); });
   tureen_pal_module_callbacks cb{};
   cb.ctx = d.get();
   cb.on_menu = [](void *c, tureen_window *w, const char *id) {
@@ -266,12 +272,39 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
     uint64_t wid = ds->rt->window_id_of(w);
     if (!wid || !ds->drop_windows.count(wid) ||
         !ds->rt->check_scope(wid, "dragdrop:receive", "dragdrop", "value", "").allowed) return;
+    std::string grant = ds->drop_grants.count(wid) ? ds->drop_grants[wid] : "none";
+    auto add_grant = [&](const std::string &path, bool folder) {
+      if (grant == "session") {
+        ds->rt->add_session_grant(wid, "fs:read", "fs", path, folder);
+        return;
+      }
+      if (grant == "persistent" && ds->rt->add_persisted_grant(wid, "fs:read", path, folder)) return;
+      // A dynamic window or an unavailable store falls back to a session grant.
+      ds->rt->add_session_grant(wid, "fs:read", "fs", path, folder);
+    };
     json::Value list = json::Value::array();
     int64_t denied = 0;
     for (size_t i = 0; i < count && i < 4096; i++) {
-      std::string path = paths[i] ? paths[i] : "";
-      auto p = ds->rt->check_scope(wid, "fs:read", "fs", "path", path).allowed ? resolve_path(path) : std::nullopt;
-      if (p && ds->rt->check_scope(wid, "fs:read", "fs", "path", *p).allowed) list.push(json::Value::string(*p));
+      // A dropped path is resolved first: the grant, the scope check and the
+      // event all name the canonical path. A path without an allow rule can
+      // become a user grant; deny rules, a missing fs:read permission, a
+      // reserved path and an invalid path stay withheld and are never granted.
+      auto p = resolve_path(paths[i] ? paths[i] : "");
+      if (!p) {
+        denied++;
+        continue;
+      }
+      std::error_code ec;
+      bool folder = std::filesystem::is_directory(std::filesystem::u8path(*p), ec) && !ec;
+      policy::Decision decision = ds->rt->check_scope(wid, "fs:read", "fs", "path", *p);
+      bool deliver = decision.allowed;
+      if (grant != "none" && (deliver || decision.reason == policy::reason::kScopeNotAllowed)) {
+        // The user drop is consent: with a grant mode, add the grant before
+        // the event names the path, then require fs:read again.
+        add_grant(*p, folder);
+        deliver = ds->rt->check_scope(wid, "fs:read", "fs", "path", *p).allowed;
+      }
+      if (deliver) list.push(json::Value::string(*p));
       else denied++;
     }
     json::Value payload = json::Value::object();
@@ -282,6 +315,7 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
   tureen_pal_set_module_callbacks(&cb);
   rt.on_window_closed([d](uint64_t wid) {
     d->drop_windows.erase(wid);
+    d->drop_grants.erase(wid);
     for (auto it = d->notifications.begin(); it != d->notifications.end();)
       it = it->second == wid ? d->notifications.erase(it) : std::next(it);
     if (d->tray_owner == wid) {
@@ -315,6 +349,7 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
     Responder resp;
     uint64_t window;
     tureen_file_dialog_mode mode;
+    bool persist = false;
   };
   auto file_dialog = [&rt](Request &r, tureen_file_dialog_mode mode) {
     tureen_window *w = rt.native_window(r.window_id);
@@ -330,7 +365,7 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
     dd.default_name = name.empty() ? nullptr : name.c_str();
     dd.filters = fs.filters.data();
     dd.filter_count = fs.filters.size();
-    auto *call = new FileCall{&rt, r.responder, r.window_id, mode};
+    auto *call = new FileCall{&rt, r.responder, r.window_id, mode, bool_arg(r, "persist")};
     tureen_status s = tureen_pal_dialog_file(
         w, &dd,
         [](void *c, tureen_status st, const char *const *paths, size_t count) {
@@ -345,8 +380,12 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
             auto p = resolve_path(paths[i] ? paths[i] : "");
             if (!p) continue;
             // The pick widens the fs scope of this window only; deny rules
-            // and the missing fs permission still apply.
-            fc->rt->add_session_grant(fc->window, save ? "fs:write" : "fs:read", "fs", *p, folder);
+            // and the missing fs permission still apply. With persist, the
+            // grant is stored for the next run; a window that cannot own a
+            // persisted grant gets a session grant instead.
+            const char *permission = save ? "fs:write" : "fs:read";
+            bool persisted = fc->persist && fc->rt->add_persisted_grant(fc->window, permission, *p, folder);
+            if (!persisted) fc->rt->add_session_grant(fc->window, permission, "fs", *p, folder);
             if (first.empty()) first = *p;
             list.push(json::Value::string(*p));
           }
@@ -393,20 +432,32 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
   rt.register_op("dialog.confirm", kInteractive, [message](Request &r) { message(r, true); });
   rt.register_op("dialog.listGrants", {}, [&rt](Request &r) {
     json::Value a = json::Value::array();
+    auto add = [&a](uint64_t id, const std::string &path, const std::string &access, bool tree, bool persisted,
+                    int64_t added_at) {
+      json::Value o = json::Value::object();
+      o.set("id", json::Value::number(static_cast<int64_t>(id)));
+      o.set("path", json::Value::string(path));
+      o.set("access", json::Value::string(access));
+      o.set("recursive", json::Value::boolean(tree));
+      o.set("persisted", json::Value::boolean(persisted));
+      o.set("addedAt", json::Value::number(added_at));
+      a.push(std::move(o));
+    };
     for (const auto &g : rt.session_grants(r.window_id)) {
       if (g.scope != "fs") continue;
-      json::Value o = json::Value::object();
-      o.set("id", json::Value::number(static_cast<int64_t>(g.id)));
-      o.set("path", json::Value::string(g.value));
-      o.set("access", json::Value::string(g.permission == "fs:write" ? "write" : "read"));
-      o.set("recursive", json::Value::boolean(g.tree));
-      a.push(std::move(o));
+      add(g.id, g.value, g.permission == "fs:write" ? "write" : "read", g.tree, false, g.added_at);
+    }
+    for (const auto &g : rt.persisted_grants(r.window_id)) {
+      if (g.scope != "fs") continue;
+      add(g.id, g.value, g.permission == "fs:write" ? "write" : "read", g.tree, true, g.added_at);
     }
     r.responder.respond(Result::ok(std::move(a)));
   });
   rt.register_op("dialog.revokeGrant", {}, [&rt](Request &r) {
     uint64_t id = static_cast<uint64_t>(r.args.get("id")->as_int().value_or(0));
-    r.responder.respond(Result::ok(json::Value::boolean(rt.revoke_session_grant(r.window_id, id))));
+    GrantRevocation rev = rt.revoke_grant(r.window_id, id);
+    if (rev.found && !rev.saved) return r.responder.respond(io_error("the grant store", rev.error));
+    r.responder.respond(Result::ok(json::Value::boolean(rev.found)));
   });
 
   // ---- clipboard ----
@@ -529,8 +580,14 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
     if (!w) return r.responder.respond(Result::error(code::kNotFound, "the window is gone"));
     tureen_status s = tureen_pal_window_set_drop(w, on);
     if (s != TUREEN_OK) return r.responder.respond(failed(s, "file drops"));
-    if (on) d->drop_windows.insert(r.window_id);
-    else d->drop_windows.erase(r.window_id);
+    if (on) {
+      d->drop_windows.insert(r.window_id);
+      std::string grant = str_arg(r, "grant", "none");
+      d->drop_grants[r.window_id] = grant == "session" || grant == "persistent" ? grant : "none";
+    } else {
+      d->drop_windows.erase(r.window_id);
+      d->drop_grants.erase(r.window_id);
+    }
     r.responder.respond(Result::ok());
   };
   rt.register_op("dragdrop.enable", {}, [set_drop](Request &r) { set_drop(r, true); });

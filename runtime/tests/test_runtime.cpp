@@ -15,6 +15,7 @@
 
 #include "check.h"
 #include "fake_pal.h"
+#include "grant_store.h"
 #include "runtime.h"
 #include "../apps/devruntime/history.h"
 #include "../../cli/src/source_map.h"
@@ -1006,6 +1007,87 @@ TEST(asset_url_from_convert_file_src_is_accepted) {
   CHECK(r.status == 200 && r.body == "spaced");
   r = asset_request(f, dir.file("sub/clip.mp4"));
   CHECK(r.status == 200 && r.mime == "video/mp4" && r.body == "mp4");
+}
+
+TEST(grants_file_parse) {
+  const std::string app = "dev.tureen.test";
+  auto quote = [](const std::string &s) { return json::write(json::Value::string(s)); };
+  auto file = [&](const std::string &windows) {
+    return R"({"version":1,"app":)" + quote(app) + R"(,"windows":)" + windows + "}";
+  };
+  auto parse = [&](const std::string &text, std::vector<grants::Entry> &out) {
+    std::string why;
+    bool ok = grants::parse(text, app, out, why);
+    return std::make_pair(ok, why);
+  };
+  std::vector<grants::Entry> out;
+
+  // A valid file maps access to the fs permission and normalizes the path.
+  CHECK(parse(file(R"({"main":[{"id":1,"path":"/tmp/a","access":"fs:read","recursive":false,"addedAt":5},
+                             {"id":2,"path":"/tmp/b","access":"fs:write","recursive":true,"addedAt":6}]})"),
+              out)
+            .first);
+  CHECK_EQ(out.size(), 2u);
+  if (out.size() == 2) {
+    CHECK_EQ(out[0].label, std::string("main"));
+    CHECK_EQ(out[0].permission, std::string("fs:read"));
+    CHECK_EQ(out[0].value, std::string("/tmp/a"));
+    CHECK(!out[0].tree);
+    CHECK_EQ(out[0].added_at, 5);
+    CHECK_EQ(out[1].permission, std::string("fs:write"));
+    CHECK(out[1].tree);
+  }
+  // The serializer's output parses back.
+  std::string written = grants::serialize(out, app);
+  std::vector<grants::Entry> again;
+  CHECK(parse(written, again).first);
+  CHECK_EQ(again.size(), 2u);
+  CHECK(grants::serialize(again, app) == written);
+
+  // Wrong app id, version, shape and unknown keys fail the whole file.
+  CHECK(!parse(R"({"version":1,"app":"other","windows":{}})", out).first);
+  CHECK(!parse(R"({"version":2,"app":)" + quote(app) + R"(,"windows":{}})", out).first);
+  CHECK(!parse(R"({"version":1,"app":)" + quote(app) + R"(,"windows":{},"extra":1})", out).first);
+  CHECK(!parse(file(R"({"main":[{"id":1,"path":"/tmp/a","access":"fs:read","recursive":false,"addedAt":1,"x":1}]})"),
+               out)
+             .first);
+  // Values outside the shape.
+  CHECK(!parse(file(R"({"main":[{"id":1,"path":"relative","access":"fs:read","recursive":false,"addedAt":1}]})"),
+               out)
+             .first);
+  CHECK(!parse(file(R"({"main":[{"id":1,"path":"/tmp/../etc","access":"fs:read","recursive":false,"addedAt":1}]})"),
+               out)
+             .first);
+  CHECK(!parse(file(R"({"main":[{"id":1,"path":"/tmp/a","access":"execute","recursive":false,"addedAt":1}]})"),
+               out)
+             .first);
+  CHECK(!parse(file(R"({"main":[{"id":0,"path":"/tmp/a","access":"fs:read","recursive":false,"addedAt":1}]})"),
+               out)
+             .first);
+  CHECK(!parse(file(R"({"main":[{"id":1,"path":"/tmp/a","access":"fs:read","recursive":false,"addedAt":-1}]})"),
+               out)
+             .first);
+  CHECK(!parse(file(R"({"bad label!":[{"id":1,"path":"/tmp/a","access":"fs:read","recursive":false,"addedAt":1}]})"),
+               out)
+             .first);
+  // Duplicate ids and duplicate grants are refused, not merged.
+  CHECK(!parse(file(R"({"main":[{"id":7,"path":"/tmp/a","access":"fs:read","recursive":false,"addedAt":1},
+                                {"id":7,"path":"/tmp/b","access":"fs:read","recursive":false,"addedAt":1}]})"),
+               out)
+             .first);
+  CHECK(!parse(file(R"({"main":[{"id":1,"path":"/tmp/a","access":"fs:read","recursive":false,"addedAt":1},
+                                {"id":2,"path":"/tmp/a","access":"fs:read","recursive":false,"addedAt":2}]})"),
+               out)
+             .first);
+  // The cap and the 1 MiB cap.
+  std::string many;
+  for (int i = 0; i < 1025; i++)
+    many += std::string(i ? "," : "") + R"({"id":)" + std::to_string(i + 1) + R"(,"path":"/tmp/f)" +
+            std::to_string(i) + R"(","access":"fs:read","recursive":false,"addedAt":1})";
+  CHECK(!parse(file("{\"main\":[" + many + "]}"), out).first);
+  CHECK(!parse(std::string((1u << 20) + 1, 'x'), out).first);
+  CHECK(!parse("not json", out).first);
+  CHECK(out.empty());
 }
 
 TEST_MAIN

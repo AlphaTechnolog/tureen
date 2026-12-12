@@ -1,6 +1,6 @@
 {
   "module": "dragdrop",
-  "summary": "File drop events. When files are dropped on a window, the runtime sends their paths to the page, but only the paths in the fs scope of that window for fs:read; the others are counted, not named.",
+  "summary": "File drop events. When files are dropped on a window, the runtime sends their paths to the page, but only the paths in the fs scope of that window for fs:read; the others are counted, not named. With a grant mode, an allowed drop adds the grant before the event is emitted.",
   "tier": "std",
   "permissions": {
     "dragdrop:receive": "Receive the paths of files dropped on the window."
@@ -11,7 +11,17 @@
       "summary": "Start sending dragdrop.drop events to the calling window.",
       "params": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "grant": {
+            "type": "string",
+            "enum": [
+              "none",
+              "session",
+              "persistent"
+            ],
+            "description": "Grant fs:read for every delivered drop: none (default), until this window closes, or across restarts for a window created from tureen.json windows[]. Withheld paths are never granted."
+          }
+        }
       },
       "result": {
         "type": "null"

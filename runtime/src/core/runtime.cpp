@@ -5,11 +5,20 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
+#include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <mutex>
 #include <thread>
+
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include "asset_file.h"
 
@@ -121,6 +130,7 @@ struct WindowState {
   uint64_t id = 0;
   tureen_window *pal = nullptr;
   std::string label, title;
+  bool from_manifest = false;  // created from tureen.json windows[]
   bool visible = true;
   std::unordered_map<int64_t, std::shared_ptr<CallState>> calls;
   std::map<uint64_t, std::shared_ptr<StreamState>> streams;
@@ -273,6 +283,15 @@ struct RuntimeImpl {
   std::map<uint64_t, std::vector<SessionGrant>> grants;  // by window id
   uint64_t next_grant = 1;
   std::vector<std::string> private_paths;  // normalized; scope checks deny these
+  // Persistent grants (ADR 0013): app-global, keyed by app id in the file and
+  // by manifest window label for application. `grants_usable` means the
+  // private directory exists and can be written, not that the file is valid.
+  std::vector<grants::Entry> persisted;
+  std::string grant_dir;
+  std::string grant_app;
+  bool grants_configured = false;
+  bool grants_usable = false;
+  std::function<void(const char *level, const std::string &message)> grant_log;
   std::string csp = Runtime::default_csp();
   std::string bridge;
   std::string init_extra;  // dev bridge, appended to the page bridge
@@ -300,8 +319,12 @@ struct RuntimeImpl {
     return ok;
   }
 
-  // Session grants live in the policy as capabilities marked `session`,
-  // one per grant, bound to the window label.
+  // Session and persisted grants live in the policy as capabilities marked
+  // `session`: they never grant a permission by themselves, only allow rules
+  // for a permission that a static capability grants. Persisted entries apply
+  // only to windows created from tureen.json windows[] with the same label,
+  // and only when the static policy grants the entry's permission. Deny rules
+  // still win.
   void rebuild_session_caps() {
     auto &caps = policy.capabilities;
     caps.erase(std::remove_if(caps.begin(), caps.end(), [](const policy::Capability &c) { return c.session; }),
@@ -313,6 +336,35 @@ struct RuntimeImpl {
         policy::Capability c;
         c.id = "session-grant-" + std::to_string(g.id);
         c.description = "picked by the user";
+        c.session = true;
+        c.windows = {w->label};
+        c.permissions = {g.permission};
+        auto &rules = c.scopes[g.scope];
+        (g.tree ? rules.trees : rules.exact).push_back(g.value);
+        caps.push_back(std::move(c));
+      }
+    }
+    if (persisted.empty()) return;
+    // Two decisions per window label are enough: one per permission.
+    std::map<std::pair<std::string, std::string>, bool> granted;
+    for (const auto &g : persisted) {
+      for (const auto &kv : windows) {
+        WindowState *w = kv.second.get();
+        if (!w->from_manifest || w->label != g.label) continue;
+        auto key = std::make_pair(g.label, g.permission);
+        auto it = granted.find(key);
+        if (it == granted.end()) {
+          policy::Request req;
+          req.window = w->label;
+          req.origin = "tureen://app";
+          req.platform = ops::platform_name(ops::current_platform());
+          req.permission = g.permission;
+          it = granted.emplace(key, policy::decide(policy, req).allowed).first;
+        }
+        if (!it->second) continue;
+        policy::Capability c;
+        c.id = "persisted-grant-" + std::to_string(g.id);
+        c.description = "persisted user grant";
         c.session = true;
         c.windows = {w->label};
         c.permissions = {g.permission};
@@ -996,7 +1048,9 @@ void Runtime::on_window_closed(std::function<void(uint64_t)> fn) { impl_->window
 
 void Runtime::add_private_path(std::string path) {
   auto normalized = policy::normalize_scope_path(path);
-  if (normalized) impl_->private_paths.push_back(std::move(*normalized));
+  if (!normalized) return;
+  auto &paths = impl_->private_paths;
+  if (std::find(paths.begin(), paths.end(), *normalized) == paths.end()) paths.push_back(std::move(*normalized));
 }
 
 policy::Decision Runtime::check_scope(uint64_t window_id, std::string_view permission, const char *scope,
@@ -1073,6 +1127,9 @@ uint64_t Runtime::add_session_grant(uint64_t window_id, std::string permission, 
   g.scope = std::move(scope);
   g.value = std::move(value);
   g.tree = tree;
+  g.added_at = std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::system_clock::now().time_since_epoch())
+                   .count();
   auto &list = impl_->grants[window_id];
   if (list.size() >= 1024) list.erase(list.begin());  // bounded; the oldest goes first
   list.push_back(g);
@@ -1094,6 +1151,199 @@ bool Runtime::revoke_session_grant(uint64_t window_id, uint64_t grant_id) {
 std::vector<SessionGrant> Runtime::session_grants(uint64_t window_id) const {
   auto it = impl_->grants.find(window_id);
   return it == impl_->grants.end() ? std::vector<SessionGrant>{} : it->second;
+}
+
+namespace {
+
+int64_t now_ms() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
+
+// Creates the runtime-private directory and returns its canonical path. A
+// symlink at the path is refused: the runtime must own a real directory. The
+// mode is best effort here; save_file enforces 0700 again before writing.
+bool make_private_dir(const std::string &dir, std::string &canonical) {
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::u8path(dir), ec);
+  if (ec) return false;
+  auto status = std::filesystem::symlink_status(std::filesystem::u8path(dir), ec);
+  if (ec || !std::filesystem::is_directory(status)) return false;
+#if !defined(_WIN32)
+  ::chmod(dir.c_str(), 0700);
+#else
+  std::filesystem::permissions(std::filesystem::u8path(dir), std::filesystem::perms::owner_all,
+                               std::filesystem::perm_options::replace, ec);
+#endif
+  auto real = std::filesystem::weakly_canonical(std::filesystem::u8path(dir), ec);
+  canonical = ec ? dir : real.u8string();
+  return true;
+}
+
+// A stable id in [1, 2^53-1], skipping ids already in use. The counter only
+// wraps after a tampered file claims the maximum id.
+uint64_t allocate_grant_id(RuntimeImpl &im) {
+  auto used = [&](uint64_t id) {
+    for (const auto &kv : im.grants)
+      for (const auto &g : kv.second)
+        if (g.id == id) return true;
+    for (const auto &g : im.persisted)
+      if (g.id == id) return true;
+    return false;
+  };
+  uint64_t id = im.next_grant;
+  if (id < 1 || id > static_cast<uint64_t>(grants::kMaxNumber)) id = 1;
+  while (used(id)) id = id >= static_cast<uint64_t>(grants::kMaxNumber) ? 1 : id + 1;
+  im.next_grant = id >= static_cast<uint64_t>(grants::kMaxNumber) ? 1 : id + 1;
+  return id;
+}
+
+}  // namespace
+
+void Runtime::configure_grant_store(std::string app_data_dir, std::string app_id,
+                                    std::function<void(const char *level, const std::string &message)> log) {
+  RuntimeImpl &im = *impl_;
+  if (im.grants_configured) return;
+  im.grants_configured = true;
+  im.grant_log = std::move(log);
+  im.grant_app = std::move(app_id);
+  auto say = [&im](const char *level, const std::string &message) {
+    if (im.grant_log) im.grant_log(level, message);
+  };
+  if (app_data_dir.empty()) {
+    say("warn", "persisted grants disabled: the platform reports no app data directory");
+    return;
+  }
+  std::string lexical = (std::filesystem::u8path(app_data_dir) / ".tureen").u8string();
+  // Register the lexical path even when the directory cannot be created, so
+  // the page cannot create or replace it through an allowed $APPDATA scope.
+  add_private_path(lexical);
+  std::string canonical;
+  if (!make_private_dir(lexical, canonical)) {
+    say("warn", "persisted grants disabled: the private directory is unavailable");
+    return;
+  }
+  add_private_path(canonical);
+  im.grant_dir = canonical;
+  im.grants_usable = true;
+  std::vector<grants::Entry> entries;
+  std::string why;
+  int e = grants::load_file(canonical, im.grant_app, entries, why);
+  if (e == ENOENT) return;
+  if (e != 0) {
+    say("warn", "ignoring the grants file: " + why);
+    return;
+  }
+  im.persisted = std::move(entries);
+  uint64_t max_id = 0;
+  for (const auto &g : im.persisted) max_id = std::max(max_id, g.id);
+  if (max_id >= im.next_grant) im.next_grant = max_id + 1;
+  // Normally no window exists yet; rebuilding here also keeps a host that
+  // configures the store late consistent.
+  im.rebuild_session_caps();
+}
+
+uint64_t Runtime::add_persisted_grant(uint64_t window_id, std::string permission, std::string value, bool tree) {
+  RuntimeImpl &im = *impl_;
+  auto say = [&im](const char *level, const std::string &message) {
+    if (im.grant_log) im.grant_log(level, message);
+  };
+  WindowState *w = im.window(window_id);
+  if (!w || !w->from_manifest) {
+    say("info", "persisted grants need a window created from tureen.json windows[]; using a session grant");
+    return 0;
+  }
+  if (permission != "fs:read" && permission != "fs:write") return 0;
+  auto normalized = policy::normalize_scope_path(value);
+  if (!normalized) {
+    say("warn", "a persisted grant needs an absolute path");
+    return 0;
+  }
+  if (!im.grants_usable) {
+    say("warn", "a persisted grant was not stored: the private store is unavailable");
+    return 0;
+  }
+  int64_t added = now_ms();
+  auto next = im.persisted;
+  for (auto &g : next) {
+    if (g.label != w->label || g.permission != permission || g.tree != tree || g.value != *normalized) continue;
+    g.added_at = added;
+    uint64_t id = g.id;
+    if (grants::save_file(im.grant_dir, im.grant_app, next) != 0) {
+      say("warn", "cannot write the grants file; using a session grant");
+      return 0;
+    }
+    im.persisted = std::move(next);
+    im.rebuild_session_caps();
+    return id;
+  }
+  if (next.size() >= grants::kMaxEntries) {
+    say("warn", "a persisted grant was not stored: more than 1024 entries");
+    return 0;
+  }
+  grants::Entry e;
+  e.id = allocate_grant_id(im);
+  e.label = w->label;
+  e.permission = std::move(permission);
+  e.scope = "fs";
+  e.value = std::move(*normalized);
+  e.tree = tree;
+  e.added_at = added;
+  next.push_back(e);
+  if (grants::save_file(im.grant_dir, im.grant_app, next) != 0) {
+    say("warn", "cannot write the grants file; using a session grant");
+    return 0;
+  }
+  im.persisted = std::move(next);
+  im.rebuild_session_caps();
+  return e.id;
+}
+
+GrantRevocation Runtime::revoke_grant(uint64_t window_id, uint64_t grant_id) {
+  GrantRevocation result;
+  RuntimeImpl &im = *impl_;
+  WindowState *w = im.window(window_id);
+  if (!w) return result;
+  auto it = im.grants.find(window_id);
+  if (it != im.grants.end()) {
+    auto &list = it->second;
+    auto g = std::find_if(list.begin(), list.end(), [&](const SessionGrant &x) { return x.id == grant_id; });
+    if (g != list.end()) {
+      list.erase(g);
+      im.rebuild_session_caps();
+      result.found = true;
+      return result;
+    }
+  }
+  if (!w->from_manifest) return result;
+  auto g = std::find_if(im.persisted.begin(), im.persisted.end(), [&](const grants::Entry &x) {
+    return x.id == grant_id && x.label == w->label;
+  });
+  if (g == im.persisted.end()) return result;
+  auto next = im.persisted;
+  next.erase(next.begin() + (g - im.persisted.begin()));
+  if (int e = grants::save_file(im.grant_dir, im.grant_app, next)) {
+    if (im.grant_log) im.grant_log("warn", "cannot write the grants file; the grant stays");
+    result.found = true;
+    result.persisted = true;
+    result.saved = false;
+    result.error = e;
+    return result;
+  }
+  im.persisted = std::move(next);
+  im.rebuild_session_caps();
+  result.found = true;
+  result.persisted = true;
+  return result;
+}
+
+std::vector<grants::Entry> Runtime::persisted_grants(uint64_t window_id) const {
+  WindowState *w = impl_->window(window_id);
+  if (!w || !w->from_manifest) return {};
+  std::vector<grants::Entry> out;
+  for (const auto &g : impl_->persisted)
+    if (g.label == w->label) out.push_back(g);
+  return out;
 }
 
 tureen_window *Runtime::native_window(uint64_t window_id) const {
@@ -1187,9 +1437,13 @@ std::optional<uint64_t> Runtime::open_window(const WindowOptions &o) {
   ws->pal = w;
   ws->label = std::move(label);
   ws->title = o.title;
+  ws->from_manifest = o.from_manifest;
   ws->visible = o.visible;
   impl_->windows.emplace(id, std::move(ws));
   impl_->by_pal[w] = id;
+  // Persisted grants are applied to manifest windows only, before the page
+  // loads (the PAL loads the URL from the main loop).
+  if (o.from_manifest) impl_->rebuild_session_caps();
   return id;
 }
 
@@ -1469,7 +1723,10 @@ void Runtime::handle_close(tureen_window *pw) {
   std::string label = w->label;
   im.by_pal.erase(pw);
   im.windows.erase(id);
-  if (im.grants.erase(id)) im.rebuild_session_caps();
+  // Session grants end with the window; persisted grants stay in the store
+  // but their allow rules leave the policy with the window.
+  im.grants.erase(id);
+  im.rebuild_session_caps();
   for (auto &fn : im.window_closed) fn(id);
   if (im.windows.empty() && im.last_window_closed) im.last_window_closed();
 }

@@ -50,6 +50,16 @@ That directory is runtime-private: the page's `fs` scope cannot read or
 write it even when it allows `$APPDATA/**`. Clearing the override with
 `process.clearProgramOverride` restores the manifest candidates.
 
+`dialog.open`, `dialog.save` and `dragdrop.enable` can add persistent file
+grants. The runtime keeps them in `$APPDATA/.tureen/grants.json` (directory
+`0700`, file `0600`, atomic replace), keyed by app id and manifest window
+label, capped at 1024 entries and 1 MiB. The store is app-global, not
+project-global, and is runtime-private like the override file: `fs`, the
+asset route and process path arguments deny it with `reserved-path` even
+when the page's scope allows `$APPDATA/**`. A persisted grant only adds an
+allow rule; the window still needs `fs:read` or `fs:write`, and deny rules
+win. See [module examples](modules.md#dialog).
+
 Unknown top-level keys are errors. The parser and defaults are in
 `runtime/src/core/manifest.cpp` and `manifest.h`. Use `tureen doctor`
 inside the project to diagnose a manifest error.

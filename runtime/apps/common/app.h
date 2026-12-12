@@ -131,6 +131,7 @@ inline int run_manifest(tureen::Runtime &rt, tureen::WindowOptions opts, std::st
     opts.height = w.height;
     opts.url = "tureen://app" + w.url;
     opts.visible = w.visible;
+    opts.from_manifest = true;
   }
   bool test = selftest();
   if (test) rt.set_dev_mode(true);
@@ -168,6 +169,7 @@ inline int run_manifest(tureen::Runtime &rt, tureen::WindowOptions opts, std::st
     o.url = "tureen://app" + w.url;
     o.visible = w.visible;
     o.devtools = opts.devtools;
+    o.from_manifest = true;
     if (!rt.open_window(o)) {
       std::fprintf(stderr, "tureen: cannot open window \"%s\"\n", w.label.c_str());
       return 2;

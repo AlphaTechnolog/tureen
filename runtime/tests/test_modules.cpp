@@ -138,7 +138,11 @@ struct Fixture {
     register_core_modules(*rt, ctx.app, ctx.dirs);
     register_std_modules(*rt, ctx, profile);
     CHECK(rt->init() == TUREEN_OK);
-    CHECK(rt->open_window({}).has_value());
+    // The fixture window stands in for a tureen.json windows[] entry, so
+    // persisted grants can apply to it.
+    WindowOptions opts;
+    opts.from_manifest = true;
+    CHECK(rt->open_window(opts).has_value());
     w = fake::window(0);
   }
   ~Fixture() {
@@ -202,6 +206,50 @@ struct PresetAppData {
     fsys::remove_all(dir, ec);
   }
 };
+
+// An app data directory that outlives one runtime, for restart tests.
+struct PersistentAppData {
+  std::string dir = temp_dir();
+  PersistentAppData() { CHECK(!dir.empty()); }
+  ~PersistentAppData() {
+    std::error_code ec;
+    fsys::remove_all(dir, ec);
+  }
+  std::string file(const std::string &name) const {
+    return (fsys::u8path(dir) / ".tureen" / name).u8string();
+  }
+  void write(const std::string &name, const std::string &text) {
+    std::error_code ec;
+    fsys::create_directories(fsys::u8path(dir) / ".tureen", ec);
+    CHECK(!ec);
+    write_file(file(name), text);
+  }
+  std::string read(const std::string &name) const { return read_text(file(name)); }
+};
+
+std::string grant_entry(uint64_t id, const std::string &path, const char *access = "fs:read", bool recursive = false,
+                        int64_t added = 1) {
+  return R"({"id":)" + std::to_string(id) + R"(,"path":)" + quote(path) + R"(,"access":")" + access +
+         R"(","recursive":)" + (recursive ? "true" : "false") + R"(,"addedAt":)" + std::to_string(added) + "}";
+}
+
+std::string grants_for_window(const std::string &label, const std::string &entries) {
+  return R"({"version":1,"app":"dev.tureen.tests.modules","windows":{)" + quote(label) + ":[" + entries + "]}}";
+}
+
+// The id of a grant in a dialog.listGrants reply, by path and kind.
+std::optional<uint64_t> grant_id_for(const std::string &reply, const std::string &path, bool persisted) {
+  auto parsed = json::parse(reply);
+  if (!parsed.ok()) return std::nullopt;
+  const json::Value *value = parsed.value.get("value");
+  if (!value || !value->is_array()) return std::nullopt;
+  for (const auto &o : value->items()) {
+    const json::Value *p = o.get("path"), *id = o.get("id"), *pe = o.get("persisted");
+    if (!p || !id || !pe || !p->is_string() || !id->is_number() || !pe->is_bool()) continue;
+    if (p->text() == path && pe->as_bool() == persisted) return static_cast<uint64_t>(*id->as_int());
+  }
+  return std::nullopt;
+}
 
 // Adds commands from a {"process":{"commands":...}} snippet and allows them
 // in the fixture's process scope.
@@ -504,6 +552,296 @@ TEST(watch_ends_with_its_grant) {
   CHECK(contains(f.call("fs.unwatch", R"({"watch":1})"), "E_NOT_FOUND"));
 }
 
+// A persisted pick loads before the first window, lists with its stable id,
+// survives a restart and is deleted by dialog.revokeGrant (ADR 0013).
+TEST(persisted_grants_restart_list_revoke) {
+  LINUX_MODULES_ONLY();
+  PersistentAppData ad, media;
+  std::string picked = media.dir + "/clip.txt";
+  write_file(picked, "media");
+  ad.write("grants.json", grants_for_window("main", grant_entry(41, picked)));
+  auto read = [&](Fixture &f) { return f.call("fs.readTextFile", R"({"path":)" + quote(picked) + "}"); };
+  {
+    Fixture f(Profile::Standard, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
+    CHECK(contains(read(f), R"("value":"media")"));
+    std::string grants = f.call("dialog.listGrants");
+    CHECK(contains(grants, R"("id":41)"));
+    CHECK(contains(grants, R"("persisted":true)"));
+    CHECK(contains(grants, R"("addedAt":1)"));
+    CHECK(f.ok(f.call("dialog.revokeGrant", R"({"id":41})")));
+    CHECK(contains(read(f), "E_PERMISSION_DENIED"));
+    CHECK(!contains(ad.read("grants.json"), "clip.txt"));
+  }
+  {
+    Fixture f(Profile::Standard, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
+    CHECK(contains(read(f), "E_PERMISSION_DENIED"));  // the deletion was written
+  }
+  // A dialog pick with persist true is written and survives a restart.
+  {
+    Fixture f(Profile::Standard, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
+    fake::next_file_dialog({picked});
+    CHECK(contains(f.call("dialog.open", R"({"persist":true})"), quote(native(picked))));
+    CHECK(contains(read(f), R"("value":"media")"));
+    std::string grants = f.call("dialog.listGrants");
+    CHECK(contains(grants, R"("persisted":true)"));
+    // A session pick appears next to the persisted one.
+    std::string extra = media.dir + "/extra.txt";
+    write_file(extra, "extra");
+    fake::next_file_dialog({extra});
+    CHECK(f.ok(f.call("dialog.open")));
+    grants = f.call("dialog.listGrants");
+    CHECK(contains(grants, R"("persisted":true)"));
+    CHECK(contains(grants, R"("persisted":false)"));
+    CHECK(contains(ad.read("grants.json"), quote(picked)));
+#if !defined(_WIN32)
+    struct stat sb {};
+    CHECK(::stat(ad.file("grants.json").c_str(), &sb) == 0 && (sb.st_mode & 0777) == 0600);
+    CHECK(::stat((ad.dir + "/.tureen").c_str(), &sb) == 0 && (sb.st_mode & 0777) == 0700);
+#endif
+  }
+  uint64_t id = 0;
+  {
+    Fixture f(Profile::Standard, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
+    CHECK(contains(read(f), R"("value":"media")"));
+    auto found = grant_id_for(f.call("dialog.listGrants"), picked, true);
+    CHECK(found.has_value());
+    if (found) id = *found;
+  }
+  CHECK(id != 0);
+  {
+    Fixture f(Profile::Standard, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
+    CHECK(f.ok(f.call("dialog.revokeGrant", R"({"id":)" + std::to_string(id) + "}")));
+    CHECK(contains(read(f), "E_PERMISSION_DENIED"));
+  }
+}
+
+TEST(persisted_save_grant) {
+  LINUX_MODULES_ONLY();
+  PersistentAppData ad, media;
+  std::string target = media.dir + "/out.txt";
+  auto write = [&](Fixture &f) {
+    return f.call("fs.writeTextFile", R"({"path":)" + quote(target) + R"(,"contents":"ok"})");
+  };
+  auto read = [&](Fixture &f) { return f.call("fs.readTextFile", R"({"path":)" + quote(target) + "}"); };
+  {
+    Fixture f(Profile::Standard, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
+    fake::next_file_dialog({target});
+    CHECK(contains(f.call("dialog.save", R"({"persist":true})"), quote(native(target))));
+    CHECK(f.ok(write(f)));
+    // Save adds fs:write only; the same path is not readable.
+    CHECK(contains(read(f), "E_PERMISSION_DENIED"));
+    CHECK(contains(f.call("dialog.listGrants"), R"("access":"write")"));
+    CHECK(contains(ad.read("grants.json"), R"("access":"fs:write")"));
+  }
+  {
+    Fixture f(Profile::Standard, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
+    CHECK(f.ok(write(f)));
+    CHECK(contains(read(f), "E_PERMISSION_DENIED"));
+  }
+}
+
+TEST(persisted_grants_need_capability_and_manifest_window) {
+  LINUX_MODULES_ONLY();
+  PersistentAppData ad, media;
+  std::string picked = media.dir + "/clip.txt";
+  std::string other = media.dir + "/other.txt";
+  write_file(picked, "media");
+  write_file(other, "other");
+  ad.write("grants.json", R"({"version":1,"app":"dev.tureen.tests.modules","windows":{"main":[)" +
+                              grant_entry(1, picked) + R"(],"other":[)" + grant_entry(2, other) + "]}}");
+  auto read = [&](Fixture &f, const std::string &path) {
+    return f.call("fs.readTextFile", R"({"path":)" + quote(path) + "}");
+  };
+  {
+    Fixture f(Profile::Standard, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
+    CHECK(contains(read(f, picked), R"("value":"media")"));
+    // Only the matching manifest label applies.
+    CHECK(!contains(f.call("dialog.listGrants"), "other.txt"));
+    CHECK(contains(read(f, other), "E_PERMISSION_DENIED"));
+    // A window without fs:read cannot use the persisted entry.
+    auto p = f.rt->policy();
+    for (auto &c : p.capabilities) c.permissions = {"dialog:*", "dragdrop:receive"};
+    f.rt->set_policy(std::move(p));
+    CHECK(contains(read(f, picked), "E_PERMISSION_DENIED"));
+  }
+  {
+    // Deny rules still win over a persisted grant.
+    Fixture f(Profile::Standard, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
+    auto p = f.rt->policy();
+    p.capabilities.front().scopes.at("fs").deny.push_back(picked);
+    f.rt->set_policy(std::move(p));
+    std::string r = read(f, picked);
+    CHECK(contains(r, "E_PERMISSION_DENIED"));
+    CHECK(contains(r, "scope-denied"));
+  }
+  {
+    // window.create (or any later window) never inherits a manifest label's
+    // persisted grant, even with the permission.
+    Fixture f(Profile::Standard, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
+    CHECK(contains(read(f, picked), R"("value":"media")"));
+    fake::close(f.w);
+    fake::drain_once(1);
+    WindowOptions o;
+    o.label = "main";
+    CHECK(f.rt->open_window(o).has_value());
+    f.w = fake::window(1);
+    CHECK(f.w != nullptr);
+    CHECK(contains(read(f, picked), "E_PERMISSION_DENIED"));
+    CHECK(contains(f.call("dialog.listGrants"), R"("value":[])"));
+  }
+}
+
+TEST(persisted_grants_symlink_swap_and_restore) {
+#if defined(_WIN32)
+  std::printf("  skipped: symbolic links need a privilege on Windows\n");
+  return;
+#else
+  LINUX_MODULES_ONLY();
+  PersistentAppData ad, media;
+  std::string picked = media.dir + "/clip.txt";
+  std::string secret = media.dir + "/secret.txt";
+  write_file(picked, "media");
+  write_file(secret, "secret");
+  ad.write("grants.json", grants_for_window("main", grant_entry(1, picked)));
+  Fixture f(Profile::Standard, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
+  auto read = [&](const std::string &path) {
+    return f.call("fs.readTextFile", R"({"path":)" + quote(path) + "}");
+  };
+  CHECK(contains(read(picked), R"("value":"media")"));
+  // The user picked the file, not whatever a later symlink points at.
+  std::error_code ec;
+  fsys::remove(fsys::u8path(picked), ec);
+  CHECK(!ec);
+  fsys::create_symlink(fsys::u8path(secret), fsys::u8path(picked), ec);
+  if (ec) {
+    std::printf("  skipped: cannot create a symlink here\n");
+    return;
+  }
+  std::string swapped = read(picked);
+  CHECK(contains(swapped, "E_PERMISSION_DENIED"));
+  CHECK(!contains(swapped, R"("value":"secret")"));
+  // Replacing the link with the original file restores the grant.
+  fsys::remove(fsys::u8path(picked), ec);
+  write_file(picked, "media");
+  CHECK(contains(read(picked), R"("value":"media")"));
+  // A deny rule for the granted path wins over the persisted grant.
+  auto p = f.rt->policy();
+  p.capabilities.front().scopes.at("fs").deny.push_back(picked);
+  f.rt->set_policy(std::move(p));
+  std::string denied = read(picked);
+  CHECK(contains(denied, "E_PERMISSION_DENIED"));
+  CHECK(contains(denied, "scope-denied"));
+#endif
+}
+
+TEST(persisted_grants_file_guards) {
+  LINUX_MODULES_ONLY();
+  PersistentAppData ad, media;
+  std::string picked = media.dir + "/clip.txt";
+  write_file(picked, "media");
+  auto expect_ignored = [&](const std::string &text, const std::string &reason) {
+    ad.write("grants.json", text);
+    Fixture f(Profile::Standard, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
+    CHECK(contains(f.call("fs.readTextFile", R"({"path":)" + quote(picked) + "}"), "E_PERMISSION_DENIED"));
+    std::string log = read_text(f.ctx.dirs.app_log + "/app.log");
+    CHECK(contains(log, "ignoring the grants file"));
+    CHECK(contains(log, reason));
+  };
+  expect_ignored("not json", "not valid JSON");
+  expect_ignored(std::string((1u << 20) + 1, 'x'), "larger than 1 MiB");
+  expect_ignored(R"({"version":1,"app":"other","windows":{}})", "another app id");
+  expect_ignored(R"({"version":1,"app":"dev.tureen.tests.modules","windows":{},"extra":1})",
+                 "expected exactly a version, app and windows object");
+  expect_ignored(grants_for_window("main", grant_entry(1, picked) + "," + grant_entry(1, picked + "2")),
+                 "duplicate entry id");
+  expect_ignored(grants_for_window("main", grant_entry(1, picked) + "," + grant_entry(2, picked)), "duplicate entry");
+  expect_ignored(grants_for_window("main",
+                                   R"({"id":1,"path":)" + quote(picked) +
+                                       R"(,"access":"fs:read","recursive":false,"addedAt":1,"extra":true})"),
+                 "exactly id, path");
+  expect_ignored(grants_for_window("main",
+                                   R"({"id":1,"path":)" + quote(picked) +
+                                       R"(,"access":"execute","recursive":false,"addedAt":1})"),
+                 "not fs:read or fs:write");
+  std::string many;
+  for (int i = 0; i < 1025; i++)
+    many += (i ? "," : "") + grant_entry(static_cast<uint64_t>(i + 1), media.dir + "/f" + std::to_string(i));
+  expect_ignored(grants_for_window("main", many), "more than 1024");
+}
+
+TEST(grants_private_path) {
+  LINUX_MODULES_ONLY();
+  Fixture f(Profile::Standard);
+  std::string picked = f.outside + "/picked.txt";
+  write_file(picked, "chosen");
+  fake::next_file_dialog({picked});
+  CHECK(f.ok(f.call("dialog.open", R"({"persist":true})")));
+  std::string dir = f.ctx.dirs.app_data + "/.tureen";
+  std::string file = dir + "/grants.json";
+  CHECK(fsys::exists(file));
+
+  auto denied = [&](const std::string &op, const std::string &args) {
+    std::string r = f.call(op, args);
+    CHECK(contains(r, "E_PERMISSION_DENIED"));
+    CHECK(contains(r, "reserved-path"));
+  };
+  denied("fs.readTextFile", R"({"path":)" + quote(file) + "}");
+  denied("fs.readFile", R"({"path":)" + quote(file) + "}");
+  denied("fs.readTextFile", R"({"path":)" + quote(dir) + "}");
+  denied("fs.readDir", R"({"path":)" + quote(dir) + "}");
+  denied("fs.writeTextFile", R"({"path":)" + quote(file) + R"(,"contents":"forge"})");
+  denied("fs.writeFile", R"({"path":)" + quote(file) + R"(,"append":true})");
+  denied("fs.remove", R"({"path":)" + quote(file) + "}");
+  denied("fs.remove", R"({"path":)" + quote(f.ctx.dirs.app_data) + R"(,"recursive":true})");
+  CHECK(fsys::exists(file));
+  // A sibling with the same prefix is not private.
+  CHECK(f.ok(f.call("fs.writeTextFile",
+                    R"({"path":)" + quote(f.ctx.dirs.app_data + "/.tureen-other") + R"(,"contents":"ok"})")));
+
+  // The asset route uses the same scope check.
+  int asset = fake::request(f.w, "GET", "tureen://app/__tureen/file?path=" + file);
+  auto response = fake::response(asset);
+  CHECK(response.has_value());
+  if (response) CHECK_EQ(response->status, 403);
+
+  // Writes, creates and removals under the private directory are denied, not
+  // just access to the grants file itself.
+  denied("fs.writeTextFile", R"({"path":)" + quote(dir + "/new.txt") + R"(,"contents":"forge"})");
+  denied("fs.mkdir", R"({"path":)" + quote(dir + "/sub") + R"(,"recursive":true})");
+  denied("fs.remove", R"({"path":)" + quote(dir + "/new.txt") + "}");
+
+  // Every window gets the denial, including one created later.
+  auto id = f.rt->open_window({});
+  CHECK(id.has_value());
+  tureen_window *second = fake::window(1);
+  CHECK(second != nullptr);
+  if (second) {
+    std::string msg = R"({"k":"call","id":1,"op":"fs.readTextFile","args":{"path":)" + quote(file) + "}}";
+    int t = fake::send(second, msg);
+    fake::settle([&] { return fake::reply(t).has_value(); }, 5000);
+    std::string r = fake::reply(t).value_or("");
+    CHECK(contains(r, "E_PERMISSION_DENIED"));
+    CHECK(contains(r, "reserved-path"));
+  }
+  // The denied writes did not change the store.
+  CHECK(contains(f.call("fs.readTextFile", R"({"path":)" + quote(picked) + "}"), R"("value":"chosen")"));
+}
+
+TEST(grants_private_path_process) {
+  POSIX_ONLY();
+  Fixture f;
+  std::string picked = f.outside + "/picked.txt";
+  write_file(picked, "chosen");
+  fake::next_file_dialog({picked});
+  CHECK(f.ok(f.call("dialog.open", R"({"persist":true})")));
+  std::string file = f.ctx.dirs.app_data + "/.tureen/grants.json";
+  merge_commands(f, R"({"process":{"commands":{"readarg":{"program":")" + std::string(kEcho) +
+                        R"(","args":[{"path":"read"}]}}}})");
+  std::string r = f.call("process.run", R"({"command":"readarg","args":[)" + quote(file) + "]}");
+  CHECK(contains(r, "E_PERMISSION_DENIED"));
+  CHECK(contains(r, "reserved-path"));
+}
+
 TEST(subtree_denials) {
   LINUX_MODULES_ONLY();
   Fixture f;
@@ -581,6 +919,68 @@ TEST(desktop_services) {
   CHECK(!fake::tray_visible());
 
   CHECK(contains(f.call("deeplink.getCurrent"), "tureen-test://open/1"));
+}
+
+TEST(drop_grants) {
+  LINUX_MODULES_ONLY();
+  Fixture f;
+  std::string inside = f.root + "/inside.txt";
+  std::string dropped = f.outside + "/dropped.txt";
+  write_file(inside, "inside");
+  write_file(dropped, "dropped");
+  CHECK(!f.ok(f.call("dragdrop.enable", R"({"grant":"forever"})")));  // enum
+  // "none" delivers the allowed path but adds nothing.
+  CHECK(f.ok(f.call("dragdrop.enable")));
+  fake::drop(f.w, {inside});
+  fake::drain_once(1);
+  CHECK(f.events_contain(quote(inside)));
+  CHECK(contains(f.call("dialog.listGrants"), R"("value":[])"));
+  // "session" grants the delivered path before the event.
+  CHECK(f.ok(f.call("dragdrop.enable", R"({"grant":"session"})")));
+  fake::drop(f.w, {dropped});
+  CHECK(contains(f.call("fs.readTextFile", R"({"path":)" + quote(dropped) + "}"), R"("value":"dropped")"));
+  fake::drain_once(1);
+  CHECK(f.events_contain(quote(dropped)));
+  std::string grants = f.call("dialog.listGrants");
+  CHECK(contains(grants, R"("persisted":false)"));
+  auto id = grant_id_for(grants, dropped, false);
+  CHECK(id.has_value());
+  if (id) {
+    CHECK(f.ok(f.call("dialog.revokeGrant", R"({"id":)" + std::to_string(*id) + "}")));
+    CHECK(contains(f.call("fs.readTextFile", R"({"path":)" + quote(dropped) + "}"), "E_PERMISSION_DENIED"));
+  }
+  // A withheld path is never granted.
+  std::string secret = f.outside + "/secret.txt";
+  write_file(secret, "secret");
+  auto p = f.rt->policy();
+  p.capabilities.front().scopes.at("fs").deny.push_back(secret);
+  f.rt->set_policy(std::move(p));
+  CHECK(f.ok(f.call("dragdrop.enable", R"({"grant":"persistent"})")));
+  fake::drop(f.w, {secret});
+  fake::drain_once(1);
+  CHECK(!contains(f.call("dialog.listGrants"), "secret.txt"));
+  CHECK(!fsys::exists(f.ctx.dirs.app_data + "/.tureen/grants.json") ||
+        !contains(read_text(f.ctx.dirs.app_data + "/.tureen/grants.json"), "secret.txt"));
+}
+
+TEST(drop_grants_persist_across_restart) {
+  LINUX_MODULES_ONLY();
+  PersistentAppData ad, media;
+  std::string dropped = media.dir + "/clip.txt";
+  write_file(dropped, "clip");
+  {
+    Fixture f(Profile::Standard, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
+    CHECK(f.ok(f.call("dragdrop.enable", R"({"grant":"persistent"})")));
+    fake::drop(f.w, {dropped});
+    fake::drain_once(1);
+    CHECK(contains(f.call("fs.readTextFile", R"({"path":)" + quote(dropped) + "}"), R"("value":"clip")"));
+    CHECK(contains(f.call("dialog.listGrants"), R"("persisted":true)"));
+    CHECK(contains(ad.read("grants.json"), quote(dropped)));
+  }
+  {
+    Fixture f(Profile::Standard, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
+    CHECK(contains(f.call("fs.readTextFile", R"({"path":)" + quote(dropped) + "}"), R"("value":"clip")"));
+  }
 }
 
 TEST(tray_decode_budget) {
@@ -889,11 +1289,12 @@ TEST(process_stdout_file) {
 }
 
 // term is delivered to the process group; a command that ignores it stays up
-// until kill. An unknown signal is rejected by the operation schema.
+// until kill. The shell restarts its sleep child after each signal, so the
+// process group stays alive regardless of which command the signal reaches.
 TEST(process_signals) {
   POSIX_ONLY();
   Fixture f;
-  merge_commands(f, R"({"process":{"commands":{"stubborn":{"program":"sh","args":["-c","trap '' TERM; printf ready; sleep 5"]}}}})");
+  merge_commands(f, R"({"process":{"commands":{"stubborn":{"program":"sh","args":["-c","trap '' TERM; printf ready; while :; do sleep 1; done"]}}}})");
   CHECK(f.ok(f.call("process.spawn", R"({"command":"stubborn"})")));
   fake::settle([&] { return f.events_contain("ready"); }, 2000);
   CHECK(f.events_contain("ready"));

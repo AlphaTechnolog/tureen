@@ -142,7 +142,7 @@ Tier legend: **core** = in every runtime; **std** = in the `standard` profile;
 | `path` | core | app data/config/cache/log dirs, home, temp, resource and executable dirs | no filesystem access by itself |
 | `os` | core | platform, arch, version, locale, `supports()` | |
 | `fs` | std | read/write text and bytes, stat, readDir, mkdir, remove, rename, watch, streams | path scopes mandatory |
-| `dialog` | std | open/save file, message, confirm | |
+| `dialog` | std | open/save file, message, confirm, list/revoke grants | picks are session grants; `persist` makes them durable |
 | `clipboard` | std | text, image, HTML | |
 | `shell` | std | `open` URL/path with default handler | spawn lives in `process` |
 | `notification` | std | show, permission state | |
@@ -155,7 +155,7 @@ Tier legend: **core** = in every runtime; **std** = in the `standard` profile;
 | `store` | opt | persistent key-value store | |
 | `sql` | opt | SQLite | adds SQLite to the binary |
 | `deeplink` | opt | register and receive URL schemes | install-time registration differs per OS |
-| `dragdrop` | std | file drop events with paths gated by scopes | core until Phase 6; it needs a window and the `fs` scope |
+| `dragdrop` | std | file drop events with paths gated by scopes; optional session or persisted grants | core until Phase 6; it needs a window and the `fs` scope |
 | `updater` | opt | check, download, verify signature, install | |
 | `log` | opt | structured logs to file and console | |
 | `devbridge` | dev | inspection and automation | never in release |
@@ -188,6 +188,62 @@ Profiles: the release runtime (`tureen-runtime`) is built with the
 `TUREEN_RUNTIME_PROFILE` to `standard` (core and std) or `full` (all
 modules). Sample apps and the dev runtime use `full`
 ([ADR 0010](../decisions/0010-module-settings-and-session-grants.md)).
+
+### Persistent grants (P4a)
+
+[ADR 0013](../decisions/0013-persistent-file-grants.md) makes a user pick
+survive a restart. `dialog.open` and `dialog.save` accept `persist: true`
+(default `false`), and `dragdrop.enable` accepts
+`grant: "none" | "session" | "persistent"` (default `"none"`). A drop with a
+grant mode resolves each path, checks `fs:read`, and adds the grant before
+`dragdrop.drop` names the path. A path denied by a deny rule, a missing
+`fs:read` permission, a reserved path or an invalid path stays withheld and
+is never granted.
+
+Persisted grants live in `$APPDATA/.tureen/grants.json` (directory `0700`,
+file `0600`, written atomically). The file is app-global, not
+project-global: a project reopened on another machine or account re-picks
+its media. It is keyed by app id and manifest window label:
+
+```json
+{
+  "version": 1,
+  "app": "com.example.editor",
+  "windows": {
+    "main": [
+      { "id": 7, "path": "/Volumes/Media/clip.mp4", "access": "fs:read",
+        "recursive": false, "addedAt": 1765500000000 }
+    ]
+  }
+}
+```
+
+Entries carry a stable id, the canonical path, `access` (`fs:read` or
+`fs:write`; `dialog.listGrants` reports these as `read` and `write`), the
+recursive flag and the epoch milliseconds. The store is capped at 1024
+entries and 1 MiB; a malformed, oversized, duplicate or unknown-shape file
+is ignored with a log line and never trusted. `$APPDATA/.tureen` is a
+registered private path, so `fs`, the asset route and process path arguments
+deny it with `reserved-path` even when the page's scope allows `$APPDATA/**`.
+
+Persisted entries are applied only to a window created from
+`tureen.json` `windows[]` with the same label, never to `window.create`.
+They become session-style capabilities: they add allow rules only, so a
+window that no longer has `fs:read` or `fs:write` cannot use them, and deny
+rules still win. A dynamic window, or an unavailable store, falls back to a
+session grant and the runtime logs it. Symlinks are resolved again on every
+use, so a target swapped after the pick does not match. `dialog.listGrants`
+returns session and persisted grants with `persisted` and `addedAt`;
+`dialog.revokeGrant` deletes the persisted entry and rebuilds the policy
+immediately.
+
+**VERIFIED** by [`test_modules`](../../runtime/tests/test_modules.cpp)
+(restart, list and revoke, capability and label binding, symlink swap, deny
+wins, file guards, private path, drop grants) and
+[`test_runtime`](../../runtime/tests/test_runtime.cpp) (file parser).
+Windows file modes and the real platform pickers in this phase are
+**UNVERIFIED**; the file code is shared and covered by the macOS POSIX
+tests.
 
 ## Configuration
 

@@ -14,6 +14,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "grant_store.h"
 #include "json.h"
 #include "policy.h"
 #include "tureen/pal.h"
@@ -163,6 +164,9 @@ struct WindowOptions {
   std::string url = "tureen://app/index.html";
   bool devtools = false;
   bool visible = true;  // false: opened hidden, shown by set_window_visible or focus_window
+  // True only for windows created from tureen.json `windows[]`. Persisted
+  // grants (ADR 0013) apply to these windows, never to `window.create`.
+  bool from_manifest = false;
   void (*initial_load)(int ok) = nullptr;
 };
 
@@ -179,6 +183,15 @@ struct SessionGrant {
   uint64_t id = 0;
   std::string permission, scope, value;
   bool tree = false;  // also everything below `value`
+  int64_t added_at = 0;  // epoch milliseconds
+};
+
+// The outcome of Runtime::revoke_grant.
+struct GrantRevocation {
+  bool found = false;
+  bool persisted = false;
+  bool saved = true;  // false: the persisted store could not be rewritten
+  int error = 0;      // errno when saved is false
 };
 
 class TaskPool;
@@ -273,6 +286,22 @@ class Runtime {
                              bool tree);
   bool revoke_session_grant(uint64_t window_id, uint64_t grant_id);
   std::vector<SessionGrant> session_grants(uint64_t window_id) const;
+
+  // ---- persistent grants (ADR 0013) ----
+  // Configures the app-global store at <app data>/.tureen/grants.json, makes
+  // the directory runtime-private and loads the file. Call before the first
+  // window is opened; a bad file is ignored and reported through `log`.
+  void configure_grant_store(std::string app_data_dir, std::string app_id,
+                             std::function<void(const char *level, const std::string &message)> log = {});
+  // Adds a persisted fs:read or fs:write grant for a window created from
+  // tureen.json windows[]. Returns the stable grant id, or 0 when persistence
+  // is unavailable or the window may not own a persisted grant.
+  uint64_t add_persisted_grant(uint64_t window_id, std::string permission, std::string value, bool tree);
+  // Revokes a session grant, or a persisted grant of this manifest window.
+  // A persisted deletion is written before the policy changes.
+  GrantRevocation revoke_grant(uint64_t window_id, uint64_t grant_id);
+  // Persisted entries whose label is this manifest window's label.
+  std::vector<grants::Entry> persisted_grants(uint64_t window_id) const;
   // Called on the main thread after a window closed (its calls are gone).
   void on_window_closed(std::function<void(uint64_t window_id)> fn);
   // The PAL window of a window id and back (nullptr / 0 if gone).

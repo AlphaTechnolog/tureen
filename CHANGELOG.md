@@ -238,6 +238,18 @@ once releases begin.
   validated as absolute regular executables, and are audited at `info`
   level ([API design](specs/core/API_DESIGN.md#configuration),
   [security](specs/security/SECURITY_MODEL.md)).
+- Persistent file grants: `dialog.open` and `dialog.save` accept
+  `persist: true`, and `dragdrop.enable` accepts
+  `grant: "none" | "session" | "persistent"`. Grants are stored
+  app-globally by app id and manifest window label in an atomic
+  `0700`/`0600` `$APPDATA/.tureen/grants.json`, capped at 1024 entries and
+  1 MiB; malformed, oversized, duplicate or unknown-shape files are ignored
+  with a log line. They add allow rules only (the window still needs
+  `fs:read`/`fs:write`, deny rules win), apply only to manifest windows,
+  resolve symlinks at use time, and are listed and revoked with
+  `dialog.listGrants`/`dialog.revokeGrant` ([ADR 0013](specs/decisions/0013-persistent-file-grants.md),
+  [API design](specs/core/API_DESIGN.md#persistent-grants-p4a),
+  [security](specs/security/SECURITY_MODEL.md)).
 
 ### Changed
 

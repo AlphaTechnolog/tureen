@@ -76,8 +76,8 @@ runtime features must be usable by any app.
 | P2b | Dev-only asset fallback for media on the Vite origin | P2 | done |
 | P3a | Bundle manifest, resources, icon/plist, `$EXEDIR`, doctor | P1 | done |
 | P3b | Program candidates and the user program override | P3a | done |
-| P4a | Persistent grants and drop grants | P2 | next |
-| P4b | Cancellable window close guard | P4a | pending |
+| P4a | Persistent grants and drop grants | P2 | done |
+| P4b | Cancellable window close guard | P4a | next |
 | P5a | Window chrome and state restore | P4b | pending |
 | P5b | Custom-titlebar `startDragging` | P5a | pending |
 | P6a | Menu roles, item and submenu updates, event routing | P5b | pending |

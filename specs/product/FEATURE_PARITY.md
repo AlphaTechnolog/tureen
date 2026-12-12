@@ -36,7 +36,7 @@ Classifications are product judgment, not implementation claims. The
 | Multi-webview in one window | optional | P3 |
 | Mobile: barcode-scanner, biometric, geolocation, haptics, nfc | mobile modules | P2–P3 |
 | stronghold | OS credential store module (`secrets`) | P2 |
-| persisted-scope | revocable persistent grants in the core policy engine | P1 |
+| persisted-scope | revocable persistent grants in the core policy engine | P1 — implemented for desktop runtimes (**VERIFIED** by unit tests; Windows file modes and real platform pickers **UNVERIFIED**) |
 | localhost plugin | n.a. (packaged assets served without a listener) | — |
 | Isolation pattern | Replaced by origin-bound capabilities + optional isolated bridge frame, decided after threat review | P2 |
 | WebDriver (`tauri-driver`) | Dev bridge + WebDriver adapter; macOS covered by the bridge | P1 |
