@@ -72,9 +72,9 @@ runtime features must be usable by any app.
 |---|---|---|---|
 | P0 | Branch, worktree, CodeGraph, baseline build, this plan | — | done |
 | P1 | Process templates, binary output, signals, cwd, env | P0 | done |
-| P2 | Asset protocol with Range and PAL request headers | P0 | in progress |
-| P2b | Dev-only asset fallback for media on the Vite origin | P2 | pending |
-| P3a | Bundle manifest, resources, icon/plist, `$EXEDIR`, doctor | P1 | in progress |
+| P2 | Asset protocol with Range and PAL request headers | P0 | done |
+| P2b | Dev-only asset fallback for media on the Vite origin | P2 | in progress |
+| P3a | Bundle manifest, resources, icon/plist, `$EXEDIR`, doctor | P1 | done |
 | P3b | Program candidates and the user program override | P3a | pending |
 | P4a | Persistent grants and drop grants | P2 | pending |
 | P4b | Cancellable window close guard | P4a | pending |
@@ -371,6 +371,21 @@ and closing a dirty window asks the page first.
   window gets session grants only. Key the store by app id and manifest
   label.
 - Add a fuzz target for the grants file.
+- **Private paths.** Add `Runtime::add_private_path` and make
+  `Runtime::check_scope` deny an `fs`/`path` check whose resolved value is
+  under a private path, even when an allow rule matches. Register
+  `$APPDATA/security` before the modules. The grants file, the process
+  override file and any future runtime-owned state live there; `fs` and the
+  asset routes cannot read or write them.
+- **File shape.** `{ "version": 1, "windows": { "<label>": [ { "path",
+  "access", "recursive", "addedAt" } ] } }`. Load before the first window,
+  apply only to windows created from `windows[]`, and keep the in-memory
+  grant ids. A malformed file is ignored with a log line. Write 0600
+  atomically with a 0700 directory.
+- **Window origin.** `WindowOptions` gains `from_manifest` (false by
+  default); the release and dev hosts set it for manifest windows, and
+  `window.create` never does. Persisted grants are applied only to those
+  windows.
 
 ### Close guard
 
