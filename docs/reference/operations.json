@@ -1801,6 +1801,27 @@
       }
     },
     {
+      "op": "path.executableDir",
+      "module": "path",
+      "summary": "The directory of the running executable: Contents/MacOS inside a macOS app bundle.",
+      "permission": "path:read",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "since": "0.7.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "string"
+      }
+    },
+    {
       "op": "path.documentDir",
       "module": "path",
       "summary": "The user's documents directory.",

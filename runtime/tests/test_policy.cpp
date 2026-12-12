@@ -292,7 +292,13 @@ TEST(manifest_parse) {
     "security": { "csp": "default-src 'self'" },
     "frontend": { "root": "web", "devServer": "none", "devUrl": "http://127.0.0.1:5173/", "dist": "web/out",
                   "buildCommand": "npm run build" },
-    "bundle": {}
+    "bundle": {
+      "externalBin": ["bin/ffmpeg", "bin/ffprobe"],
+      "resources": ["assets", "licenses/third-party.txt"],
+      "icon": "icons/icon.icns",
+      "copyright": "Copyright 2026 Example",
+      "macos": { "minimumSystemVersion": "13.0", "category": "public.app-category.video" }
+    }
   })", error);
   if (!m) std::fprintf(stderr, "manifest: %s\n", error.c_str());
   CHECK(m.has_value());
@@ -310,6 +316,23 @@ TEST(manifest_parse) {
     CHECK_EQ(m->frontend.dev_url, std::string("http://127.0.0.1:5173/"));
     CHECK_EQ(m->frontend.dist, std::string("web/out"));
     CHECK_EQ(m->frontend.build_command, std::string("npm run build"));
+    CHECK_EQ(m->bundle.external_bin.size(), size_t(2));
+    CHECK_EQ(m->bundle.external_bin[0], std::string("bin/ffmpeg"));
+    CHECK_EQ(m->bundle.resources.size(), size_t(2));
+    CHECK_EQ(m->bundle.resources[1], std::string("licenses/third-party.txt"));
+    CHECK_EQ(m->bundle.icon, std::string("icons/icon.icns"));
+    CHECK_EQ(m->bundle.copyright, std::string("Copyright 2026 Example"));
+    CHECK_EQ(m->bundle.macos.minimum_system_version, std::string("13.0"));
+    CHECK_EQ(m->bundle.macos.category, std::string("public.app-category.video"));
+  }
+  // Bundle defaults: a bare object leaves the arrays empty and macOS at 11.0.
+  if (auto d = parse_manifest(R"({"bundle":{}})", error)) {
+    CHECK(d->bundle.external_bin.empty());
+    CHECK(d->bundle.resources.empty());
+    CHECK(d->bundle.icon.empty());
+    CHECK_EQ(d->bundle.macos.minimum_system_version, std::string("11.0"));
+  } else {
+    CHECK(false);
   }
   for (bool declared : {false, true}) {
     auto with_plugins = parse_manifest(declared ? R"({"plugins":{"custom":{}}})" : R"({"plugins":{}})", error);
@@ -336,6 +359,22 @@ TEST(manifest_parse) {
   bad(R"({"frontend":{"dist":"../x"}})", "frontend.dist");
   bad(R"({"frontend":{"buildCommand":"a\nb"}})", "frontend.buildCommand");
   bad(R"({"frontend":{"output":"x"}})", "frontend.output: unknown key");
+  bad(R"({"bundle":[]})", "bundle: expected an object");
+  bad(R"({"bundle":{"targets":["app"]}})", "bundle.targets: unknown key");
+  bad(R"({"bundle":{"externalBin":"bin/ffmpeg"}})", "bundle.externalBin: expected an array");
+  bad(R"({"bundle":{"externalBin":["/usr/bin/ffmpeg"]}})", "bundle.externalBin[0]");
+  bad(R"({"bundle":{"externalBin":["../ffmpeg"]}})", "bundle.externalBin[0]");
+  bad(R"({"bundle":{"externalBin":[1]}})", "bundle.externalBin[0]");
+  bad(R"({"bundle":{"resources":["assets/../../x"]}})", "bundle.resources[0]");
+  bad(R"({"bundle":{"resources":["."]}})", "bundle.resources[0]");
+  bad(R"({"bundle":{"icon":"icons/icon.png"}})", "bundle.icon: expected a .icns file");
+  bad(R"({"bundle":{"icon":"/icons/icon.icns"}})", "bundle.icon");
+  bad(R"({"bundle":{"copyright":"a\nb"}})", "bundle.copyright: must be a single line");
+  bad(R"({"bundle":{"macos":[]}})", "bundle.macos: expected an object");
+  bad(R"({"bundle":{"macos":{"minimumSystemVersion":"13.x"}}})", "bundle.macos.minimumSystemVersion");
+  bad(R"({"bundle":{"macos":{"minimumSystemVersion":"13."}}})", "bundle.macos.minimumSystemVersion");
+  bad(R"({"bundle":{"macos":{"minimumSystemVersion":"13.0","deployment":"x"}}})", "bundle.macos.deployment: unknown key");
+  bad(R"({"bundle":{"macos":{"category":""}}})", "bundle.macos.category");
   CHECK(valid_project_path("web"));
   CHECK(valid_project_path("a/b"));
   CHECK(valid_project_path("."));

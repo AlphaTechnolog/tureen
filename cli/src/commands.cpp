@@ -30,6 +30,7 @@ std::vector<std::string> peers(const std::string &role, const std::string &proje
 #include <direct.h>
 #else
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace tureen::cli {
@@ -549,8 +550,8 @@ int doctor_main(const std::vector<std::string> &argv) {
   if (a->has("--help")) {
     std::printf(
         "Usage: tureen doctor [--project <dir>] [--json]\n\n"
-        "Checks the project, frontend toolchain, dev runtime and WebView, display, sessions,\n"
-        "store and paired devices. Prints a table with a fix for each problem.\n"
+        "Checks the project, bundle paths, frontend toolchain, dev runtime and WebView, display,\n"
+        "sessions, store and paired devices. Prints a table with a fix for each problem.\n"
         "Exit 0 when there are no errors (warnings allowed); otherwise the exit code of the\n"
         "first error (3 configuration, 4 environment). --json adds a summary and the checks.\n");
     return 0;
@@ -624,6 +625,43 @@ int doctor_main(const std::vector<std::string> &argv) {
         }
     if (overlaps > 20) add("grants", 1, std::to_string(overlaps - 20) + " more overlapping grants");
     if (overlaps == 0) add("grants", 0, "no overlapping grants");
+  }
+  // Bundle: every declared path exists at build time and external binaries
+  // carry the executable bit (no mode bits on Windows).
+  if (m) {
+    const size_t entries = m->bundle.external_bin.size() + m->bundle.resources.size() +
+                           (m->bundle.icon.empty() ? 0 : 1);
+    int failures = 0;
+    auto missing = [&](const char *id, const char *key, size_t index, bool indexed, const std::string &rel) {
+      std::string where = std::string("tureen.json: ") + key + (indexed ? "[" + std::to_string(index) + "]" : "");
+      add(id, 2, where + " \"" + rel + "\" does not exist", "create it or remove the entry", kConfig);
+      failures++;
+    };
+    for (size_t i = 0; i < m->bundle.external_bin.size(); i++) {
+      const std::string &rel = m->bundle.external_bin[i];
+      std::string path = join_path(*dir, rel);
+      if (!is_file(path)) {
+        missing("bundle.externalBin", "bundle.externalBin", i, true, rel);
+        continue;
+      }
+#if !defined(_WIN32)
+      if (::access(path.c_str(), X_OK) != 0) {
+        add("bundle.externalBin", 2,
+            "tureen.json: bundle.externalBin[" + std::to_string(i) + "] \"" + rel + "\" is not executable",
+            "chmod +x " + rel, kConfig);
+        failures++;
+      }
+#endif
+    }
+    for (size_t i = 0; i < m->bundle.resources.size(); i++) {
+      const std::string &rel = m->bundle.resources[i];
+      std::string path = join_path(*dir, rel);
+      if (!is_file(path) && !is_dir(path)) missing("bundle.resources", "bundle.resources", i, true, rel);
+    }
+    if (!m->bundle.icon.empty() && !is_file(join_path(*dir, m->bundle.icon)))
+      missing("bundle.icon", "bundle.icon", 0, false, m->bundle.icon);
+    if (entries && !failures)
+      add("bundle", 0, std::to_string(entries) + (entries == 1 ? " bundle path exists" : " bundle paths exist"));
   }
   // Frontend
   if (m) {

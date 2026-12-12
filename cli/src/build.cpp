@@ -31,6 +31,7 @@
 #include <cstring>
 #include <filesystem>
 
+#include "bundle.h"
 #include "manifest.h"
 #include "pack.h"
 #include "read_beneath.h"
@@ -342,36 +343,6 @@ std::optional<std::string> zip(std::vector<ArchiveEntry> entries, std::string &e
   return out;
 }
 
-std::string xml_escape(const std::string &s) {
-  std::string o;
-  for (char c : s) {
-    switch (c) {
-      case '&': o += "&amp;"; break;
-      case '<': o += "&lt;"; break;
-      case '>': o += "&gt;"; break;
-      case '"': o += "&quot;"; break;
-      default: o.push_back(c);
-    }
-  }
-  return o;
-}
-
-std::string info_plist(const Manifest &m, const std::string &exe) {
-  std::string v = xml_escape(m.app.version);
-  return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-         "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
-         "<plist version=\"1.0\">\n<dict>\n"
-         "  <key>CFBundleExecutable</key><string>" + xml_escape(exe) + "</string>\n"
-         "  <key>CFBundleIdentifier</key><string>" + xml_escape(m.app.id) + "</string>\n"
-         "  <key>CFBundleName</key><string>" + xml_escape(m.app.name) + "</string>\n"
-         "  <key>CFBundlePackageType</key><string>APPL</string>\n"
-         "  <key>CFBundleShortVersionString</key><string>" + v + "</string>\n"
-         "  <key>CFBundleVersion</key><string>" + v + "</string>\n"
-         "  <key>LSMinimumSystemVersion</key><string>11.0</string>\n"
-         "  <key>NSHighResolutionCapable</key><true/>\n"
-         "</dict>\n</plist>\n";
-}
-
 // Collects regular files under `dir`, skipping hidden entries and, when the
 // dist is the project root, the project's own files.
 bool collect(const std::string &dir, const std::string &project, const std::string &out_dir,
@@ -613,7 +584,13 @@ static int build_impl(const std::vector<std::string> &argv, const WorkerFiles *s
   }
   if (!write_file(join_path(stage, pack_rel), *packed))
     return report({"E_IO", "cannot write the asset pack", "", kFailure}, json_out);
-  if (os == "macos" && !write_file(join_path(stage, top + "/Contents/Info.plist"), info_plist(*m, slug)))
+  // Bundle entries: executables next to the staged executable, resources
+  // under Contents/Resources on macOS (the app root elsewhere).
+  const std::string exe_dir_rel = fs::path(exe_rel).parent_path().generic_string();
+  const std::string resource_rel = os == "macos" ? top + "/Contents/Resources" : top;
+  if (!stage_bundle(*m, *dir, stage, exe_dir_rel, resource_rel, os == "macos", merr))
+    return report({"E_BUNDLE", merr, "check bundle paths in tureen.json", kConfig}, json_out);
+  if (os == "macos" && !write_file(join_path(stage, top + "/Contents/Info.plist"), bundle_info_plist(*m, slug)))
     return report({"E_IO", "cannot write Info.plist", "", kFailure}, json_out);
   bool signed_ok = false;
   if (auto sign = a->get("--sign-command")) {
@@ -713,6 +690,17 @@ static int build_impl(const std::vector<std::string> &argv, const WorkerFiles *s
     as.set("bytes", Value::number(static_cast<int64_t>(raw_bytes)));
     as.set("packBytes", Value::number(static_cast<int64_t>(packed->size())));
     v.set("assets", std::move(as));
+    if (!m->bundle.external_bin.empty() || !m->bundle.resources.empty() || !m->bundle.icon.empty()) {
+      Value b = Value::object();
+      Value bins = Value::array();
+      for (const auto &x : m->bundle.external_bin) bins.push(Value::string(x));
+      b.set("externalBin", std::move(bins));
+      Value res = Value::array();
+      for (const auto &x : m->bundle.resources) res.push(Value::string(x));
+      b.set("resources", std::move(res));
+      if (!m->bundle.icon.empty()) b.set("icon", Value::string(m->bundle.icon));
+      v.set("bundle", std::move(b));
+    }
     v.set("signed", Value::boolean(signed_ok));
     Value t = Value::object();
     t.set("frontendMs", Value::number(fe_ms));

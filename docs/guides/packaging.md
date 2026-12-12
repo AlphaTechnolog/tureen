@@ -29,3 +29,38 @@ in the [packaging results](../../runtime/RESULTS.md#phase-5). Signing the
 runtime manifest is distinct from OS package signing.
 Maintainers producing the signed runtime origin follow
 [releasing](releasing.md).
+
+## Bundle executables and resources
+
+Declare files that travel with the app in `tureen.json`:
+
+```json
+"bundle": {
+  "externalBin": ["bin/ffmpeg", "bin/ffprobe"],
+  "resources": ["assets", "licenses/third-party.txt"],
+  "icon": "icons/icon.icns",
+  "copyright": "Copyright 2026 Example",
+  "macos": { "minimumSystemVersion": "13.0", "category": "public.app-category.video" }
+}
+```
+
+`externalBin` lists executable files. `tureen build` copies each next to the
+staged executable, which is `Contents/MacOS` inside a macOS app, and sets mode
+`0755`. `resources` lists files or directories; they keep their
+project-relative path under `Contents/Resources` on macOS and under the app
+root on Linux and Windows. On macOS the build also copies `icon` into
+`Contents/Resources` and writes `CFBundleIconFile`, `CFBundleDisplayName`,
+`LSMinimumSystemVersion` (default `11.0`), `LSApplicationCategoryType` and
+`NSHumanReadableCopyright` into `Info.plist`.
+
+Every path is relative to the project, cannot contain `..`, and must exist
+when you build. The build fails with `E_BUNDLE` for a missing path or a
+symbolic link that leaves the project. `tureen doctor` reports missing paths
+and external binaries without the executable bit (except on Windows, which has
+no mode bits). `tureen build --json` reports the staged entries under
+`bundle`.
+
+At runtime, `path.executableDir` and the `$EXEDIR` scope variable name the
+executable's directory. `$RESOURCE` and `path.resourceDir` name the resource
+directory: `Contents/Resources` inside a macOS app bundle, the executable's
+directory elsewhere.

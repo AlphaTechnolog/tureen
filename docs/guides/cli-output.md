@@ -101,9 +101,9 @@ the text of your project.
 
 ## Doctor
 
-`tureen doctor` checks the project, the frontend toolchain, the dev runtime
-and the system WebView, the display, dev sessions, the global store and
-paired devices, and prints a table:
+`tureen doctor` checks the project, bundle paths, the frontend toolchain, the
+dev runtime and the system WebView, the display, dev sessions, the global
+store and paired devices, and prints a table:
 
 ```text
 tureen doctor (tureen 0.6.0)

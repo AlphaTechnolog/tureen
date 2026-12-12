@@ -26,6 +26,9 @@
 #include "ops.h"
 #include "runtime.h"
 #include "std_modules.h"
+// Bundle staging is header-only so this test shares it with `tureen build`
+// without linking the CLI's distribution library (no CMake target change).
+#include "../../cli/src/bundle.h"
 
 using namespace tureen;
 namespace fsys = std::filesystem;
@@ -1292,6 +1295,161 @@ TEST(window_visibility_and_dev_origin) {
     CHECK(fake::visible(fake::window(1)));
   }
   fake::reset();
+}
+
+// $EXEDIR is the executable's own directory; $RESOURCE keeps the resource
+// directory (Contents/Resources in a macOS bundle). path.executableDir
+// reports the former.
+TEST(path_executable_dir) {
+  CHECK_EQ(resource_dir_from("/opt/Example.app/Contents/MacOS"),
+           std::string("/opt/Example.app/Contents/Resources"));
+  CHECK_EQ(resource_dir_from("/opt/example"), std::string("/opt/example"));
+  CHECK_EQ(resource_dir_from(""), std::string(""));
+
+  AppDirs dirs;
+  dirs.executable = "/opt/Example.app/Contents/MacOS";
+  dirs.resource = "/opt/Example.app/Contents/Resources";
+  auto vars = scope_variables(dirs);
+  CHECK_EQ(vars["$EXEDIR"], dirs.executable);
+  CHECK_EQ(vars["$RESOURCE"], dirs.resource);
+  AppDirs empty;
+  const auto empty_vars = scope_variables(empty);
+  CHECK(empty_vars.find("$EXEDIR") == empty_vars.end());
+
+  fake::reset();
+  std::string error;
+  auto caps = policy::parse_capabilities(
+      json::parse(R"([{"id":"c","windows":["main"],"permissions":["path:read"]}])").value, error);
+  CHECK(caps.has_value());
+  Runtime rt;
+  if (caps) {
+    policy::Policy p;
+    p.capabilities = *caps;
+    rt.set_policy(std::move(p));
+  }
+  register_core_modules(rt, AppInfo{}, dirs);
+  CHECK(rt.init() == TUREEN_OK);
+  CHECK(rt.open_window({}).has_value());
+  int t = fake::send(fake::window(0), R"({"k":"call","id":1,"op":"path.executableDir","args":{}})");
+  fake::settle([&] { return fake::reply(t).has_value(); }, 5000);
+  std::string reply = fake::reply(t).value_or("<none>");
+  CHECK(contains(reply, dirs.executable));
+  CHECK(contains(reply, "\"ok\":true"));
+  fake::reset();
+}
+
+// `tureen build` stages bundle.externalBin next to the executable (0755) and
+// bundle.resources under Contents/Resources on macOS (the app root
+// elsewhere), refuses missing paths and symbolic links that leave the
+// project, and fills the plist keys.
+TEST(bundle_staging) {
+  const std::string project = temp_dir(), outside = temp_dir();
+  CHECK(!project.empty() && !outside.empty());
+  if (project.empty() || outside.empty()) return;
+  const fsys::path root = fsys::u8path(project);
+  auto put = [&](const std::string &rel, const std::string &text) {
+    fsys::path p = root / fsys::u8path(rel);
+    std::error_code ec;
+    fsys::create_directories(p.parent_path(), ec);
+    write_file(p.u8string(), text);
+  };
+  put("bin/ffmpeg", "#!/bin/sh\n");
+  put("assets/models/a.json", "{}");
+  put("LICENSE.txt", "MIT\n");
+  put("icons/icon.icns", "icns");
+#if !defined(_WIN32)
+  CHECK(::chmod((root / "bin/ffmpeg").c_str(), 0644) == 0);
+#endif
+  std::string error;
+  auto m = parse_manifest(R"({
+    "app": {"id": "dev.tureen.tests.bundle", "name": "Bundle Test", "version": "1.2.3"},
+    "bundle": {
+      "externalBin": ["bin/ffmpeg"],
+      "resources": ["assets", "LICENSE.txt"],
+      "icon": "icons/icon.icns",
+      "copyright": "Copyright 2026 Tureen",
+      "macos": {"minimumSystemVersion": "13.0", "category": "public.app-category.video"}
+    }
+  })", error);
+  CHECK(m.has_value());
+  if (!m) {
+    std::printf("  manifest: %s\n", error.c_str());
+    std::error_code ignored;
+    fsys::remove_all(root, ignored);
+    fsys::remove_all(fsys::u8path(outside), ignored);
+    return;
+  }
+  auto artifact = [](const std::string &stage, const char *rel) {
+    return fsys::is_regular_file(fsys::u8path(stage) / fsys::u8path(rel));
+  };
+  const std::string stage = temp_dir();
+  CHECK(!stage.empty());
+  bool staged = cli::stage_bundle(*m, project, stage, "Bundle Test.app/Contents/MacOS",
+                                  "Bundle Test.app/Contents/Resources", true, error);
+  if (!staged) std::printf("  stage: %s\n", error.c_str());
+  CHECK(staged);
+  CHECK(artifact(stage, "Bundle Test.app/Contents/MacOS/ffmpeg"));
+  CHECK(artifact(stage, "Bundle Test.app/Contents/Resources/assets/models/a.json"));
+  CHECK(artifact(stage, "Bundle Test.app/Contents/Resources/LICENSE.txt"));
+  CHECK(artifact(stage, "Bundle Test.app/Contents/Resources/icon.icns"));
+#if !defined(_WIN32)
+  struct stat sb {};
+  CHECK(::stat((fsys::u8path(stage) / "Bundle Test.app/Contents/MacOS/ffmpeg").c_str(), &sb) == 0);
+  CHECK_EQ(static_cast<unsigned>(sb.st_mode & 0777), 0755u);
+#endif
+  std::string plist = cli::bundle_info_plist(*m, "bundle-test");
+  CHECK(contains(plist, "<key>CFBundleDisplayName</key><string>Bundle Test</string>"));
+  CHECK(contains(plist, "<key>CFBundleIconFile</key><string>icon.icns</string>"));
+  CHECK(contains(plist, "<key>LSMinimumSystemVersion</key><string>13.0</string>"));
+  CHECK(contains(plist, "<key>LSApplicationCategoryType</key><string>public.app-category.video</string>"));
+  CHECK(contains(plist, "<key>NSHumanReadableCopyright</key><string>Copyright 2026 Tureen</string>"));
+  // Defaults when the bundle section is bare.
+  if (auto bare = parse_manifest(R"({"bundle":{}})", error)) {
+    std::string minimal = cli::bundle_info_plist(*bare, "app");
+    CHECK(contains(minimal, "<key>LSMinimumSystemVersion</key><string>11.0</string>"));
+    CHECK(!contains(minimal, "CFBundleIconFile"));
+    CHECK(!contains(minimal, "LSApplicationCategoryType"));
+    CHECK(!contains(minimal, "NSHumanReadableCopyright"));
+  } else {
+    CHECK(false);
+  }
+  // Non-macOS layout: resources keep their paths under the app root and the
+  // icon is validated but not copied.
+  const std::string flat = temp_dir();
+  CHECK(!flat.empty());
+  error.clear();
+  bool flat_staged = cli::stage_bundle(*m, project, flat, "bundle-test", "bundle-test", false, error);
+  if (!flat_staged) std::printf("  flat stage: %s\n", error.c_str());
+  CHECK(flat_staged);
+  CHECK(artifact(flat, "bundle-test/ffmpeg"));
+  CHECK(artifact(flat, "bundle-test/assets/models/a.json"));
+  CHECK(artifact(flat, "bundle-test/LICENSE.txt"));
+  CHECK(!artifact(flat, "bundle-test/icon.icns"));
+  // A missing entry fails before anything is archived.
+  auto missing = parse_manifest(R"({"bundle":{"externalBin":["bin/missing"]}})", error);
+  CHECK(missing.has_value());
+  if (missing) {
+    const std::string scratch = temp_dir();
+    error.clear();
+    CHECK(!cli::stage_bundle(*missing, project, scratch, "app", "app", false, error));
+    CHECK(contains(error, "does not exist"));
+  }
+  // A symbolic link that leaves the project is refused.
+#if !defined(_WIN32)
+  write_file((fsys::u8path(outside) / "secret.txt").u8string(), "secret");
+  std::error_code ec;
+  fsys::create_symlink(fsys::u8path(outside) / "secret.txt", root / "assets/escape", ec);
+  CHECK(!ec);
+  const std::string linked = temp_dir();
+  error.clear();
+  CHECK(!cli::stage_bundle(*m, project, linked, "app", "app", false, error));
+  CHECK(contains(error, "outside the project"));
+#endif
+  std::error_code ignored;
+  fsys::remove_all(root, ignored);
+  fsys::remove_all(fsys::u8path(outside), ignored);
+  fsys::remove_all(fsys::u8path(stage), ignored);
+  fsys::remove_all(fsys::u8path(flat), ignored);
 }
 
 TEST_MAIN

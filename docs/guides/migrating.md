@@ -78,7 +78,25 @@ also carry a suggested issue title. Line `0` means the file as a whole.
 | `plugins.updater` | Manual: `modules.updater.endpoint` and `pubkeys` |
 | `app.withGlobalTauri` | Manual: import from `@tauri-apps/*` instead of `window.__TAURI__` |
 | `capabilities/*.json` and inline capabilities | `capabilities[]` ([capabilities](#capabilities)) |
-| `tauri.<platform>.conf.json`, `bundle` | Manual review; overlays are not merged |
+| `tauri.<platform>.conf.json` | Manual review; overlays are not merged |
+| `bundle.externalBin` | `bundle.externalBin`; Tureen stages each file with its own basename |
+| `bundle.resources` | `bundle.resources`; files and directories keep their relative paths |
+| `bundle.icon`, `bundle.copyright` | Same keys; the icon must be `.icns` |
+| `bundle.macOS.minimumSystemVersion`, `bundle.macOS.category` | `bundle.macos.minimumSystemVersion` and `bundle.macos.category` |
+
+### Bundled binaries and resources
+
+Tauri sidecars use `<name>-<target-triple>` file names and
+`Command::new_sidecar`. Tureen copies the files you list in
+`bundle.externalBin` next to the app executable and keeps each basename, so
+list the actual source path (`bin/ffmpeg-aarch64-apple-darwin` becomes
+`Contents/MacOS/ffmpeg-aarch64-apple-darwin`). `bundle.resources` accepts
+files and directories like Tauri and keeps the project-relative path under
+`Contents/Resources` on macOS (the app root elsewhere). The macOS metadata
+maps one to one; `bundle.icon` must be a `.icns`, and Tauri's `bundle.macOS`
+object becomes `bundle.macos`. `tureen build` refuses a missing path or a
+symbolic link that leaves the project, and `tureen doctor` lists missing
+paths.
 
 ### Window routes
 

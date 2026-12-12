@@ -217,6 +217,7 @@ void register_core_modules(Runtime &rt, const AppInfo &app, const AppDirs &dirs)
   dir_op("path.homeDir", dirs.home);
   dir_op("path.tempDir", dirs.temp);
   dir_op("path.resourceDir", dirs.resource);
+  dir_op("path.executableDir", dirs.executable);
   dir_op("path.documentDir", dirs.document);
   dir_op("path.downloadDir", dirs.download);
 

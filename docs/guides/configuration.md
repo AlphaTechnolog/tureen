@@ -25,7 +25,15 @@ expects a file at `web/index.html`:
 | `capabilities` | Array; each entry requires a unique `id` and a nonempty `windows` list. Optional `description`, `origins`, `platforms`, `permissions`, `deny` and `scopes`. See [security](security.md). |
 | `security.csp` | Nonempty single-line Content Security Policy string (up to 8192 bytes). |
 | `modules` | Settings, not grants: `process.commands`, `deeplink.schemes`, `deeplink.singleInstance`, `updater.endpoint` and `updater.pubkeys`. See [module examples](modules.md). |
-| `$schema`, `bundle`, `plugins` | The manifest parser accepts a string for `$schema` and objects for `bundle` and `plugins`. Acceptance does not enable a bundler or load a plugin. |
+| `bundle.externalBin` | Array of at most 256 project-relative executable files. `tureen build` copies each next to the staged executable (`Contents/MacOS` in a macOS app) with mode `0755`. |
+| `bundle.resources` | Array of at most 256 project-relative files or directories. The build copies them under `Contents/Resources` on macOS and under the app root on Linux and Windows, keeping the relative path. |
+| `bundle.icon`, `bundle.copyright` | A project-relative `.icns` file and a single-line copyright string. The build copies the icon into `Contents/Resources` and writes `CFBundleIconFile` and `NSHumanReadableCopyright`. |
+| `bundle.macos` | `minimumSystemVersion` (`LSMinimumSystemVersion`, a dotted version, default `11.0`) and `category` (`LSApplicationCategoryType`, for example `public.app-category.video`). |
+| `$schema`, `plugins` | The parser accepts a string for `$schema` and an object for `plugins`. Acceptance does not load a plugin. |
+
+Bundle paths are relative to the project, cannot contain `..`, and must name
+an existing file or directory when you build. `tureen doctor` reports missing
+paths and external binaries without the executable bit.
 
 Unknown top-level keys are errors. The parser and defaults are in
 `runtime/src/core/manifest.cpp` and `manifest.h`. Use `tureen doctor`

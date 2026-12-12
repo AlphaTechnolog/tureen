@@ -1,8 +1,8 @@
 // tureen.json (specs/core/API_DESIGN.md#configuration): the parts the
 // runtime and `tureen permissions` read. JSONC comments are accepted.
 // Unknown keys in the sections parsed here are errors; sections owned by
-// later phases (bundle, plugins) must be objects and are kept for the tools
-// that own them.
+// later phases (plugins) must be objects and are kept for the tools that
+// own them.
 #pragma once
 
 #include <optional>
@@ -36,12 +36,30 @@ struct FrontendSpec {
   std::string build_command;        // run by `tureen build` before packing
 };
 
+// macOS keys of the bundle metadata written into Info.plist.
+struct BundleMacos {
+  std::string minimum_system_version = "11.0";  // LSMinimumSystemVersion
+  std::string category;                         // LSApplicationCategoryType
+};
+
+// "bundle": what `tureen build` stages into the app and the metadata it
+// writes (specs/core/API_DESIGN.md#configuration). Every path is relative to
+// the project root.
+struct BundleSpec {
+  std::vector<std::string> external_bin;  // executables, staged next to the app executable
+  std::vector<std::string> resources;     // files or directories
+  std::string icon;                       // .icns on macOS
+  std::string copyright;                  // NSHumanReadableCopyright
+  BundleMacos macos;
+};
+
 struct Manifest {
   AppInfo app;
   FrontendSpec frontend;
   std::vector<WindowSpec> windows;
   std::vector<policy::Capability> capabilities;
   std::optional<std::string> csp;
+  BundleSpec bundle;
   json::Value modules;  // "modules": checked by parse_module_config
   bool has_plugins = false;
 };

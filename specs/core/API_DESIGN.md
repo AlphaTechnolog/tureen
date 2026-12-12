@@ -124,7 +124,7 @@ Tier legend: **core** = in every runtime; **std** = in the `standard` profile;
 | `app` | core | info, exit, restart, lifecycle events, single instance | |
 | `window` | core | create/close, multi-window, size/position, show/hide, decorations, transparency, fullscreen, focus, events | multi-webview later |
 | `event` | core | emit/listen across windows and native | |
-| `path` | core | app data/config/cache/log dirs, home, temp, resource dir | no filesystem access by itself |
+| `path` | core | app data/config/cache/log dirs, home, temp, resource and executable dirs | no filesystem access by itself |
 | `os` | core | platform, arch, version, locale, `supports()` | |
 | `fs` | std | read/write text and bytes, stat, readDir, mkdir, remove, rename, watch, streams | path scopes mandatory |
 | `dialog` | std | open/save file, message, confirm | |
@@ -191,7 +191,13 @@ readable by the native CLI without Node:
       "scopes": { "fs": { "allow": ["$APPDATA/**", "$DOCUMENT/Notes/**"] } } }
   ],
   "security": { "csp": "default-src 'self'; img-src 'self' data:" },
-  "bundle": { "targets": ["app", "dmg", "msi", "appimage"], "icon": "icons/icon.png" }
+  "bundle": {
+    "externalBin": ["bin/ffmpeg", "bin/ffprobe"],
+    "resources": ["assets", "licenses/third-party.txt"],
+    "icon": "icons/icon.icns",
+    "copyright": "Copyright 2026 Example",
+    "macos": { "minimumSystemVersion": "13.0", "category": "public.app-category.video" }
+  }
 }
 ```
 
@@ -201,8 +207,8 @@ Rules: unknown keys are errors; every key is documented in the schema;
 Phase 3 status: the runtime and `tureen permissions` parse `app`, `windows`,
 `capabilities` and `security.csp` with these rules
 ([`manifest.cpp`](../../runtime/src/core/manifest.cpp)); errors name the key,
-for example `windows[0].label: duplicate "main"`. `frontend`, `bundle` and
-`plugins` must be objects and are validated by the phases that use them.
+for example `windows[0].label: duplicate "main"`. `plugins` must be an object
+and is loaded by the plugin host.
 
 Windows: each entry of `windows` accepts `label`, `title`, `url`, `width`,
 `height` and `visible` (default `true`). Every entry opens at start, in
@@ -222,9 +228,22 @@ Phase 4 and 5 status: `frontend` accepts `root`, `devServer` (`vite` or
 `tureen build`). `devCommand` is **not implemented**: `tureen dev` starts
 Vite itself. `tureen doctor` reports validation errors with a fix
 ([DEVELOPER_EXPERIENCE](../product/DEVELOPER_EXPERIENCE.md#implementation-status-phase-4)).
-`bundle` is parsed as an object but not used: `tureen build` produces one
-format per OS ([RUNTIME_DISTRIBUTION](RUNTIME_DISTRIBUTION.md#implementation-status-phase-5)).
-The published JSON Schema is **not implemented** yet.
+`bundle` is parsed as an object and `tureen build` stages it: `externalBin`
+holds up to 256 project-relative executable files, `resources` up to 256
+project-relative files or directories, `icon` is a project-relative `.icns`,
+`copyright` is one line and `macos` holds `minimumSystemVersion` (default
+`11.0`) and `category`. Unknown keys are errors; every path is relative, has
+no `..`, is not `.`, and must exist when the build runs; a symbolic link that
+leaves the project is refused. `tureen build` copies `externalBin` next to the
+staged executable with mode `0755`, `resources` under `Contents/Resources` on
+macOS (the app root elsewhere) keeping the project-relative path, and the icon
+into `Contents/Resources`. On macOS the `Info.plist` gets
+`CFBundleDisplayName`, `CFBundleIconFile`, `LSMinimumSystemVersion`,
+`LSApplicationCategoryType` and `NSHumanReadableCopyright`. `tureen doctor`
+reports missing paths and external binaries without the executable bit. The
+`path` module's `path.executableDir` and the `$EXEDIR` scope variable name the
+executable's directory; `$RESOURCE` still resolves to `Contents/Resources`
+inside a macOS bundle. The published JSON Schema is **not implemented** yet.
 
 Phase 6 status: `modules` holds settings that are not permissions, for the
 three modules that need them. Unknown modules and keys are errors.

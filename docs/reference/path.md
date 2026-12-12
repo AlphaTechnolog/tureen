@@ -113,6 +113,20 @@ Result:
 string
 ```
 
+### `path.executableDir`
+
+The directory of the running executable: Contents/MacOS inside a macOS app bundle.
+
+- Permission: `path:read`
+- Platforms: linux, windows, macos
+- Since 0.7.0, experimental
+
+Result:
+
+```ts
+string
+```
+
 ### `path.documentDir`
 
 The user's documents directory.

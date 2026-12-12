@@ -30,6 +30,13 @@ special file, an I/O error, a size limit, or a start page that is not in the
 packed directory. Check `frontend.dist` (or `frontend.root`) and the window
 URLs in `tureen.json`.
 
+### E_BUNDLE
+
+Exit 3. A `bundle` entry in `tureen.json` cannot be staged: the path is
+missing during `tureen build`, leaves the project through a symbolic link, or
+the destination already exists in the app. Check `bundle.externalBin`,
+`bundle.resources` and `bundle.icon`, or run `tureen doctor`.
+
 ### E_BUSY
 
 Exit 1. The resource is in use by another operation. Retry later.

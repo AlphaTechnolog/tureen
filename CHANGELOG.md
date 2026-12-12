@@ -217,6 +217,12 @@ once releases begin.
   needs the dev-only fallback
   ([API design](specs/core/API_DESIGN.md#asset-protocol),
   [security](specs/security/SECURITY_MODEL.md)).
+- Bundle staging: `bundle.externalBin`, `resources`, icon, copyright and
+  the macOS minimum version/category are staged into the app and Info.plist;
+  `$EXEDIR` and `path.executableDir` name the executable directory;
+  `tureen doctor` checks bundle paths
+  ([configuration](docs/guides/configuration.md),
+  [packaging](docs/guides/packaging.md)).
 
 ### Changed
 

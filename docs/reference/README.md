@@ -17,7 +17,7 @@ Generated from the operation definitions in [`runtime/ops/`](../../runtime/ops/)
 | [`menu`](menu.md) | std | 2 | Window menu bars and context menus. Item clicks arrive as menu.click events in the window that owns the menu. |
 | [`notification`](notification.md) | std | 2 | Show desktop notifications. |
 | [`os`](os.md) | core | 2 | Information about the operating system and the features the runtime supports on it. |
-| [`path`](path.md) | core | 9 | Resolve well-known directories. Returns paths only; it does not create, read or write files. |
+| [`path`](path.md) | core | 10 | Resolve well-known directories. Returns paths only; it does not create, read or write files. |
 | [`process`](process.md) | opt | 4 | Run the programs declared in modules.process.commands of tureen.json with typed arguments, repeated groups and optional blocks. There is no shell; the environment is built explicitly. |
 | [`shell`](shell.md) | std | 1 | Open URLs and files with the user's default handler. Spawning programs belongs to the process module. |
 | [`store`](store.md) | opt | 5 | A persistent key-value store per app, saved as JSON in the app data directory. |

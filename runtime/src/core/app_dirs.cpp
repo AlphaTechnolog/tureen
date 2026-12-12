@@ -106,10 +106,6 @@ std::string executable_dir() {
   char real[PATH_MAX];
   std::string p = realpath(buf, real) ? real : buf;
   p.resize(p.find_last_of('/'));
-  // Inside a bundle the resources live in Contents/Resources.
-  const std::string macos = "/Contents/MacOS";
-  if (p.size() > macos.size() && p.compare(p.size() - macos.size(), macos.size(), macos) == 0)
-    return p.substr(0, p.size() - macos.size()) + "/Contents/Resources";
   return p;
 #else
   char buf[PATH_MAX];
@@ -121,6 +117,16 @@ std::string executable_dir() {
 }
 
 }  // namespace
+
+std::string resource_dir_from(const std::string &dir) {
+  // Inside a bundle the resources live in Contents/Resources, next to the
+  // executable's Contents/MacOS. The rule is a string suffix so the mapping
+  // is testable on every host; other paths keep the executable directory.
+  const std::string macos = "/Contents/MacOS";
+  if (dir.size() > macos.size() && dir.compare(dir.size() - macos.size(), macos.size(), macos) == 0)
+    return dir.substr(0, dir.size() - macos.size()) + "/Contents/Resources";
+  return dir;
+}
 
 AppDirs resolve_app_dirs(const std::string &id) {
   AppDirs d;
@@ -167,7 +173,8 @@ AppDirs resolve_app_dirs(const std::string &id) {
   d.temp = abs_or(env_utf8("TMPDIR"), "/tmp");
   while (d.temp.size() > 1 && d.temp.back() == '/') d.temp.pop_back();
 #endif
-  d.resource = executable_dir();
+  d.executable = executable_dir();
+  d.resource = resource_dir_from(d.executable);
   return d;
 }
 
@@ -183,6 +190,7 @@ std::map<std::string, std::string> scope_variables(const AppDirs &d) {
   put("$HOME", d.home);
   put("$TEMP", d.temp);
   put("$RESOURCE", d.resource);
+  put("$EXEDIR", d.executable);
   put("$DOCUMENT", d.document);
   put("$DOWNLOAD", d.download);
   return v;

@@ -129,8 +129,8 @@ Examples:
 ```text
 Usage: tureen doctor [--project <dir>] [--json]
 
-Checks the project, frontend toolchain, dev runtime and WebView, display, sessions,
-store and paired devices. Prints a table with a fix for each problem.
+Checks the project, bundle paths, frontend toolchain, dev runtime and WebView, display,
+sessions, store and paired devices. Prints a table with a fix for each problem.
 Exit 0 when there are no errors (warnings allowed); otherwise the exit code of the
 first error (3 configuration, 4 environment). --json adds a summary and the checks.
 
