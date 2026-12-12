@@ -336,9 +336,10 @@ and closing a dirty window asks the page first.
   so the page cannot write it even when `$APPDATA/**` is in its fs scope.
   Cap at 1024 grants; a malformed or oversized file is ignored with a log
   line, not trusted.
-- Do not bind a persisted grant only to a window label if a new window can
-  claim the label. Bind it to the app and the capability, or require the
-  same capability for the label.
+- Apply persisted grants only to windows created from `windows[]` at
+  startup, never to a label later claimed through `window.create`. A dynamic
+  window gets session grants only. Key the store by app id and manifest
+  label.
 - Add a fuzz target for the grants file.
 
 ### Close guard
