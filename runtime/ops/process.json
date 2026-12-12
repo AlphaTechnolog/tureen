@@ -4,7 +4,8 @@
   "tier": "opt",
   "permissions": {
     "process:run": "Run declared commands and wait for them.",
-    "process:spawn": "Start declared commands, write to them and stop them."
+    "process:spawn": "Start declared commands, write to them and stop them.",
+    "process:configure": "Set or clear a program override for a command that declares allowOverride."
   },
   "ops": [
     {
@@ -251,6 +252,65 @@
         "type": "null"
       },
       "permission": "process:spawn",
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "since": "0.6.0",
+      "stability": "experimental"
+    },
+    {
+      "op": "process.setProgramOverride",
+      "summary": "Point a command declared with allowOverride at an absolute executable. The path must be a regular, executable file; the runtime follows symlinks, stores the canonical path in a private file and prefers it over the manifest program candidates. Needs process:configure.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "path": {
+            "type": "string",
+            "format": "tureen-path",
+            "maxLength": 4096,
+            "description": "Absolute path of the executable to use."
+          }
+        },
+        "required": [
+          "command",
+          "path"
+        ]
+      },
+      "result": {
+        "type": "null"
+      },
+      "permission": "process:configure",
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "since": "0.6.0",
+      "stability": "experimental"
+    },
+    {
+      "op": "process.clearProgramOverride",
+      "summary": "Remove the program override of a declared command, so process.run and process.spawn use the manifest program candidates again. Clearing a command without an override succeeds. Needs process:configure.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "result": {
+        "type": "null"
+      },
+      "permission": "process:configure",
       "platforms": [
         "linux",
         "macos"

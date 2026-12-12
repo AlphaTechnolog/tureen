@@ -11,6 +11,7 @@ Tier: **opt**. Import: `import { process } from "@tureen/api"`.
 |---|---|
 | `process:run` | Run declared commands and wait for them. |
 | `process:spawn` | Start declared commands, write to them and stop them. |
+| `process:configure` | Set or clear a program override for a command that declares allowOverride. |
 
 Grant them in a capability of `tureen.json`. `process:*` grants every permission of the module.
 
@@ -104,6 +105,43 @@ Send SIGTERM or SIGKILL (default) to the process group of a spawned process.
 |---|---|---|---|
 | `handle` | `number (1–…)` | yes |  |
 | `signal` | `"term" \| "kill"` | no | Signal sent to the process group. Default: kill. |
+
+Result:
+
+```ts
+null
+```
+
+### `process.setProgramOverride`
+
+Point a command declared with allowOverride at an absolute executable. The path must be a regular, executable file; the runtime follows symlinks, stores the canonical path in a private file and prefers it over the manifest program candidates. Needs process:configure.
+
+- Permission: `process:configure`
+- Platforms: linux, macos
+- Since 0.6.0, experimental
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `command` | `string (≤ 64 bytes)` | yes |  |
+| `path` | `string (tureen-path) (≤ 4096 bytes)` | yes | Absolute path of the executable to use. |
+
+Result:
+
+```ts
+null
+```
+
+### `process.clearProgramOverride`
+
+Remove the program override of a declared command, so process.run and process.spawn use the manifest program candidates again. Clearing a command without an override succeeds. Needs process:configure.
+
+- Permission: `process:configure`
+- Platforms: linux, macos
+- Since 0.6.0, experimental
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `command` | `string (≤ 64 bytes)` | yes |  |
 
 Result:
 

@@ -228,6 +228,16 @@ once releases begin.
   `tureen doctor` checks bundle paths
   ([configuration](docs/guides/configuration.md),
   [packaging](docs/guides/packaging.md)).
+- Program candidates and overrides: a process command's `program` accepts a
+  string or an array of up to 16 candidates (`$EXEDIR`, `$RESOURCE`,
+  `$APPDATA` or a bare name in `PATH`; the first existing executable wins),
+  and a command with `allowOverride` accepts
+  `process.setProgramOverride`/`process.clearProgramOverride`
+  (`process:configure`). Overrides are app-global in a `0700`/`0600`
+  runtime-private file that the page's fs scope cannot read or write, are
+  validated as absolute regular executables, and are audited at `info`
+  level ([API design](specs/core/API_DESIGN.md#configuration),
+  [security](specs/security/SECURITY_MODEL.md)).
 
 ### Changed
 

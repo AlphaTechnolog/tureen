@@ -146,20 +146,41 @@ tray.onMenu((e) => console.log("tray menu", e.id));
 
 Permissions `process:run`, `process:spawn`; scope `process` (command
 names). Commands and their argument rules are declared in `modules`; the
-page passes only the variable arguments.
+page passes only the variable arguments. A command that opts in with
+`allowOverride` also uses `process:configure` for the override operations.
+
+`program` is one candidate or an array of up to 16. A candidate is an
+absolute path, a path under `$EXEDIR`, `$RESOURCE` or `$APPDATA`, or a bare
+name resolved in `PATH`. The first existing, executable regular file wins,
+so a build uses the bundled copy and `tureen dev` falls back to `PATH`. Only
+those three variables expand for programs. Add `process:configure` to the
+capability only when the page needs the override operations.
 
 ```jsonc
 "modules": { "process": { "commands": {
-  "uname": { "program": "uname", "args": [{ "enum": ["-s", "-m"] }] }
+  "uname": { "program": ["$EXEDIR/uname", "uname"], "args": [{ "enum": ["-s", "-m"] }] },
+  "ffmpeg": {
+    "program": ["$EXEDIR/ffmpeg", "$RESOURCE/bin/ffmpeg", "ffmpeg"],
+    "allowOverride": true,
+    "args": ["-hide_banner", { "path": "read" }]
+  }
 } } },
-"scopes": { "process": { "allow": ["uname"] } }
+"scopes": { "process": { "allow": ["uname", "ffmpeg"] } }
 ```
 
 ```ts
-import { process } from "@tureen/api";
+import { dialog, process } from "@tureen/api";
 
 const r = await process.run({ command: "uname", args: ["-s"], timeoutMs: 5000 });
 console.log(r.code, r.stdout);
+
+// A command with allowOverride may use a binary the user picked. The path
+// must be absolute and executable; the runtime follows symlinks and stores
+// the canonical path in a runtime-private file ($APPDATA/.tureen, mode 0600)
+// that the page cannot read or write through fs.
+const [picked] = await dialog.open({ filters: [{ name: "Executable", extensions: ["*"] }] });
+if (picked) await process.setProgramOverride({ command: "ffmpeg", path: picked });
+await process.clearProgramOverride({ command: "ffmpeg" });
 ```
 
 ## http

@@ -659,6 +659,26 @@ TEST(scope_defaults_to_caller) {
   CHECK(contains(f.call(R"({"k":"call","id":2,"op":"window.focus","args":{"label":"editor-2"}})"), R"("ok":true)"));
 }
 
+TEST(private_paths_deny_scopes) {
+  Fixture f;
+  f.rt->set_policy(policy_from(R"([{"id":"fs","windows":["*"],"permissions":["fs:read","fs:write"],
+                                    "scopes":{"fs":{"allow":["/data/**"]}}}])"));
+  f.rt->add_private_path("/data/private");
+  auto check = [&](const char *p) { return f.rt->check_scope(f.wid, "fs:read", "fs", "path", p); };
+  auto d = check("/data/private/state.json");
+  CHECK(!d.allowed);
+  CHECK_EQ(d.reason, std::string(policy::reason::kReservedPath));
+  CHECK(!check("/data/private").allowed);
+  CHECK(!check("/data/private/nested/dir").allowed);
+  CHECK(check("/data/private-other/state.json").allowed);  // not below the private path
+  CHECK(check("/data/public/state.json").allowed);
+  // A recursive write on an ancestor would remove the private tree.
+  CHECK(!f.rt->check_scope(f.wid, "fs:write", "fs", "path", "/data", true).allowed);
+  CHECK(f.rt->check_scope(f.wid, "fs:write", "fs", "path", "/data/public", true).allowed);
+  // Other scope kinds and values are not affected.
+  CHECK(f.rt->check_scope(f.wid, "fs:read", "fs", "value", "/data/private").allowed);
+}
+
 TEST(dev_origin) {
   Fixture f;
   const char *msg = R"({"k":"call","id":1,"op":"t.echo"})";

@@ -22,11 +22,13 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
+#include <string_view>
 #include <thread>
 
 extern char **environ;
@@ -37,7 +39,8 @@ namespace tureen::mod {
 #if defined(_WIN32)
 
 void register_process(Runtime &rt, StdContext &) {
-  for (const char *op : {"process.run", "process.spawn", "process.write", "process.kill"})
+  for (const char *op : {"process.run", "process.spawn", "process.write", "process.kill", "process.setProgramOverride",
+                        "process.clearProgramOverride"})
     rt.register_op(op, {}, [](Request &r) {
       r.responder.respond(Result::error(code::kUnsupported, "process is not implemented on Windows"));
     });
@@ -57,6 +60,10 @@ constexpr size_t kMaxArgv = 1024;
 constexpr size_t kMaxArgBytes = 8192;
 constexpr size_t kMaxArgvBytes = 1u << 20;
 constexpr size_t kMaxGroupRows = 128;  // also the default and the manifest maximum
+// Program overrides: the runtime-private file holds at most 256 commands and
+// 1 MiB. The directory is 0700, the file 0600.
+constexpr size_t kMaxOverrideEntries = 256;
+constexpr size_t kMaxOverrideBytes = 1u << 20;
 
 struct Prepared {
   std::string program;
@@ -65,9 +72,245 @@ struct Prepared {
   std::string stdout_file;  // empty: capture stdout
 };
 
+// The app-global program overrides (process.setProgramOverride). The store
+// lives outside every page-writing scope: $APPDATA/.tureen is registered as
+// a private path, so fs and the asset routes deny it even when the page has
+// $APPDATA/** in its scope.
+struct ProgramOverrideStore {
+  std::string dir;   // runtime-private directory, mode 0700
+  std::string file;  // JSON file in `dir`, mode 0600
+  std::map<std::string, std::string> overrides;  // command -> canonical path
+  bool usable = false;  // the platform reported an app data directory
+};
+
+bool command_name_ok(std::string_view s) {
+  if (s.empty() || s.size() > 64) return false;
+  for (char c : s)
+    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+          c == '.'))
+      return false;
+  return true;
+}
+
+// An existing, executable regular file. Symlinks are followed by stat().
+bool executable_file(const std::string &path) {
+  struct stat st;
+  return ::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && ::access(path.c_str(), X_OK) == 0;
+}
+
+// Expands only the three variables a program candidate may use. The other
+// scope variables ($HOME, $DOCUMENT, ...) do not name programs.
+std::optional<std::string> expand_program(const std::string &raw,
+                                          const std::map<std::string, std::string> &vars) {
+  for (const char *name : {"$EXEDIR", "$RESOURCE", "$APPDATA"}) {
+    auto it = vars.find(name);
+    if (it == vars.end() || it->second.empty()) continue;
+    size_t n = std::strlen(name);
+    if (raw == name) return it->second;
+    if (raw.size() > n && raw.compare(0, n, name) == 0 && raw[n] == '/') return it->second + raw.substr(n);
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> find_in_path(const std::string &name) {
+  std::string path = env_utf8("PATH");
+  for (size_t start = 0; start <= path.size();) {
+    size_t end = path.find(':', start);
+    if (end == std::string::npos) end = path.size();
+    std::string dir = path.substr(start, end - start);
+    start = end + 1;
+    if (dir.empty() || dir[0] != '/') continue;  // relative PATH entries are ignored
+    std::string candidate = dir + "/" + name;
+    if (executable_file(candidate)) return candidate;
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> resolve_candidate(const std::string &raw,
+                                             const std::map<std::string, std::string> &vars) {
+  if (fs::u8path(raw).is_absolute())
+    return executable_file(raw) ? std::optional<std::string>(raw) : std::nullopt;
+  if (auto expanded = expand_program(raw, vars))
+    return executable_file(*expanded) ? expanded : std::nullopt;
+  if (raw.find('/') != std::string::npos || raw.find('\\') != std::string::npos) return std::nullopt;
+  return find_in_path(raw);
+}
+
+int write_all(int fd, std::string_view data) {
+  size_t off = 0;
+  while (off < data.size()) {
+    ssize_t n = ::write(fd, data.data() + off, data.size() - off);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) return n == 0 ? EIO : errno;
+    off += static_cast<size_t>(n);
+  }
+  return 0;
+}
+
+// Parses the override file. A malformed, oversized, duplicate-key or
+// unknown-shape file is refused as a whole; the caller logs the reason.
+bool parse_overrides(const std::string &text, std::map<std::string, std::string> &out, std::string &why) {
+  json::Limits limits;
+  limits.max_bytes = kMaxOverrideBytes;
+  limits.max_depth = 8;
+  auto parsed = json::parse(text, limits);
+  if (!parsed.ok()) {
+    why = "not valid JSON (damaged or duplicate keys)";
+    return false;
+  }
+  const json::Value &root = parsed.value;
+  if (!root.is_object()) {
+    why = "the top level is not an object";
+    return false;
+  }
+  if (root.fields().size() != 2 || !root.get("version") || !root.get("overrides")) {
+    why = "expected exactly a version and an overrides object";
+    return false;
+  }
+  const json::Value *version = root.get("version");
+  if (!version->is_number() || version->as_int() != 1) {
+    why = "unsupported version";
+    return false;
+  }
+  const json::Value *overrides = root.get("overrides");
+  if (!overrides->is_object()) {
+    why = "overrides is not an object";
+    return false;
+  }
+  if (overrides->fields().size() > kMaxOverrideEntries) {
+    why = "more than " + std::to_string(kMaxOverrideEntries) + " entries";
+    return false;
+  }
+  for (const auto &kv : overrides->fields()) {
+    if (!command_name_ok(kv.first) || !kv.second.is_string()) {
+      why = "an entry has an invalid command name or path";
+      return false;
+    }
+    const std::string &path = kv.second.text();
+    if (path.empty() || path.size() > 4096 || path.find('\0') != std::string::npos ||
+        !fs::u8path(path).is_absolute()) {
+      why = "an entry path is not absolute";
+      return false;
+    }
+    out.emplace(kv.first, path);
+  }
+  return true;
+}
+
+// Loads the store once, before any command runs. Failures are logged and
+// leave an empty store; they never stop the runtime.
+void load_overrides(Runtime &rt, const StdContext &ctx, ProgramOverrideStore &store) {
+  if (ctx.dirs.app_data.empty()) {
+    app_log(ctx, "warn", "program overrides disabled: the platform reports no app data directory");
+    return;
+  }
+  fs::path dir = fs::u8path(ctx.dirs.app_data) / ".tureen";
+  std::string lexical = dir.u8string();
+  std::error_code ec;
+  fs::create_directories(dir, ec);
+  if (ec) {
+    app_log(ctx, "warn", "program overrides disabled: cannot create the private directory");
+    return;
+  }
+  struct stat ds {};
+  if (::lstat(lexical.c_str(), &ds) != 0 || !S_ISDIR(ds.st_mode)) {
+    app_log(ctx, "warn", "program overrides disabled: the private path is not a directory");
+    return;
+  }
+  if (::chmod(lexical.c_str(), 0700) != 0)
+    app_log(ctx, "warn", "program overrides: cannot set the private directory to mode 0700");
+  auto canonical = resolve_path(lexical);
+  store.dir = canonical ? *canonical : lexical;
+  rt.add_private_path(store.dir);
+  store.file = (fs::u8path(store.dir) / "program-overrides.json").u8string();
+  store.usable = true;
+
+  int fd = ::open(store.file.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0) {
+    if (errno != ENOENT) app_log(ctx, "warn", "program overrides: cannot open the override file");
+    return;
+  }
+  struct stat st {};
+  if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+    ::close(fd);
+    app_log(ctx, "warn", "program overrides: the override file is not a regular file; ignoring it");
+    return;
+  }
+  if (st.st_size > static_cast<off_t>(kMaxOverrideBytes)) {
+    ::close(fd);
+    app_log(ctx, "warn", "program overrides: the override file is larger than 1 MiB; ignoring it");
+    return;
+  }
+  if ((st.st_mode & 0777) != 0600 && ::fchmod(fd, 0600) != 0)
+    app_log(ctx, "warn", "program overrides: cannot tighten the override file to mode 0600");
+  std::string text;
+  char buf[65536];
+  for (;;) {
+    ssize_t n = ::read(fd, buf, sizeof buf);
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0) {
+      ::close(fd);
+      app_log(ctx, "warn", "program overrides: cannot read the override file; ignoring it");
+      return;
+    }
+    if (n == 0) break;
+    text.append(buf, static_cast<size_t>(n));
+    if (text.size() > kMaxOverrideBytes) {
+      ::close(fd);
+      app_log(ctx, "warn", "program overrides: the override file is larger than 1 MiB; ignoring it");
+      return;
+    }
+  }
+  ::close(fd);
+  std::map<std::string, std::string> parsed;
+  std::string why;
+  if (!parse_overrides(text, parsed, why)) {
+    app_log(ctx, "warn", "program overrides: ignoring the override file: " + why);
+    return;
+  }
+  store.overrides = std::move(parsed);
+}
+
+// Writes the store atomically: a 0600 temporary file in the 0700 directory,
+// fsync, then rename. Returns 0 or an errno.
+int save_overrides(const ProgramOverrideStore &store, const std::map<std::string, std::string> &overrides) {
+  json::Value map = json::Value::object();
+  for (const auto &kv : overrides) map.set(kv.first, json::Value::string(kv.second));
+  json::Value root = json::Value::object();
+  root.set("version", json::Value::number(1));
+  root.set("overrides", std::move(map));
+  std::string text = json::write(root);
+  if (text.size() > kMaxOverrideBytes) return EFBIG;
+  std::error_code ec;
+  fs::create_directories(fs::u8path(store.dir), ec);
+  if (ec) return EIO;
+  struct stat ds {};
+  if (::lstat(store.dir.c_str(), &ds) != 0 || !S_ISDIR(ds.st_mode)) return ENOTDIR;
+  if (::chmod(store.dir.c_str(), 0700) != 0) return errno;
+  std::string tmpl = (fs::u8path(store.dir) / ".program-overrides.XXXXXX").u8string();
+  std::vector<char> name(tmpl.begin(), tmpl.end());
+  name.push_back('\0');
+  int fd = ::mkstemp(name.data());
+  if (fd < 0) return errno;
+  int error = 0;
+  if (::fchmod(fd, 0600) != 0) error = errno;
+  if (!error) error = write_all(fd, text);
+  if (!error && ::fsync(fd) != 0) error = errno;
+  if (::close(fd) != 0 && !error) error = errno;
+  if (!error && ::rename(name.data(), store.file.c_str()) != 0) error = errno;
+  if (error) ::unlink(name.data());
+  if (error) return error;
+  int dirfd = ::open(store.dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (dirfd >= 0) {
+    ::fsync(dirfd);
+    ::close(dirfd);
+  }
+  return 0;
+}
+
 // Builds argv and the environment of a declared command, or responds with
 // an error and returns nullopt.
-std::optional<Prepared> prepare(Runtime &rt, Request &r, const StdContext &ctx) {
+std::optional<Prepared> prepare(Runtime &rt, Request &r, const StdContext &ctx, const ProgramOverrideStore &overrides) {
   const std::string &name = r.args.get("command")->text();
   auto it = ctx.config.commands.find(name);
   if (it == ctx.config.commands.end()) {
@@ -155,26 +398,43 @@ std::optional<Prepared> prepare(Runtime &rt, Request &r, const StdContext &ctx) 
   }
 
   Prepared p;
-  if (fs::u8path(c.program).is_absolute()) {
-    p.program = c.program;
-  } else {
-    std::string path = env_utf8("PATH");
-    for (size_t start = 0; start <= path.size();) {
-      size_t end = path.find(':', start);
-      if (end == std::string::npos) end = path.size();
-      std::string dir = path.substr(start, end - start);
-      start = end + 1;
-      if (dir.empty() || dir[0] != '/') continue;  // relative PATH entries are ignored
-      std::string cand = dir + "/" + c.program;
-      if (::access(cand.c_str(), X_OK) == 0) {
-        p.program = cand;
-        break;
+  const std::map<std::string, std::string> variables = scope_variables(ctx.dirs);
+  // A valid override wins. An invalid one is ignored and logged; the
+  // manifest candidates remain the fallback.
+  if (c.allow_override) {
+    auto oi = overrides.overrides.find(name);
+    if (oi != overrides.overrides.end()) {
+      auto resolved = resolve_path(oi->second);
+      if (resolved && executable_file(*resolved)) {
+        p.program = *resolved;
+      } else {
+        json::Value f = json::Value::object();
+        f.set("command", json::Value::string(name));
+        f.set("path", json::Value::string(oi->second));
+        app_log(ctx, "warn", "ignoring a missing or non-executable program override", std::move(f));
       }
     }
-    if (p.program.empty()) {
-      r.responder.respond(Result::error(code::kNotFound, "program \"" + c.program + "\" not found in PATH"));
-      return std::nullopt;
+  }
+  if (p.program.empty()) {
+    for (const auto &candidate : c.programs) {
+      auto resolved = resolve_candidate(candidate, variables);
+      if (resolved) {
+        p.program = *resolved;
+        break;
+      }
+      json::Value f = json::Value::object();
+      f.set("command", json::Value::string(name));
+      f.set("candidate", json::Value::string(candidate));
+      app_log(ctx, "info", "program candidate is missing or not executable; trying the next one", std::move(f));
     }
+  }
+  if (p.program.empty()) {
+    json::Value f = json::Value::object();
+    f.set("command", json::Value::string(name));
+    app_log(ctx, "warn", "no program candidate is executable", std::move(f));
+    r.responder.respond(Result::error(code::kNotFound,
+                                      "no program candidate for command \"" + name + "\" exists and is executable"));
+    return std::nullopt;
   }
 
   p.argv.push_back(p.program);
@@ -529,8 +789,11 @@ void kill_group(Spawned &s, int sig) {
 }  // namespace
 
 void register_process(Runtime &rt, StdContext &ctx) {
-  rt.register_op("process.run", OpOptions{false, 3610000}, [&rt, &ctx](Request &r) {
-    auto p = prepare(rt, r, ctx);
+  auto overrides = std::make_shared<ProgramOverrideStore>();
+  load_overrides(rt, ctx, *overrides);
+
+  rt.register_op("process.run", OpOptions{false, 3610000}, [&rt, &ctx, overrides](Request &r) {
+    auto p = prepare(rt, r, ctx, *overrides);
     if (!p) return;
     std::string input;
     bool has_input = false;
@@ -627,14 +890,14 @@ void register_process(Runtime &rt, StdContext &ctx) {
   });
 
   auto reg = std::make_shared<ProcRegistry>();
-  rt.register_op("process.spawn", {}, [&rt, &ctx, reg](Request &r) {
+  rt.register_op("process.spawn", {}, [&rt, &ctx, reg, overrides](Request &r) {
     size_t mine = 0;
     for (const auto &kv : reg->procs) mine += kv.second->window == r.window_id;
     if (mine >= kMaxSpawnedPerWindow) {
       r.responder.respond(Result::error(code::kLimit, "at most 32 spawned processes per window"));
       return;
     }
-    auto p = prepare(rt, r, ctx);
+    auto p = prepare(rt, r, ctx, *overrides);
     if (!p) return;
     Child c;
     if (int e = start(*p, c, true)) {
@@ -710,6 +973,82 @@ void register_process(Runtime &rt, StdContext &ctx) {
     }).detach();
     r.responder.respond(Result::ok(json::Value::number(static_cast<int64_t>(s->handle))));
   });
+  rt.register_op("process.setProgramOverride", {}, [&ctx, overrides](Request &r) {
+    const std::string &name = r.args.get("command")->text();
+    auto it = ctx.config.commands.find(name);
+    if (it == ctx.config.commands.end()) {
+      r.responder.respond(Result::error(code::kNotFound, "no command \"" + name + "\" in modules.process.commands"));
+      return;
+    }
+    if (!it->second.allow_override) {
+      r.responder.respond(Result::error(code::kInvalidArgument,
+                                        "command \"" + name + "\" does not allow a program override"));
+      return;
+    }
+    if (!overrides->usable) {
+      r.responder.respond(Result::error(code::kUnsupported, "the platform reports no app data directory"));
+      return;
+    }
+    const std::string &raw = r.args.get("path")->text();
+    auto resolved = resolve_path(raw);
+    if (!resolved) {
+      r.responder.respond(Result::error(code::kInvalidArgument, "path: expected an absolute path"));
+      return;
+    }
+    struct stat st {};
+    if (::stat(resolved->c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+      r.responder.respond(Result::error(code::kInvalidArgument, "path: expected an existing regular file"));
+      return;
+    }
+    if (::access(resolved->c_str(), X_OK) != 0) {
+      r.responder.respond(Result::error(code::kInvalidArgument, "path: not executable"));
+      return;
+    }
+    auto next = overrides->overrides;
+    next[name] = *resolved;
+    if (int e = save_overrides(*overrides, next)) {
+      r.responder.respond(io_error("program override save", e));
+      return;
+    }
+    overrides->overrides = std::move(next);
+    json::Value f = json::Value::object();
+    f.set("command", json::Value::string(name));
+    f.set("path", json::Value::string(*resolved));
+    app_log(ctx, "info", "program override set", std::move(f));
+    r.responder.respond(Result::ok());
+  });
+
+  rt.register_op("process.clearProgramOverride", {}, [&ctx, overrides](Request &r) {
+    const std::string &name = r.args.get("command")->text();
+    auto it = ctx.config.commands.find(name);
+    if (it == ctx.config.commands.end()) {
+      r.responder.respond(Result::error(code::kNotFound, "no command \"" + name + "\" in modules.process.commands"));
+      return;
+    }
+    if (!overrides->usable) {
+      r.responder.respond(Result::error(code::kUnsupported, "the platform reports no app data directory"));
+      return;
+    }
+    auto oi = overrides->overrides.find(name);
+    if (oi == overrides->overrides.end()) {
+      r.responder.respond(Result::ok());
+      return;
+    }
+    std::string removed = oi->second;
+    auto next = overrides->overrides;
+    next.erase(name);
+    if (int e = save_overrides(*overrides, next)) {
+      r.responder.respond(io_error("program override save", e));
+      return;
+    }
+    overrides->overrides = std::move(next);
+    json::Value f = json::Value::object();
+    f.set("command", json::Value::string(name));
+    f.set("path", json::Value::string(removed));
+    app_log(ctx, "info", "program override cleared", std::move(f));
+    r.responder.respond(Result::ok());
+  });
+
   auto find = [reg](Request &r) -> std::shared_ptr<Spawned> {
     auto it = reg->procs.find(static_cast<uint64_t>(r.args.get("handle")->as_int().value_or(0)));
     if (it == reg->procs.end() || it->second->window != r.window_id) {

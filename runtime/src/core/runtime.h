@@ -261,6 +261,11 @@ class Runtime {
                                std::string_view value, bool subtree = false) const;
   // The usual E_PERMISSION_DENIED result for a failed check_scope.
   Result denied(const policy::Decision &d) const;
+  // Runtime-owned paths that the page must not read or write through a path
+  // scope: a value equal to or below one of them is denied with
+  // "reserved-path", even when an allow rule matches. Registered before the
+  // modules run, for files the runtime keeps outside the page's reach.
+  void add_private_path(std::string path);
   // Session grants: a scope value for one window and one permission, valid
   // until the window closes or the grant is revoked. They never grant a
   // permission the window lacks. Returns the grant id (0 if the window is gone).

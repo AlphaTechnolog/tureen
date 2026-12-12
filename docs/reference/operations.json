@@ -22,6 +22,7 @@
     "path:read": "Resolve well-known directories.",
     "process:run": "Run declared commands and wait for them.",
     "process:spawn": "Start declared commands, write to them and stop them.",
+    "process:configure": "Set or clear a program override for a command that declares allowOverride.",
     "shell:open": "Open URLs and files in scope with the default handler.",
     "store:read": "Read keys and values.",
     "store:write": "Set, delete and clear keys.",
@@ -2120,6 +2121,69 @@
         },
         "required": [
           "handle"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    {
+      "op": "process.setProgramOverride",
+      "module": "process",
+      "summary": "Point a command declared with allowOverride at an absolute executable. The path must be a regular, executable file; the runtime follows symlinks, stores the canonical path in a private file and prefers it over the manifest program candidates. Needs process:configure.",
+      "permission": "process:configure",
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "since": "0.6.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "path": {
+            "type": "string",
+            "description": "Absolute path of the executable to use.",
+            "format": "tureen-path",
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "command",
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    {
+      "op": "process.clearProgramOverride",
+      "module": "process",
+      "summary": "Remove the program override of a declared command, so process.run and process.spawn use the manifest program candidates again. Clearing a command without an override succeeds. Needs process:configure.",
+      "permission": "process:configure",
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "since": "0.6.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "command"
         ],
         "additionalProperties": false
       },

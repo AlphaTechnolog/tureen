@@ -27,7 +27,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
       if (ch >= 'A' && ch <= 'Z') std::abort();
   }
   for (const auto &kv : c->commands)
-    if (kv.second.program.empty()) std::abort();
+    if (kv.second.programs.empty()) std::abort();
   if (nl != std::string_view::npos) {
     std::string arg(in.substr(nl + 1));
     char *argv[] = {const_cast<char *>("app"), arg.data(), nullptr};

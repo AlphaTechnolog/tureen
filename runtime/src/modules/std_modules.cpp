@@ -4,8 +4,13 @@
 #include <cctype>
 
 #include <cerrno>
+#include <chrono>
+#include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
+#include <fstream>
+#include <mutex>
 #include <regex>
 #include <system_error>
 
@@ -34,6 +39,18 @@ bool text(const json::Value &v, const std::string &where, std::string &out, std:
   }
   out = v.text();
   return true;
+}
+
+// A program candidate is an absolute path, a path under one of the three
+// scope variables, or a bare name without separators (looked up in PATH).
+bool program_candidate_ok(const std::string &s) {
+  if (s.empty() || s.find('\0') != std::string::npos) return false;
+  if (fs::u8path(s).is_absolute()) return true;
+  for (const char *v : {"$EXEDIR", "$RESOURCE", "$APPDATA"}) {
+    size_t n = std::strlen(v);
+    if (s == v || (s.size() > n && s.compare(0, n, v) == 0 && s[n] == '/')) return true;
+  }
+  return s.find_first_of("/\\") == std::string::npos;
 }
 
 // Parses a literal, a typed value, or (at the top level only) a repeated
@@ -167,12 +184,35 @@ bool parse_command(const json::Value &v, const std::string &where, ModuleConfig:
   for (const auto &f : v.fields()) {
     std::string w = where + "." + f.first;
     if (f.first == "program") {
-      if (!text(f.second, w, c.program, error)) return false;
-      bool abs = fs::u8path(c.program).is_absolute();
-      if (!abs && (c.program.empty() || c.program.find_first_of("/\\") != std::string::npos)) {
-        error = w + ": expected an absolute path or a program name without separators";
+      auto add = [&](const json::Value &x, const std::string &wx) {
+        std::string candidate;
+        if (!text(x, wx, candidate, error)) return false;
+        if (!program_candidate_ok(candidate)) {
+          error = wx + ": expected an absolute path, $EXEDIR/$RESOURCE/$APPDATA/... or a program name without separators";
+          return false;
+        }
+        c.programs.push_back(std::move(candidate));
+        return true;
+      };
+      if (f.second.is_string()) {
+        if (!add(f.second, w)) return false;
+      } else if (f.second.is_array()) {
+        if (f.second.items().empty() || f.second.items().size() > 16) {
+          error = w + ": expected 1 to 16 program candidates";
+          return false;
+        }
+        for (size_t i = 0; i < f.second.items().size(); i++)
+          if (!add(f.second.items()[i], w + "[" + std::to_string(i) + "]")) return false;
+      } else {
+        error = w + ": expected a string or an array of 1 to 16 program candidates";
         return false;
       }
+    } else if (f.first == "allowOverride") {
+      if (!f.second.is_bool()) {
+        error = w + ": expected a boolean";
+        return false;
+      }
+      c.allow_override = f.second.as_bool();
     } else if (f.first == "args") {
       if (!parse_arg_list(f.second, w, true, c.args, error)) return false;
     } else if (f.first == "env") {
@@ -230,7 +270,7 @@ bool parse_command(const json::Value &v, const std::string &where, ModuleConfig:
       return false;
     }
   }
-  if (c.program.empty()) {
+  if (c.programs.empty()) {
     error = where + ".program: required";
     return false;
   }
@@ -468,6 +508,46 @@ Result io_error(const std::string &what, int err) {
   d.set("reason", json::Value::string(err == ELOOP ? "symlink" : "os-error"));
   d.set("errno", json::Value::number(err));
   return Result::error(c, what + ": " + std::strerror(err), std::move(d));
+}
+
+void app_log(const StdContext &ctx, const char *level, const std::string &message, json::Value fields) {
+  std::string text = message.size() > 4096 ? message.substr(0, 4096) : message;
+  auto now = std::chrono::system_clock::now();
+  std::time_t t = std::chrono::system_clock::to_time_t(now);
+  int ms = static_cast<int>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000);
+  std::tm tm{};
+#if defined(_WIN32)
+  gmtime_s(&tm, &t);
+#else
+  gmtime_r(&t, &tm);
+#endif
+  char ts[64];
+  std::snprintf(ts, sizeof ts, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+                tm.tm_hour, tm.tm_min, tm.tm_sec, ms);
+  json::Value o = json::Value::object();
+  o.set("ts", json::Value::string(ts));
+  o.set("level", json::Value::string(level));
+  o.set("message", json::Value::string(std::move(text)));
+  if (fields.is_object() && !fields.fields().empty()) o.set("fields", std::move(fields));
+  std::string line = json::write(o) + "\n";
+  if (line.size() > (1u << 20)) return;  // a record never grows past 1 MiB
+  std::fwrite(line.data(), 1, line.size(), stderr);
+  if (ctx.dirs.app_log.empty()) return;
+  static std::mutex mu;
+  std::lock_guard<std::mutex> lock(mu);
+  std::error_code ec;
+  fs::path dir = fs::u8path(ctx.dirs.app_log);
+  fs::create_directories(dir, ec);
+  fs::path file = dir / "app.log";
+  auto size = fs::file_size(file, ec);
+  if (!ec && size + line.size() > (4u << 20)) {
+    fs::path old = file;
+    old += ".1";
+    fs::rename(file, old, ec);
+  }
+  std::ofstream out(file, std::ios::binary | std::ios::app);
+  if (out) out.write(line.data(), static_cast<std::streamsize>(line.size()));
 }
 
 }  // namespace mod

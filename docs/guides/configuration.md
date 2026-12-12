@@ -24,7 +24,7 @@ expects a file at `web/index.html`:
 | `frontend.buildCommand` | Single-line command executed before packing; unset by default. Review it before building an unfamiliar project. |
 | `capabilities` | Array; each entry requires a unique `id` and a nonempty `windows` list. Optional `description`, `origins`, `platforms`, `permissions`, `deny` and `scopes`. See [security](security.md). |
 | `security.csp` | Nonempty single-line Content Security Policy string (up to 8192 bytes). |
-| `modules` | Settings, not grants: `process.commands`, `deeplink.schemes`, `deeplink.singleInstance`, `updater.endpoint` and `updater.pubkeys`. See [module examples](modules.md). |
+| `modules` | Settings, not grants: `process.commands`, `deeplink.schemes`, `deeplink.singleInstance`, `updater.endpoint` and `updater.pubkeys`. Each process command has a `program` (a string or an array of 1–16 candidates) and an optional `allowOverride` (default `false`). See [module examples](modules.md). |
 | `bundle.externalBin` | Array of at most 256 project-relative executable files. `tureen build` copies each next to the staged executable (`Contents/MacOS` in a macOS app) with mode `0755`. |
 | `bundle.resources` | Array of at most 256 project-relative files or directories. The build copies them under `Contents/Resources` on macOS and under the app root on Linux and Windows, keeping the relative path. |
 | `bundle.icon`, `bundle.copyright` | A project-relative `.icns` file and a single-line copyright string. The build copies the icon into `Contents/Resources` and writes `CFBundleIconFile` and `NSHumanReadableCopyright`. |
@@ -34,6 +34,21 @@ expects a file at `web/index.html`:
 Bundle paths are relative to the project, cannot contain `..`, and must name
 an existing file or directory when you build. `tureen doctor` reports missing
 paths and external binaries without the executable bit.
+
+A process command's `program` is one candidate or an array of 1 to 16. A
+candidate is an absolute path, a path under `$EXEDIR`, `$RESOURCE` or
+`$APPDATA`, or a bare program name without separators, looked up in `PATH`.
+Only those three variables expand for programs. The first existing,
+executable regular file wins, so list the bundled executable first and the
+bare name last; the same manifest then works in development, where the
+staged path is absent. A command with `"allowOverride": true` may be pointed
+at a user-picked executable with `process.setProgramOverride` (permission
+`process:configure`); the runtime validates an absolute, regular, executable
+file, follows symlinks and stores the canonical path in
+`$APPDATA/.tureen/program-overrides.json` (directory `0700`, file `0600`).
+That directory is runtime-private: the page's `fs` scope cannot read or
+write it even when it allows `$APPDATA/**`. Clearing the override with
+`process.clearProgramOverride` restores the manifest candidates.
 
 Unknown top-level keys are errors. The parser and defaults are in
 `runtime/src/core/manifest.cpp` and `manifest.h`. Use `tureen doctor`

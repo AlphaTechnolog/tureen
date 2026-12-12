@@ -108,7 +108,8 @@ struct Fixture {
       }],
       "modules": {
         "process": {"commands": {
-          "echo": {"program": ")" + std::string(kEcho) + R"(", "args": ["hello", {"enum": ["a", "b"]}]},
+          "echo": {"program": ")" + std::string(kEcho) + R"(", "allowOverride": true,
+                   "args": ["hello", {"enum": ["a", "b"]}]},
           "greet": {"program": "sh", "args": ["-c", "printf '%s' \"$NAME\""], "env": {"NAME": "tureen"}}
         }},
         "deeplink": {"schemes": ["tureen-test"]}
@@ -168,6 +169,39 @@ struct Fixture {
 };
 
 void write_file(const std::string &path, const std::string &text) { std::ofstream(path, std::ios::binary) << text; }
+
+std::string read_text(const std::string &path) {
+  std::ifstream in(path, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+// A tiny POSIX executable that ignores its arguments. Windows has no
+// process module, so the file is only written for compilation there.
+void make_executable(const std::string &path, const std::string &body) {
+#if defined(_WIN32)
+  write_file(path, body);
+#else
+  write_file(path, "#!/bin/sh\n" + body + "\n");
+  CHECK(::chmod(path.c_str(), 0755) == 0);
+#endif
+}
+
+// A private app data directory whose override file is already in place, so
+// the load path of register_process sees it.
+struct PresetAppData {
+  std::string dir = temp_dir();
+  explicit PresetAppData(const std::string &override_text) {
+    CHECK(!dir.empty());
+    std::error_code ec;
+    fsys::create_directories(fsys::u8path(dir) / ".tureen", ec);
+    CHECK(!ec);
+    write_file((fsys::u8path(dir) / ".tureen" / "program-overrides.json").u8string(), override_text);
+  }
+  ~PresetAppData() {
+    std::error_code ec;
+    fsys::remove_all(dir, ec);
+  }
+};
 
 // Adds commands from a {"process":{"commands":...}} snippet and allows them
 // in the fixture's process scope.
@@ -306,6 +340,45 @@ TEST(process_template_config) {
     {"group":"g"}]}}}})"));
   CHECK(!parse(R"({"process":{"commands":{"x":{"program":"/bin/ls","args":[
     {"group":"g","item":[]}]}}}})"));
+}
+
+// A command's program is one candidate or a list of up to 16. A candidate is
+// an absolute path, a path under $EXEDIR, $RESOURCE or $APPDATA, or a bare
+// name without separators.
+TEST(process_program_config) {
+  std::string error;
+  auto parse = [&](const std::string &body) {
+    error.clear();
+    return parse_module_config(json::parse(R"({"process":{"commands":{"x":)" + body + "}}}").value, error);
+  };
+  CHECK(parse(R"({"program":"/bin/echo"})"));
+  CHECK(parse(R"({"program":"echo"})"));
+  CHECK(parse(R"({"program":"$EXEDIR/ffmpeg"})"));
+  CHECK(parse(R"({"program":"$RESOURCE/bin/ffmpeg"})"));
+  CHECK(parse(R"({"program":"$APPDATA/bin/ffmpeg"})"));
+  CHECK(parse(R"({"program":["$EXEDIR/ffmpeg","$RESOURCE/bin/ffmpeg","$APPDATA/bin/ffmpeg","ffmpeg"]})"));
+  std::string sixteen = "[";
+  for (int i = 0; i < 16; i++) sixteen += (i ? "," : "") + quote("candidate" + std::to_string(i));
+  sixteen += "]";
+  CHECK(parse(R"({"program":)" + sixteen + "}"));
+  CHECK(parse(R"({"program":"echo","allowOverride":true})"));
+  CHECK(parse(R"({"program":"echo","allowOverride":false})"));
+
+  CHECK(!parse(R"({"program":""})"));
+  CHECK(!parse(R"({"program":[]})"));
+  CHECK(!parse(R"({"program":"bin/ffmpeg"})"));
+  CHECK(!parse(R"({"program":"./ffmpeg"})"));
+  CHECK(!parse(R"({"program":"$HOME/ffmpeg"})"));
+  CHECK(!parse(R"({"program":"$DOCUMENT/ffmpeg"})"));
+  CHECK(parse(R"({"program":"$EXEDIR"})"));  // expands to a directory; resolution skips it
+  CHECK(!parse(R"({"program":["echo",""]})"));
+  CHECK(!parse(R"({"program":["echo",7]})"));
+  std::string seventeen = "[";
+  for (int i = 0; i < 17; i++) seventeen += (i ? "," : "") + quote("candidate" + std::to_string(i));
+  seventeen += "]";
+  CHECK(!parse(R"({"program":)" + seventeen + "}"));
+  CHECK(!parse(R"({"program":"echo","allowOverride":"yes"})"));
+  CHECK(!parse(R"({"program":"echo","allowOverride":true,"nope":1})"));
 }
 
 TEST(fs_round_trip) {
@@ -904,6 +977,256 @@ TEST(process_templates_limits) {
   CHECK(f.ok(f.call("process.run", R"({"command":"perarg","args":[)" + quote(std::string(8192, 'a')) + "]}")));
   CHECK(contains(f.call("process.run", R"({"command":"perarg","args":[)" + quote(std::string(8193, 'a')) + "]}"),
                  "E_INVALID_ARGUMENT"));
+}
+
+// Program candidates: order, $EXEDIR/$RESOURCE/$APPDATA expansion, PATH
+// fallback, missing and non-executable entries.
+TEST(process_program_resolution) {
+  POSIX_ONLY();
+  Fixture f;
+  std::string dir = f.root + "/programs", res = f.outside + "/resources";
+  fsys::create_directories(dir);
+  fsys::create_directories(res + "/bin");
+  fsys::create_directories(f.ctx.dirs.app_data + "/bin");
+  make_executable(dir + "/a", "printf A");
+  make_executable(dir + "/b", "printf B");
+  make_executable(dir + "/ffmpeg", "printf X");
+  make_executable(res + "/bin/ff", "printf R");
+  make_executable(f.ctx.dirs.app_data + "/bin/ff", "printf D");
+  make_executable(dir + "/tureen-test-path-prog", "printf P");
+  write_file(dir + "/plain", "#!/bin/sh\nprintf P\n");  // no executable bit
+  fsys::create_directories(dir + "/sub");
+  f.ctx.dirs.executable = dir;
+  f.ctx.dirs.resource = res;
+  merge_commands(f, R"({"process":{"commands":{
+    "order":{"program":[)" + quote(dir + "/missing") + "," + quote(dir + "/plain") + "," + quote(dir + "/b") + "," +
+                          quote(dir + "/a") + R"(]},
+    "first":{"program":[)" + quote(dir + "/a") + "," + quote(dir + "/b") + R"(]},
+    "exedir":{"program":"$EXEDIR/ffmpeg"},
+    "resource":{"program":"$RESOURCE/bin/ff"},
+    "appdata":{"program":"$APPDATA/bin/ff"},
+    "pathfallback":{"program":["$EXEDIR/missing", "tureen-test-path-prog"]},
+    "none":{"program":[)" + quote(dir + "/missing") + "," + quote(dir + "/plain") + "," + quote(dir + "/sub") + R"(]}
+  }}})");
+  std::string r = f.call("process.run", R"({"command":"order"})");
+  CHECK(contains(r, R"("stdout":"B")"));
+  CHECK(contains(f.call("process.run", R"({"command":"first"})"), R"("stdout":"A")"));
+  CHECK(contains(f.call("process.run", R"({"command":"exedir"})"), R"("stdout":"X")"));
+  CHECK(contains(f.call("process.run", R"({"command":"resource"})"), R"("stdout":"R")"));
+  CHECK(contains(f.call("process.run", R"({"command":"appdata"})"), R"("stdout":"D")"));
+#if !defined(_WIN32)
+  std::string old_path = env_utf8("PATH");
+  CHECK(setenv("PATH", dir.c_str(), 1) == 0);
+  CHECK(contains(f.call("process.run", R"({"command":"pathfallback"})"), R"("stdout":"P")"));
+  CHECK(setenv("PATH", old_path.c_str(), 1) == 0);
+#endif
+  std::string none = f.call("process.run", R"({"command":"none"})");
+  CHECK(contains(none, "E_NOT_FOUND") && contains(none, "no program candidate"));
+  // A candidate that names another variable is a manifest error, so it never
+  // reaches PATH or the child.
+  std::string error;
+  CHECK(!parse_module_config(
+      json::parse(R"({"process":{"commands":{"x":{"program":"$HOME/ffmpeg"}}}})").value, error));
+}
+
+// The override store: set and clear, validation, canonical path, file mode,
+// audit lines and the process:configure permission.
+TEST(process_program_override) {
+  POSIX_ONLY();
+  Fixture f;
+  std::string script = f.root + "/override.sh";
+  make_executable(script, "printf O");
+  std::string dir = f.ctx.dirs.app_data + "/.tureen";
+  std::string file = dir + "/program-overrides.json";
+
+  CHECK(f.ok(f.call("process.setProgramOverride",
+                    R"({"command":"echo","path":)" + quote(script) + "}")));
+  std::string stored = read_text(file);
+  CHECK(contains(stored, R"("version":1)"));
+  CHECK(contains(stored, quote(script)));
+#if !defined(_WIN32)
+  struct stat sb {};
+  CHECK(::stat(file.c_str(), &sb) == 0 && (sb.st_mode & 0777) == 0600);
+  CHECK(::stat(dir.c_str(), &sb) == 0 && (sb.st_mode & 0777) == 0700);
+#endif
+  std::string r = f.call("process.run", R"({"command":"echo","args":["a"]})");
+  CHECK(contains(r, R"("stdout":"O")"));
+
+  // Setting through a symlink stores the canonical target.
+  std::string link = f.root + "/override-link";
+  std::error_code ec;
+  fsys::create_symlink(fsys::u8path(script), fsys::u8path(link), ec);
+  if (!ec) {
+    CHECK(f.ok(f.call("process.setProgramOverride",
+                      R"({"command":"echo","path":)" + quote(link) + "}")));
+    CHECK(contains(read_text(file), quote(script)));
+  }
+
+  // Rejections never echo the supplied path.
+  CHECK(contains(f.call("process.setProgramOverride", R"({"command":"echo","path":"bin/echo"})"),
+                 "E_INVALID_ARGUMENT"));
+  CHECK(contains(f.call("process.setProgramOverride",
+                        R"({"command":"echo","path":)" + quote(f.root) + "}"),
+                 "E_INVALID_ARGUMENT"));
+  std::string plain = f.root + "/plain.sh";
+  write_file(plain, "#!/bin/sh\nprintf N\n");
+  CHECK(contains(f.call("process.setProgramOverride",
+                        R"({"command":"echo","path":)" + quote(plain) + "}"),
+                 "E_INVALID_ARGUMENT"));
+  CHECK(contains(f.call("process.setProgramOverride",
+                        R"({"command":"nope","path":)" + quote(script) + "}"),
+                 "E_NOT_FOUND"));
+  CHECK(contains(f.call("process.setProgramOverride",
+                        R"({"command":"greet","path":)" + quote(script) + "}"),
+                 "E_INVALID_ARGUMENT"));
+
+  // Audit: info records name the command and the canonical path.
+  std::string log = read_text(f.ctx.dirs.app_log + "/app.log");
+  CHECK(contains(log, R"("level":"info")"));
+  CHECK(contains(log, "program override set"));
+  CHECK(contains(log, R"("command":"echo")"));
+  CHECK(contains(log, quote(script)));
+
+  CHECK(f.ok(f.call("process.clearProgramOverride", R"({"command":"echo"})")));
+  CHECK(!contains(read_text(file), script));
+  CHECK(contains(f.call("process.run", R"({"command":"echo","args":["a"]})"), "hello a"));
+  std::string log_after = read_text(f.ctx.dirs.app_log + "/app.log");
+  CHECK(contains(log_after, "program override cleared"));
+  size_t cleared = log_after.rfind("program override cleared");
+  CHECK(cleared != std::string::npos && contains(log_after.substr(cleared), quote(script)));
+  CHECK(f.ok(f.call("process.clearProgramOverride", R"({"command":"echo"})")));  // idempotent
+  CHECK(contains(f.call("process.clearProgramOverride", R"({"command":"nope"})"), "E_NOT_FOUND"));
+
+  // process:configure is required; process:run still works.
+  auto p = f.rt->policy();
+  for (auto &c : p.capabilities) c.permissions = {"process:run", "process:spawn"};
+  f.rt->set_policy(std::move(p));
+  CHECK(contains(f.call("process.setProgramOverride",
+                        R"({"command":"echo","path":)" + quote(script) + "}"),
+                 "E_PERMISSION_DENIED"));
+  CHECK(contains(f.call("process.clearProgramOverride", R"({"command":"echo"})"), "E_PERMISSION_DENIED"));
+  CHECK(f.ok(f.call("process.run", R"({"command":"echo","args":["b"]})")));
+}
+
+// An override that disappears or loses its executable bit is ignored at use
+// time; the manifest candidates still run.
+TEST(process_program_override_at_use) {
+  POSIX_ONLY();
+  Fixture f;
+  std::string script = f.root + "/override.sh";
+  make_executable(script, "printf O");
+  CHECK(f.ok(f.call("process.setProgramOverride",
+                    R"({"command":"echo","path":)" + quote(script) + "}")));
+  std::error_code ec;
+  fsys::remove(script, ec);
+  CHECK(!ec);
+  std::string r = f.call("process.run", R"({"command":"echo","args":["a"]})");
+  CHECK(contains(r, "hello a"));
+  CHECK(contains(read_text(f.ctx.dirs.app_log + "/app.log"), "ignoring a missing or non-executable program override"));
+}
+
+// The store loads once, before any command runs, and never trusts a
+// malformed, oversized, duplicate or over-cap file.
+TEST(process_program_override_load) {
+  POSIX_ONLY();
+  {
+    // A valid preloaded override wins over the manifest program.
+    std::string script = temp_dir() + "/preloaded.sh";
+    make_executable(script, "printf L");
+    PresetAppData ad(R"({"version":1,"overrides":{"echo":)" + quote(script) + "}}");
+    Fixture f(Profile::Full, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
+    CHECK(contains(f.call("process.run", R"({"command":"echo","args":["a"]})"), R"("stdout":"L")"));
+    std::error_code ec;
+    fsys::remove(script, ec);
+  }
+  {
+    PresetAppData ad("not json");
+    Fixture f(Profile::Full, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
+    std::string script = f.root + "/after.sh";
+    make_executable(script, "printf A");
+    CHECK(f.ok(f.call("process.setProgramOverride",
+                      R"({"command":"echo","path":)" + quote(script) + "}")));
+    CHECK(contains(f.call("process.run", R"({"command":"echo","args":["a"]})"), R"("stdout":"A")"));
+    CHECK(contains(read_text(f.ctx.dirs.app_log + "/app.log"), "ignoring the override file"));
+  }
+  {
+    // Duplicate keys are a parse error, not "last one wins".
+    PresetAppData ad(R"({"version":1,"overrides":{"echo":"/bin/echo","echo":"/bin/echo"}})");
+    Fixture f(Profile::Full, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
+    CHECK(contains(f.call("process.run", R"({"command":"echo","args":["a"]})"), "hello a"));
+    CHECK(contains(read_text(f.ctx.dirs.app_log + "/app.log"), "duplicate keys"));
+  }
+  {
+    PresetAppData ad(R"({"version":1,"overrides":{},"pad":")" + std::string(1u << 20, 'x') + R"("})");
+    Fixture f(Profile::Full, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
+    CHECK(contains(f.call("process.run", R"({"command":"echo","args":["a"]})"), "hello a"));
+    CHECK(contains(read_text(f.ctx.dirs.app_log + "/app.log"), "larger than 1 MiB"));
+  }
+  {
+    std::string entries;
+    for (int i = 0; i < 257; i++) entries += (i ? "," : "") + quote("cmd" + std::to_string(i)) + ":\"/bin/echo\"";
+    PresetAppData ad(R"({"version":1,"overrides":{)" + entries + "}}");
+    Fixture f(Profile::Full, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
+    CHECK(contains(f.call("process.run", R"({"command":"echo","args":["a"]})"), "hello a"));
+    CHECK(contains(read_text(f.ctx.dirs.app_log + "/app.log"), "more than 256 entries"));
+  }
+}
+
+// The page cannot read or write the runtime-private override directory
+// through fs, even when $APPDATA/** is in the scope, and a second window
+// gets the same denial.
+TEST(process_program_override_private_path) {
+  POSIX_ONLY();
+  Fixture f;
+  std::string script = f.root + "/override.sh";
+  make_executable(script, "printf O");
+  CHECK(f.ok(f.call("process.setProgramOverride",
+                    R"({"command":"echo","path":)" + quote(script) + "}")));
+  std::string dir = f.ctx.dirs.app_data + "/.tureen";
+  std::string file = dir + "/program-overrides.json";
+  CHECK(fsys::exists(file));
+
+  auto denied = [&](const std::string &op, const std::string &args) {
+    std::string r = f.call(op, args);
+    CHECK(contains(r, "E_PERMISSION_DENIED"));
+    CHECK(contains(r, "reserved-path"));
+  };
+  denied("fs.readTextFile", R"({"path":)" + quote(file) + "}");
+  denied("fs.readFile", R"({"path":)" + quote(file) + "}");
+  denied("fs.readTextFile", R"({"path":)" + quote(dir) + "}");
+  denied("fs.readDir", R"({"path":)" + quote(dir) + "}");
+  denied("fs.writeTextFile", R"({"path":)" + quote(file) + R"(,"contents":"forge"})");
+  denied("fs.writeFile", R"({"path":)" + quote(file) + R"(,"append":true})");
+  denied("fs.remove", R"({"path":)" + quote(file) + "}");
+  // A recursive remove of the app data directory would delete the store.
+  denied("fs.remove", R"({"path":)" + quote(f.ctx.dirs.app_data) + R"(,"recursive":true})");
+  CHECK(fsys::exists(file));
+  // A sibling with the same prefix is not private.
+  CHECK(f.ok(f.call("fs.writeTextFile",
+                    R"({"path":)" + quote(f.ctx.dirs.app_data + "/.tureen-other") + R"(,"contents":"ok"})")));
+
+  // The asset route uses the same scope check.
+  int asset = fake::request(f.w, "GET", "tureen://app/__tureen/file?path=" + file);
+  auto response = fake::response(asset);
+  CHECK(response.has_value());
+  if (response) CHECK_EQ(response->status, 403);
+
+  // A window created later gets the same denial.
+  auto id = f.rt->open_window({});
+  CHECK(id.has_value());
+  tureen_window *second = fake::window(1);
+  CHECK(second != nullptr);
+  if (second) {
+    std::string msg = R"({"k":"call","id":1,"op":"fs.readTextFile","args":{"path":)" + quote(file) + "}}";
+    int t = fake::send(second, msg);
+    fake::settle([&] { return fake::reply(t).has_value(); }, 5000);
+    std::string r = fake::reply(t).value_or("");
+    CHECK(contains(r, "E_PERMISSION_DENIED"));
+    CHECK(contains(r, "reserved-path"));
+  }
+
+  // The denied writes did not change the store.
+  CHECK(contains(f.call("process.run", R"({"command":"echo","args":["a"]})"), R"("stdout":"O")"));
 }
 
 TEST(http_scope_and_redirects) {

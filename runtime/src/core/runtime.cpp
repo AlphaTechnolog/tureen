@@ -4,6 +4,7 @@
 #include "runtime.h"
 
 #include <algorithm>
+#include <cctype>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -271,6 +272,7 @@ struct RuntimeImpl {
   std::vector<std::function<void(uint64_t)>> window_closed;
   std::map<uint64_t, std::vector<SessionGrant>> grants;  // by window id
   uint64_t next_grant = 1;
+  std::vector<std::string> private_paths;  // normalized; scope checks deny these
   std::string csp = Runtime::default_csp();
   std::string bridge;
   std::string init_extra;  // dev bridge, appended to the page bridge
@@ -992,6 +994,11 @@ void Runtime::on_last_window_closed(std::function<void()> fn) { impl_->last_wind
 
 void Runtime::on_window_closed(std::function<void(uint64_t)> fn) { impl_->window_closed.push_back(std::move(fn)); }
 
+void Runtime::add_private_path(std::string path) {
+  auto normalized = policy::normalize_scope_path(path);
+  if (normalized) impl_->private_paths.push_back(std::move(*normalized));
+}
+
 policy::Decision Runtime::check_scope(uint64_t window_id, std::string_view permission, const char *scope,
                                       const char *kind, std::string_view value, bool subtree) const {
   WindowState *w = impl_->window(window_id);
@@ -1001,6 +1008,37 @@ policy::Decision Runtime::check_scope(uint64_t window_id, std::string_view permi
     d.reason = policy::reason::kNoCapability;
     d.trace.push_back("denied: the window is gone");
     return d;
+  }
+  // Runtime-private state is outside every page's reach, even when an allow
+  // rule would match it. Compare the normalized value lexically; modules
+  // resolve symlinks before they call here.
+  if (std::strcmp(kind, "path") == 0 && !impl_->private_paths.empty()) {
+    auto normalized = policy::normalize_scope_path(value);
+    if (normalized) {
+      bool ci = impl_->policy.case_insensitive_paths;
+      auto fold = [ci](char c) {
+        return ci ? static_cast<char>(std::tolower(static_cast<unsigned char>(c))) : c;
+      };
+      for (const auto &base : impl_->private_paths) {
+        auto under = [&](const std::string &path, const std::string &parent) {
+          if (parent == "/") return true;
+          if (path.size() < parent.size()) return false;
+          for (size_t i = 0; i < parent.size(); i++)
+            if (fold(path[i]) != fold(parent[i])) return false;
+          return path.size() == parent.size() || path[parent.size()] == '/';
+        };
+        // A value inside the private tree is denied. A subtree check on an
+        // ancestor (for example fs.remove of $APPDATA recursively) is denied
+        // too: it would remove or replace the runtime's own state.
+        if (!under(*normalized, base) && !(subtree && under(base, *normalized))) continue;
+        policy::Decision d;
+        d.permission = std::string(permission);
+        d.reason = policy::reason::kReservedPath;
+        d.value = *normalized;
+        d.trace.push_back("denied: \"" + *normalized + "\" is runtime-private");
+        return d;
+      }
+    }
   }
   ops::ScopeSpec spec;
   spec.name = scope;

@@ -179,8 +179,7 @@ systems; on Windows and macOS its tests pass on hosted runners
 `dialog.revokeGrant` are portable code; `process` is POSIX code that runs
 in the macOS unit tests and is **not implemented** on Windows. `shortcut`, `websocket` and `sql`
 are **not implemented**. Not implemented in the first version: `fs`
-streams (whole files only), sidecars and binary stdio in `process` (output
-arrives as UTF-8 text events), streaming in `http`, single-instance
+streams (whole files only), streaming in `http`, single-instance
 forwarding of deep links outside Linux, and registering deep-link schemes
 with the OS at install time.
 
@@ -266,7 +265,8 @@ three modules that need them. Unknown modules and keys are errors.
 ```jsonc
 "modules": {
   "process": { "commands": { "render": {
-    "program": "/opt/homebrew/bin/ffmpeg",     // absolute, or a name looked up in PATH
+    "program": ["$EXEDIR/ffmpeg", "$RESOURCE/bin/ffmpeg", "ffmpeg"],  // first executable candidate wins
+    "allowOverride": true,                     // process.setProgramOverride may replace the program
     "args": [
       "-hide_banner", "-y",
       { "group": "video", "max": 64, "min": 1, // repeated block; max defaults to 128
@@ -319,6 +319,44 @@ it. A command runs in the declared absolute `cwd`, or in the app data
 directory. macOS (and glibc 2.29 or newer) changes the child's directory
 before exec; other POSIX hosts keep the runtime's working directory. The dev
 runtime refuses a reload that changes `modules` and asks for a restart.
+
+`program` is one candidate or an array of 1 to 16. A candidate is an
+absolute path, a path under `$EXEDIR`, `$RESOURCE` or `$APPDATA`, or a bare
+program name without separators. Only those three variables expand; `$HOME`,
+`$DOCUMENT` and the other scope variables are manifest errors in a program.
+A bare name is looked up in the runtime's `PATH`, and relative `PATH` entries
+are ignored. The runtime uses the first candidate that is an existing,
+executable regular file, and logs skipped candidates at `info` level. A
+build lists the bundled executable first and the bare name last, so the same
+manifest works in `tureen dev`, where the staged path is usually absent, and
+in a packaged app. **VERIFIED** on macOS by
+[`process_program_resolution`](../../runtime/tests/test_modules.cpp); the
+Linux path is the same POSIX code but was not run in this phase
+(**UNVERIFIED**).
+
+A command with `"allowOverride": true` accepts
+`process.setProgramOverride({ command, path })` and
+`process.clearProgramOverride({ command })`, both with permission
+`process:configure` and no scope. The path must be absolute and name an
+existing regular, executable file; the runtime follows symlinks and stores
+the canonical path. Overrides are app-global, never per project. They live
+in `<app data>/.tureen/program-overrides.json`: the directory is mode `0700`
+and the file `0600`. The file is outside every page-writable scope: the
+runtime registers the directory as a private path, so `fs` and the asset
+routes deny it with `reserved-path` even when a capability allows
+`$APPDATA/**`. The file holds
+`{"version": 1, "overrides": {"<command>": "<canonical path>"}}`, at most 256
+entries and 1 MiB. A malformed, oversized, duplicate-key, unknown-shape or
+over-cap file is ignored with a log line and is never trusted. Writes use a
+temporary file in the same directory, `fsync` and `rename`. `prepare()`
+prefers a valid override; a missing or non-executable override is ignored
+and logged, and the manifest candidates run. Setting or clearing an
+override writes an `info` record with the command and path to the app log.
+The page cannot supply a program path through any other operation. The
+permission is not part of the default capability, so an app that does not
+need the setting never grants it. **VERIFIED** by
+[`process_program_override`](../../runtime/tests/test_modules.cpp) and
+[`process_program_override_private_path`](../../runtime/tests/test_modules.cpp).
 
 ## Versioning and stability
 

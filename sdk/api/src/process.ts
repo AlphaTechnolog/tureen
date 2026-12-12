@@ -94,6 +94,36 @@ export function kill(params: KillParams, options?: CallOptions): Promise<null> {
   return invoke<null>("process.kill", params, options);
 }
 
+export interface SetProgramOverrideParams {
+  command: string;
+  /** Absolute path of the executable to use. */
+  path: string;
+}
+
+/**
+ * Point a command declared with allowOverride at an absolute executable. The path must be a regular, executable file; the runtime follows symlinks, stores the canonical path in a private file and prefers it over the manifest program candidates. Needs process:configure.
+ *
+ * Permission: `process:configure`.
+ * @since 0.6.0 (experimental)
+ */
+export function setProgramOverride(params: SetProgramOverrideParams, options?: CallOptions): Promise<null> {
+  return invoke<null>("process.setProgramOverride", params, options);
+}
+
+export interface ClearProgramOverrideParams {
+  command: string;
+}
+
+/**
+ * Remove the program override of a declared command, so process.run and process.spawn use the manifest program candidates again. Clearing a command without an override succeeds. Needs process:configure.
+ *
+ * Permission: `process:configure`.
+ * @since 0.6.0 (experimental)
+ */
+export function clearProgramOverride(params: ClearProgramOverrideParams, options?: CallOptions): Promise<null> {
+  return invoke<null>("process.clearProgramOverride", params, options);
+}
+
 export interface OutputEvent {
   handle: number;
   stream: "stdout" | "stderr";
