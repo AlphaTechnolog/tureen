@@ -1,5 +1,5 @@
 // @module @tauri-apps/plugin-shell
-// @map Command partial process:run Command.create(name, args).execute() and spawn() call process.run and process.spawn; name is a command declared in modules.process.commands (Linux and macOS).
+// @map Command partial process:run Command.create(name, args).execute() and spawn() call process.run and process.spawn; name is a command declared in modules.process.commands (Linux and macOS). Command.sidecar rejects: use the command name that migration declares.
 // @map Child partial process:spawn write and kill over process.write and process.kill.
 // @map open mapped shell:open shell.open for URLs allowed by capabilities[].scopes.shell.
 // @map EventEmitter mapped - Local class.

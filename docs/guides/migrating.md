@@ -75,29 +75,88 @@ also carry a suggested issue title. Line `0` means the file as a whole.
 | Other window options | `not-implemented` rows: no equivalent option |
 | `app.security.csp` string | `security.csp` ([inline scripts](#inline-scripts-and-csp)) |
 | `app.security.csp` null | Tureen default CSP |
+| `app.security.assetProtocol` | Built in: `assetUrl` and `convertFileSrc` serve local files with `fs:read` ([local files](#local-files-and-convertfilesrc)); the Tauri scope object is not copied |
 | `plugins.deep-link.desktop.schemes` | `modules.deeplink.schemes` |
 | `plugins.updater` | Manual: `modules.updater.endpoint` and `pubkeys` |
 | `app.withGlobalTauri` | Manual: import from `@tauri-apps/*` instead of `window.__TAURI__` |
 | `capabilities/*.json` and inline capabilities | `capabilities[]` ([capabilities](#capabilities)) |
 | `tauri.<platform>.conf.json` | Manual review; overlays are not merged |
-| `bundle.externalBin` | `bundle.externalBin`; Tureen stages each file with its own basename |
-| `bundle.resources` | `bundle.resources`; files and directories keep their relative paths |
-| `bundle.icon`, `bundle.copyright` | Same keys; the icon must be `.icns` |
+| `bundle.externalBin` | `bundle.externalBin`, project-relative; `<name>-<target-triple>` variants are resolved when the declared path is absent ([bundled binaries](#bundled-binaries-and-resources)) |
+| `bundle.resources` | `bundle.resources`; files and directories keep their relative paths; globs and target remaps are `manual` |
+| `bundle.icon` | `bundle.icon`: the first `.icns` entry; other formats are listed |
+| `bundle.copyright` | Same key |
 | `bundle.macOS.minimumSystemVersion`, `bundle.macOS.category` | `bundle.macos.minimumSystemVersion` and `bundle.macos.category` |
+| `bundle.targets`, `bundle.macOS.dmg` | Manual: `tureen build --format app` or `dmg`; layout and installer settings are not copied |
 
 ### Bundled binaries and resources
 
-Tauri sidecars use `<name>-<target-triple>` file names and
-`Command::new_sidecar`. Tureen copies the files you list in
-`bundle.externalBin` next to the app executable and keeps each basename, so
-list the actual source path (`bin/ffmpeg-aarch64-apple-darwin` becomes
-`Contents/MacOS/ffmpeg-aarch64-apple-darwin`). `bundle.resources` accepts
-files and directories like Tauri and keeps the project-relative path under
-`Contents/Resources` on macOS (the app root elsewhere). The macOS metadata
-maps one to one; `bundle.icon` must be a `.icns`, and Tauri's `bundle.macOS`
-object becomes `bundle.macos`. `tureen build` refuses a missing path or a
-symbolic link that leaves the project, and `tureen doctor` lists missing
-paths.
+Tauri resolves `bundle.externalBin` and `bundle.resources` against
+`tauri.conf.json` (`src-tauri/` in a v2 project); Tureen resolves them against
+the project root, so `--write` rebases every path. Tauri appends
+`<target-triple>` to an external binary (`binaries/ffmpeg` becomes
+`binaries/ffmpeg-aarch64-apple-darwin`). When the declared path does not
+exist, `--write` copies every matching `<path>-<triple>` file instead and
+reports a `partial` row. Tureen stages each file with its basename
+(`Contents/MacOS/ffmpeg-aarch64-apple-darwin` on macOS), so remove the
+variants that the app does not ship and list the staged basenames in the
+process `program` candidates. A declared path that exists is copied as is.
+`bundle.resources` accepts files and directories and keeps the
+project-relative path under `Contents/Resources` on macOS (the app root
+elsewhere). Tauri globs and resource target remaps are `manual`: list each
+file and keep its source path. The macOS metadata maps one to one; the first
+`.icns` of `bundle.icon` becomes `bundle.icon` and other icon formats are
+listed. `bundle.macOS.dmg`, signing settings and `bundle.targets` are
+`manual`: use `tureen build --format app` or `dmg` and the signing flags.
+`tureen build` refuses a missing path or a symbolic link that leaves the
+project, and `tureen doctor` lists missing paths.
+
+### Sidecars and custom URI schemes
+
+`Command::new_sidecar("name")` becomes an entry in `bundle.externalBin` plus a
+skeleton command in `modules.process.commands`:
+
+```json
+"process": { "commands": { "video-tools": {
+  "program": ["$EXEDIR/video-tools-aarch64-apple-darwin", "$EXEDIR/video-tools-x86_64-apple-darwin", "video-tools"],
+  "args": []
+} } }
+```
+
+The report row is `partial`: add the arguments the sidecar needs (as literals,
+groups or typed values), add its environment and working directory, then call
+`process.run` or `process.spawn` with the command name. The candidates try the
+staged basenames first and the bare name in `PATH` last, so `tureen dev` can
+use an installed tool. A dynamic sidecar name is `manual`: list the file in
+`bundle.externalBin` and declare the command by hand. The Tauri
+`Command.sidecar("name")` call in the page still rejects with `E_UNSUPPORTED`;
+replace it with `Command.create("video-tools", args)` so that it calls the
+declared command.
+
+`register_uri_scheme_protocol` and
+`register_asynchronous_uri_scheme_protocol` map to the
+[local-file asset protocol](#local-files-and-convertfilesrc) when the handler
+reads local files (`std::fs`, `tokio::fs`, `File`): replace the URL with
+`assetUrl(path)` (or `convertFileSrc`). The route serves `GET` and `HEAD` with
+Range and an `fs:read` check. The Tauri scheme name is not registered, so
+review the URL shape, headers and MIME. A handler that returns something else
+is `manual`: keep it in a custom host, or serve its local files with
+`assetUrl`.
+
+`app.emit` keeps the event mapping: the page calls `event.emit` through the
+`@tauri-apps/api/event` shim. An emit from Rust is `manual`: `rt.emit` in a
+custom host, or `event.emit` from the page. Tureen has no app-specific emit
+operation.
+
+### Local files and convertFileSrc
+
+The asset protocol is built in. `assetUrl(path)` (exported by
+`@tureen/api`) and the Tauri `convertFileSrc` shim return
+`tureen://app/__tureen/file?path=...` (or the loopback dev asset origin when
+`tureen dev` provides one). The runtime resolves the path, checks `fs:read`
+for the calling window, and serves `GET` and `HEAD` with Range and the
+correct MIME. `loadFileSrc` is an alias inside a Tureen window and keeps the
+blob fallback elsewhere. `app.security.assetProtocol` is not copied: grant
+`fs:read` scopes instead.
 
 ### Window routes
 
@@ -307,15 +366,15 @@ Highlights:
 
 | Module | Behavior |
 | --- | --- |
-| `core` | `invoke` dispatches to `tureen-shim/commands.ts`; `plugin:*` commands reject; `convertFileSrc` is not implemented, use `loadFileSrc` |
+| `core` | `invoke` dispatches to `tureen-shim/commands.ts`; `plugin:*` commands reject; `convertFileSrc` returns `assetUrl(path)` and `loadFileSrc` is an alias |
 | `event` | `listen`, `once`, `emit`; `/` in names becomes `.` |
-| `window`, `webviewWindow` | Title, size, focus, close, destroy, onCloseRequested, fullscreen, info, drag-drop phases; `new Window(label, options)` passes the chrome fields; other controls warn once and do nothing |
+| `window`, `webviewWindow` | Title, size, focus, close, destroy, onCloseRequested, fullscreen, info, chrome, startDragging and drag-drop phases; other controls warn once and do nothing |
 | `path` | Directories, `join`, `resolve`, `BaseDirectory` |
 | `menu`, `tray` | Classes over `menu.setWindowMenu`, `menu.setItem`, `menu.setSubmenuItems`, `menu.popup` and `tray.set`; predefined items are native roles, and item/submenu mutations update the set menu |
 | `plugin-fs` | Calls with `baseDir`, file handles and `watch` over the fs module |
 | `plugin-store` | `Store`, `LazyStore`, `load`; the store name is the file name without extension |
 | `plugin-http` | `fetch` returns a `Response` over `http.fetch` |
-| `plugin-shell` | `Command` over declared process commands; no sidecars |
+| `plugin-shell` | `Command` over declared process commands; `Command.sidecar` rejects, so use the command name that migration declares |
 
 A call to a `not-implemented` export rejects with `E_UNSUPPORTED` and a
 message that links to [not implemented](#not-implemented); a `partial`
@@ -358,24 +417,25 @@ must use the renamed name. Events emitted or listened to in Rust are
 
 | Tauri plugin | Status | Tureen |
 | --- | --- | --- |
-| clipboard-manager | partial | `clipboard`: text, HTML, PNG; clear is not implemented |
+| clipboard-manager | partial | `clipboard`: text, HTML, PNG on Linux, macOS and Windows; clear is not implemented |
 | deep-link | partial | `deeplink` and `modules.deeplink.schemes`; run-time registration is not implemented |
-| dialog | partial | `dialog`; chosen paths become fs grants for the session |
+| dialog | partial | `dialog`; chosen paths become fs grants for the session; the Tureen `dialog.open`/`save` operations accept `persist: true` |
 | fs | partial | `fs` with scopes; no streams |
-| http | partial | `http.fetch` with an URL scope; no streaming |
+| http | partial | `http.fetch` with an URL scope; no streaming; Linux, macOS and Windows |
 | log | mapped | `log.write` |
-| notification | partial | `notification.show`; actions and channels are not implemented |
+| notification | partial | `notification.show` on Linux, macOS and Windows; actions and channels are not implemented |
 | opener | partial | `shell.open` for URLs and existing files/folders in `fs:read`, and `shell.reveal`; `openWith` is ignored because Tureen never launches a program |
-| os | partial | `os.info` and `os.accentColor`; hostname is not implemented |
+| os | partial | `os.info`, `os.supports` and `os.accentColor`; hostname is not implemented |
+| persisted-scope | partial | `dialog.open`/`save` with `persist: true` and `dragdrop.enable` with `grant: "persistent"` keep grants; list and revoke them with `dialog.listGrants` and `dialog.revokeGrant`. Automatic persistence of every fs scope change is not reproduced |
 | process | partial | `app.exit`; relaunch is not implemented |
-| shell | partial | `process.run`/`spawn` with declared commands; no sidecars |
-| single-instance | partial | `modules.deeplink.singleInstance` forwards deep links (Linux) |
+| shell | partial | `process.run`/`spawn` with declared commands on Linux and macOS; `bundle.externalBin` plus `modules.process.commands` cover sidecars; `shell.open` for URLs |
+| single-instance | partial | `modules.deeplink.singleInstance` forwards deep links on Linux; macOS and Windows are not implemented |
 | store | mapped | `store` |
-| updater | partial | `updater` with signed manifests (Linux) |
+| updater | partial | `updater` with signed manifests on Linux and macOS, and on Windows with a runtime that links OpenSSL |
 | websocket | partial | Browser `WebSocket`; allow the server in `connect-src` |
-| window-state | partial | Size only, in `localStorage`; use `"state": true` in `tureen.json` for native geometry restore |
+| window-state | partial | Size in `localStorage`; use `"state": true` in `tureen.json` for native position, size and maximized restore |
 | global-shortcut | not implemented | The shim sees keys only while the window has focus |
-| autostart, positioner, sql, stronghold, persisted-scope, upload, barcode-scanner, biometric, geolocation, haptics, nfc, cli | not implemented | No module |
+| autostart, positioner, sql, stronghold, upload, barcode-scanner, biometric, geolocation, haptics, nfc, cli | not implemented | No module |
 | localhost | n.a. | Assets are served without a listener |
 
 Tauri delivers file drops to the page without a permission. Tureen needs
@@ -410,8 +470,11 @@ generated: without rules, any event or store name is allowed.
 
 `manage`, `setup`, window events and background tasks are `manual`: keep the
 state in TypeScript, or port them to a custom host. Calls of `std::fs`,
-`reqwest` and `Command::new` map to the fs, http and process modules. Custom
-URI schemes, sidecars, `rusqlite`/`sqlx` and `keyring` are not implemented.
+`reqwest` and `Command::new` map to the fs, http and process modules.
+`Command::new_sidecar` becomes `bundle.externalBin` plus a process command
+([sidecars](#sidecars-and-custom-uri-schemes)), and a local-file URI scheme
+handler maps to the asset protocol. Other custom URI schemes,
+`rusqlite`/`sqlx` and `keyring` are not implemented.
 See [Rust to C++](../../skills/tureen-port-from-tauri/references/rust-to-cpp.md).
 
 ## Not implemented
@@ -516,8 +579,8 @@ the denominators differ. **VERIFIED** on the pinned commits on Linux,
 The previous CLI stopped on HuLa with "source token limit exceeded"; this
 version reports the file as a `manual` row. Most remaining `manual` rows are
 command bodies and Rust code (state, emits, plugin calls inside commands).
-Most `not-implemented` rows are window options, `convertFileSrc`, global
-shortcuts, SQL and autostart.
+Most `not-implemented` rows are window options, global shortcuts, SQL,
+autostart and file associations.
 
 ## End-to-end on real apps
 
@@ -562,7 +625,8 @@ What these runs do not show:
   Vite server (`location.origin`).
 - Floral Notepaper shows a toast for `take_startup_file` after the new
   note; categories, images, settings and the updater are not ported. Its
-  `convertFileSrc` calls are `not-implemented` rows.
+  `convertFileSrc` calls were `not-implemented` rows in that run; the
+  current CLI maps them to `assetUrl`.
 - **UNVERIFIED**: packaged builds (`tureen build`), Windows and macOS, and
   every screen not listed above.
 

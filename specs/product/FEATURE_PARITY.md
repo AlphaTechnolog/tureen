@@ -134,7 +134,9 @@ architecture differs (no app-specific Rust code in the default path).
 |---|---|
 | `@tauri-apps/api` imports | `@tureen/compat-tauri` re-exports Tauri-shaped functions (`invoke`, `listen`, `emit`, `window`, `path`, plugin JS APIs for fs/dialog/clipboard/opener/os/store/notification/http) mapped to Tureen operations. Unsupported calls throw `E_UNSUPPORTED` with a migration hint |
 | Custom `#[tauri::command]` Rust code | Three options: rewrite in TS against official modules (most apps); keep as a Rust native plugin exporting the Tureen C ABI; or run as a sidecar |
-| `tauri.conf.json` | `tureen migrate` converts windows, bundle metadata, CSP, identifiers, icons and dev/build commands to `tureen.json` |
+| `tauri.conf.json` | `tureen migrate` converts windows, bundle metadata (`externalBin`, `resources`, `.icns` icon, copyright and the macOS minimum version/category), CSP, identifiers and dev/build commands to `tureen.json` |
+| `Command::new_sidecar` and `bundle.externalBin` | The migrator adds the sidecar file (or its `<name>-<target-triple>` variants) to `bundle.externalBin` and a `modules.process.commands` skeleton with `$EXEDIR` and `PATH` candidates; a dynamic sidecar name is reported as manual |
+| `register_uri_scheme_protocol` | A handler that reads local files maps to the built-in asset protocol (`assetUrl`); other schemes are manual. `app.emit` maps to `event.emit` |
 | `window.__TAURI_INTERNALS__` detection | The page bridge defines a minimal `__TAURI_INTERNALS__` (metadata labels, `transformCallback`, a rejecting `invoke`) so Tauri/Wry checks and libraries detect the host; `window.__TAURI__` stays undefined and Tauri commands still go through the shim |
 | Capabilities (`src-tauri/capabilities/*.json`) | Converted to Tureen capabilities; permissions without an equivalent are listed in the report |
 | Plugins | Official plugins map to Tureen modules where an equivalent exists; others are reported |
@@ -145,11 +147,14 @@ items, manual steps, unsupported APIs with file/line references, and
 WebView-engine compatibility warnings. It never edits source files without
 `--write`.
 
-Status: `--report` inventories commands, plugins, capabilities, events and
-imports with a mapping status per item; `--stubs` generates operation
-definitions and C++ skeletons for custom commands; a set of named imports is
-rewritten to local functions over `@tureen/api`
+Status: `--report` inventories commands, plugins, capabilities, events,
+imports, sidecars and URI scheme handlers with a mapping status per item;
+`--stubs` generates operation definitions and C++ skeletons for custom
+commands; a set of named imports is rewritten to local functions over
+`@tureen/api`
 ([migrating guide](../../docs/guides/migrating.md#port-report-and-operation-stubs),
 [agent skill](../../skills/tureen-port-from-tauri/SKILL.md)).
-`@tureen/compat-tauri` and loading native plugins or sidecars are **not
-implemented**.
+`@tureen/compat-tauri` and loading native plugins are **not implemented**.
+Sidecars run as declared process commands (`bundle.externalBin` plus
+`modules.process.commands`); a custom URI scheme that does not serve local
+files needs a custom host.

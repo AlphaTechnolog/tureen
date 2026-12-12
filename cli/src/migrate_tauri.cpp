@@ -714,7 +714,7 @@ void scan_rust(const std::string &file, const std::string &input, RustScan &out)
   std::set<S> seen;
   auto ref = [&](const char *kind, S name, size_t line, S detail = {}) {
     if (!std::string_view(kind).compare("emit") || !std::string_view(kind).compare("listen") ||
-        seen.insert(S(kind) + "\n" + name).second)
+        seen.insert(S(kind) + "\n" + name + "\n" + detail).second)
       out.refs.push_back({kind, std::move(name), file, std::move(detail), line});
   };
   size_t attr_end = S::npos;
@@ -778,14 +778,36 @@ void scan_rust(const std::string &file, const std::string &input, RustScan &out)
     }
     if (method && oneof(S(s), {"manage", "setup", "on_window_event", "on_menu_event", "on_tray_icon_event",
                                "on_page_load", "register_uri_scheme_protocol",
-                               "register_asynchronous_uri_scheme_protocol", "invoke_system"}))
-      ref("native", S(s), t[i].line);
-    else if (s == "Builder" && i >= 2 && t[i-1].s == "::" && t[i-2].s == "plugin" && t[i+1].s == "::" &&
+                               "register_asynchronous_uri_scheme_protocol", "invoke_system"})) {
+      // A URI scheme handler is mapped by the scheme literal and by whether
+      // its body reads local files; detail is "local\n<scheme>" or
+      // "other\n<scheme>" (an empty scheme: not a literal).
+      S detail;
+      if (s == "register_uri_scheme_protocol" || s == "register_asynchronous_uri_scheme_protocol") {
+        size_t close = closing(t, i + 1, n);
+        auto scheme = i + 2 < close ? literal(t[i + 2]) : std::nullopt;
+        bool local = false;
+        for (size_t k = i + 2; k < close; k++) {
+          auto x = t[k].s;
+          if ((x == "fs" || x == "File" || x == "tokio") && t[k+1].s == "::") local = true;
+          if (x == "read_to_end" || x == "read_to_string") local = true;
+        }
+        detail = S(local ? "local" : "other") + "\n" + scheme.value_or("");
+      }
+      ref("native", S(s), t[i].line, detail);
+    } else if (s == "Builder" && i >= 2 && t[i-1].s == "::" && t[i-2].s == "plugin" && t[i+1].s == "::" &&
              t[i+2].s == "new" && t[i+3].s == "(")
       ref("native", "plugin::Builder " + literal(t[i+4]).value_or("(dynamic)"), t[i].line);
-    else if (s == "Command" && t[i+1].s == "::" && (t[i+2].s == "new" || t[i+2].s == "new_sidecar"))
-      ref("native", "Command::" + S(t[i+2].s), t[i].line);
-    else if (s == "fs" && (!i || t[i-1].s != ".") && t[i+1].s == "::" && t[i+2].kind == 'w')
+    else if (s == "Command" && t[i+1].s == "::" && (t[i+2].s == "new" || t[i+2].s == "new_sidecar")) {
+      S detail;
+      if (t[i+2].s == "new_sidecar" && t[i+3].s == "(") {
+        detail = literal(t[i+4]).value_or("");
+        for (char c : detail)
+          if (static_cast<unsigned char>(c) < 0x20) { detail.clear(); break; }
+        if (detail.size() > 64) detail.clear();
+      }
+      ref("native", "Command::" + S(t[i+2].s), t[i].line, detail);
+    } else if (s == "fs" && (!i || t[i-1].s != ".") && t[i+1].s == "::" && t[i+2].kind == 'w')
       ref("native", "fs::" + S(t[i+2].s), t[i].line);
     else if (t[i].kind == 'w' && (s == "reqwest" || s == "rusqlite" || s == "sqlx" || s == "keyring") &&
              (t[i+1].s == "::" || (i && t[i-1].s == "use")))
@@ -841,32 +863,32 @@ Mapping map_plugin(const std::string &plugin) {
     {"barcode-scanner", "not-implemented", "", "No barcode scanner module."},
     {"biometric", "not-implemented", "", "No biometric module."},
     {"cli", "not-implemented", "", "Parse process arguments in a custom host; deeplink.getCurrent returns only deep-link URLs."},
-    {"clipboard-manager", "partial", "clipboard", "Text, HTML and PNG; Linux only, E_UNSUPPORTED elsewhere."},
+    {"clipboard-manager", "partial", "clipboard", "Text, HTML and PNG on Linux, macOS and Windows (macOS VERIFIED)."},
     {"deep-link", "partial", "deeplink", "Schemes in modules.deeplink; registration with the OS at install time is not implemented."},
-    {"dialog", "partial", "dialog", "dialog.open returns an array of paths that become session grants; Linux only."},
+    {"dialog", "partial", "dialog", "dialog.open and dialog.save return paths that become session grants; the Tureen dialog.open/save operations accept persist: true. Linux, macOS and Windows (macOS VERIFIED)."},
     {"fs", "partial", "fs", "The fs shim keeps the Tauri calls, baseDir and file handles over the fs module; needs fs scopes; no streams."},
     {"geolocation", "not-implemented", "", "No geolocation module."},
     {"global-shortcut", "not-implemented", "", "System-wide shortcuts are not implemented; the shim only sees keys while the window has focus."},
     {"haptics", "not-implemented", "", "No haptics module."},
-    {"http", "partial", "http", "The http shim returns a Response over http.fetch with an http URL scope; no streaming; Linux only."},
+    {"http", "partial", "http", "The http shim returns a Response over http.fetch with an http URL scope; no streaming; Linux, macOS and Windows (macOS VERIFIED)."},
     {"localhost", "n.a.", "", "Packaged assets are served from tureen://app without a listener."},
     {"log", "mapped", "log", "The log shim keeps trace/debug/info/warn/error over log.write; no configurable targets."},
     {"nfc", "not-implemented", "", "No NFC module."},
-    {"notification", "partial", "notification", "notification.show and permissionState; Linux only."},
-    {"opener", "partial", "shell", "shell.open opens URLs allowed by the shell scope; opening paths and revealing files are not implemented."},
-    {"os", "partial", "os", "The os shim answers from os.info(); hostname is not implemented."},
-    {"persisted-scope", "not-implemented", "", "Dialog grants end when the window closes; persistent grants are not implemented."},
+    {"notification", "partial", "notification", "notification.show and permissionState on Linux, macOS and Windows (macOS VERIFIED)."},
+    {"opener", "partial", "shell.open", "shell.open opens URLs and existing files or folders in fs:read, and shell.reveal shows them; openWith is ignored because Tureen never launches a program."},
+    {"os", "partial", "os", "os.info, os.supports and os.accentColor; hostname is not implemented."},
+    {"persisted-scope", "partial", "dialog grants", "The Tureen dialog.open/save operations accept persist: true and dragdrop.enable accepts grant \"persistent\"; dialog.listGrants and dialog.revokeGrant manage them. Automatic persistence of every fs scope change is not reproduced."},
     {"positioner", "not-implemented", "", "No positioner module."},
     {"process", "partial", "app", "app.exit; relaunch is not implemented."},
-    {"shell", "partial", "process", "process.run and process.spawn with commands declared in modules.process (POSIX); shell.open for URLs; sidecars are not implemented."},
-    {"single-instance", "partial", "deeplink", "modules.deeplink.singleInstance forwards deep links on Linux; generic argument forwarding is not implemented."},
+    {"shell", "partial", "process, shell.open", "process.run and process.spawn run commands declared in modules.process on Linux and macOS; bundle.externalBin covers sidecars and the frontend Command.sidecar call must use the declared command name; shell.open opens URLs."},
+    {"single-instance", "partial", "deeplink", "modules.deeplink.singleInstance forwards deep links on Linux; macOS and Windows are not implemented."},
     {"sql", "not-implemented", "", "The sql module is planned, not implemented; use store, a process command or a native operation."},
     {"store", "mapped", "store", "The store shim keeps Store, LazyStore and load over the store module; data of the Tauri app is not imported."},
     {"stronghold", "not-implemented", "", "No secrets module; keep credentials in the OS store through a native operation or process command."},
-    {"updater", "partial", "updater", "Signed manifests with rollback; Linux only."},
+    {"updater", "partial", "updater", "Signed manifests with rollback on Linux and macOS, and on Windows with a runtime that links OpenSSL; a prebuilt runtime without OpenSSL has no updater."},
     {"upload", "not-implemented", "", "No transfer module; http.fetch has no streaming."},
     {"websocket", "partial", "", "The websocket shim uses the WebView WebSocket API; allow the server in security.csp connect-src."},
-    {"window-state", "partial", "", "The window-state shim restores the size from localStorage; position and maximized state are not implemented."},
+    {"window-state", "partial", "window", "The shim saves and restores the size in localStorage; set \"state\": true in tureen.json for native position, size and maximized restore."},
   };
   for (auto &r : rows) if (plugin == r.name) return {r.status, r.tureen, r.note};
   return {"manual", "", "Community or app plugin: port to TS over SDK modules, a process command or native operations."};
@@ -970,8 +992,20 @@ Mapping map_permission(const V &perm, V &permissions, V &scopes) {
     else missing("Clearing the clipboard is not implemented.");
     if (m.status == "mapped") partial("clipboard:read also covers HTML and images.");
   } else if (plugin == "opener" || (plugin == "shell" && action == "allow-open")) {
-    if (action == "allow-open-url" || action == "allow-open" || action == "default") grant("shell:open");
-    else missing("Opening paths and revealing files are not implemented.");
+    if (action == "allow-open-url" || action == "allow-open-path" || action == "allow-reveal-item-in-dir" ||
+        action == "allow-open" || action == "default") grant("shell:open");
+    else missing("No matching opener permission.");
+    if (action == "allow-open-path" || action == "allow-reveal-item-in-dir")
+      partial("The path must also be in the fs:read scope.");
+  } else if (plugin == "window-state") {
+    if (action == "allow-save-window-state" || action == "allow-restore-state" || action == "default") {
+      grant("window:read");
+      grant("window:modify");
+      partial("Prefer \"state\": true in tureen.json for native position, size and maximized restore; the shim restores the size through window.setSize.");
+    } else missing("No matching window-state permission.");
+  } else if (plugin == "persisted-scope") {
+    m.status = "n.a.";
+    m.note = "Persistent grants are requested per dialog.open/save (persist: true) or dragdrop.enable (grant \"persistent\"); no separate permission.";
   } else if (plugin == "shell") {
     if (action == "allow-execute") grant("process:run");
     else if (action == "allow-spawn" || action == "allow-kill" || action == "allow-stdin-write") grant("process:spawn");

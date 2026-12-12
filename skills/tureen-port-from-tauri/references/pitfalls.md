@@ -70,10 +70,11 @@ Check each item before you report a port as done.
 
 ## Platforms
 
-- Several modules are Linux only (`clipboard`, `dialog`, `http`, `menu`,
-  `notification`, `shell`, `tray`, `updater`); `process` is Linux and macOS.
-  On other platforms they fail with `E_UNSUPPORTED`. Check `platforms` in
-  `runtime/ops/<module>.json` and feature-detect with `os.supports({ op })`.
+- The desktop modules (`clipboard`, `dialog`, `http`, `menu`, `notification`,
+  `shell`, `tray`, `updater`) run on Linux, macOS and Windows; `process` is
+  Linux and macOS. Mobile runtimes return `E_UNSUPPORTED` for desktop-only
+  operations. Check `platforms` in `runtime/ops/<module>.json` and
+  feature-detect with `os.supports({ op })`.
 - The page runs in the system WebView (WebKitGTK, WebView2, WKWebView), as in
   Tauri. CSS and API differences remain; test each target.
 
@@ -86,8 +87,12 @@ Check each item before you report a port as done.
 - There is no SPA fallback. A window URL with a client route (`/settings`)
   needs a page at that path: `postbuild.mjs --route /settings/` copies
   `index.html`. Hash routes need nothing.
-- Window decorations, transparency, size limits and positions are not
-  implemented. The page cannot hide its title bar.
+- Window chrome (`minWidth`, `minHeight`, `center`, `backgroundColor`,
+  `titleBarStyle`, `hiddenTitle`, `theme` and `preventOverflow`) is in
+  `tureen.json` and `window.create`. macOS maps the full set; GTK and Windows
+  return `E_UNSUPPORTED` for the title-bar styles and non-system themes.
+  `"state": true` restores position, size and maximized state natively.
+  `decorations`, `transparent` and `x`/`y` placement are not implemented.
 - A Tauri window with `visible: false` (other than the first) gets
   `"visible": false` in `tureen.json`: it opens hidden and keeps its page.
   `show()` and `hide()` call `window.show` and `window.hide`, which need

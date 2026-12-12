@@ -146,6 +146,18 @@ once releases begin.
   `tureen-port/`, with literal `invoke` calls renamed), more import
   rewrites to `@tureen/api`, and the `tureen-port-from-tauri` agent skill
   in `skills/`.
+- Migration bundle and sidecar mappings: `tureen migrate --from tauri`
+  copies `bundle.externalBin` (resolving `<name>-<target-triple>` variants
+  when the declared path is absent), `bundle.resources`, the first `.icns`
+  of `bundle.icon`, `copyright` and `bundle.macOS.minimumSystemVersion` and
+  `category` to `tureen.json`, with `partial`/`manual` rows for multi-icon
+  arrays, DMG layout and signing settings. `Command::new_sidecar("name")`
+  adds a `bundle.externalBin` entry and a `modules.process.commands`
+  skeleton with `$EXEDIR` and `PATH` candidates; a static
+  `register_uri_scheme_protocol` that reads local files maps to the asset
+  protocol, `app.emit` to `event.emit`, and the plugin table reports the
+  P4a–P6b implementations instead of "Linux only" and "not implemented"
+  claims ([guide](docs/guides/migrating.md#bundled-binaries-and-resources)).
 - Windows: `tureen dev`, the agent commands, the store and `tureen build`
   (`.zip`). The dev session listens on a named pipe with a user-only DACL
   instead of a Unix socket, the WebView2 dev runtime connects to it, and
