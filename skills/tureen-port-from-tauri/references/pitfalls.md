@@ -36,8 +36,10 @@ Check each item before you report a port as done.
   creates only the folders inside the scope, so it fails with "Permission
   denied". Add `$APPDATA` to the `fs:write` scope, as Rust code that called
   `create_dir_all` needed.
-- Paths from `dialog.open` and `dialog.save` are session grants. They end
-  when the window closes; persisted scopes are not implemented.
+- Paths from `dialog.open` and `dialog.save` are session grants by default.
+  Pass `persist: true` to keep them across restarts; a save pick grants both
+  `fs:read` and `fs:write`. `dragdrop.enable` accepts `grant: "persistent"`.
+  The persisted store is app-global, not project-global.
 
 ## Permissions
 

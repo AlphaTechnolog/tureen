@@ -7,7 +7,8 @@
     "beforeBuildCommand": "touch pwned-before-build"
   },
   "app": {
-    "windows": [{ "label": "main", "title": "Bundle", "width": 900, "height": 640 }],
+    "windows": [{ "label": "main", "title": "Bundle", "width": 900, "height": 640,
+                  "titleBarStyle": "Overlay", "theme": "Dark" }],
     "security": { "csp": null }
   },
   "bundle": {

@@ -71,7 +71,7 @@ also carry a suggested issue title. Line `0` means the file as a whole.
 | `app.windows[]` `label`, `title`, `width`, `height` | Same keys |
 | `app.windows[].url` | `/` for `index.html` or no URL; `/<route>/` for routes ([window routes](#window-routes)) |
 | `app.windows[].visible: false` | `visible: false`, except on the first window ([hidden windows](#hidden-windows)) |
-| `app.windows[]` `minWidth`, `minHeight`, `center`, `backgroundColor`, `titleBarStyle`, `hiddenTitle`, `theme`, `preventOverflow` | Same keys; `titleBarStyle: "transparent"` becomes `"hidden"` ([window chrome](#window-chrome)) |
+| `app.windows[]` `minWidth`, `minHeight`, `center`, `backgroundColor`, `titleBarStyle`, `hiddenTitle`, `theme`, `preventOverflow` | Same keys; Tauri's capitalized values are lowercased before mapping: `Overlay` becomes `overlay`, `Hidden` becomes `hidden`, `Visible` becomes `visible`, `Dark` becomes `dark`, `Light` becomes `light`; `Transparent` becomes `hidden` ([window chrome](#window-chrome)) |
 | Other window options | `not-implemented` rows: no equivalent option |
 | `app.security.csp` string | `security.csp` ([inline scripts](#inline-scripts-and-csp)) |
 | `app.security.csp` null | Tureen default CSP |
@@ -80,7 +80,7 @@ also carry a suggested issue title. Line `0` means the file as a whole.
 | `plugins.updater` | Manual: `modules.updater.endpoint` and `pubkeys` |
 | `app.withGlobalTauri` | Manual: import from `@tauri-apps/*` instead of `window.__TAURI__` |
 | `capabilities/*.json` and inline capabilities | `capabilities[]` ([capabilities](#capabilities)) |
-| `tauri.<platform>.conf.json` | Manual review; overlays are not merged |
+| `tauri.<platform>.conf.json` | Manual review; overlays are not merged, except `tauri.sidecar.conf.json` whose bundle fields are merged ([bundled binaries](#bundled-binaries-and-resources)) |
 | `bundle.externalBin` | `bundle.externalBin`, project-relative; `<name>-<target-triple>` variants are resolved when the declared path is absent ([bundled binaries](#bundled-binaries-and-resources)) |
 | `bundle.resources` | `bundle.resources`; files and directories keep their relative paths; globs and target remaps are `manual` |
 | `bundle.icon` | `bundle.icon`: the first `.icns` entry; other formats are listed |
@@ -100,6 +100,31 @@ reports a `partial` row. Tureen stages each file with its basename
 (`Contents/MacOS/ffmpeg-aarch64-apple-darwin` on macOS), so remove the
 variants that the app does not ship and list the staged basenames in the
 process `program` candidates. A declared path that exists is copied as is.
+
+When `src-tauri/tauri.sidecar.conf.json` exists, `--write` reads it and
+merges its `bundle` object into the config that drives `tauri_bundle`:
+`externalBin` and `resources` concatenate without duplicates, a bundle key
+that `tauri.conf.json` does not set is copied, and a conflicting value keeps
+the `tauri.conf.json` value with a `partial` row. Other top-level keys of the
+sidecar file (for example `app` or `build` overrides) are not applied; the
+report names them as not merged. Tureen treats the sidecar file as a bundle
+overlay; if the Tauri build passes it with `--config`, migration folds its
+bundle fields into `tureen.json`.
+
+Every basename in the merged `bundle.externalBin`, after removing a
+`-<target-triple>` suffix, and every literal `resolve_tool("ENV", "name")`
+in `src-tauri/src/binaries.rs` also becomes a `modules.process.commands`
+entry. The command sets `allowOverride: true` and `args: []` and lists the
+staged `$EXEDIR/<basename>` files first, then `$EXEDIR/<name>`,
+`$EXEDIR/binaries/<name>`, `$RESOURCE/<name>`, `$RESOURCE/binaries/<name>`,
+`/opt/homebrew/bin/<name>`, `/usr/local/bin/<name>`, `/usr/bin/<name>` and
+the bare `<name>` PATH fallback. The report row is `partial`: Tureen stages
+externalBin by basename, so use the exact candidates or stage the selected
+target variant as the base name; review the arguments, environment and
+working directory, and whether the app exposes a binary override. If an
+`externalBin` file is missing, the row is `manual` and no command is
+invented.
+
 `bundle.resources` accepts files and directories and keeps the
 project-relative path under `Contents/Resources` on macOS (the app root
 elsewhere). Tauri globs and resource target remaps are `manual`: list each
@@ -131,6 +156,14 @@ use an installed tool. A dynamic sidecar name is `manual`: list the file in
 `Command.sidecar("name")` call in the page still rejects with `E_UNSUPPORTED`;
 replace it with `Command.create("video-tools", args)` so that it calls the
 declared command.
+
+A tool bundled through `tauri.sidecar.conf.json` and resolved by hand in
+`src-tauri/src/binaries.rs` gets the same skeleton even without
+`Command::new_sidecar`. For example, `binaries/ffmpeg` plus
+`resolve_tool("TUREEN_FFMPEG", "ffmpeg")` declares `ffmpeg` with
+`"allowOverride": true`, `"args": []` and the staged `$EXEDIR` files first,
+then the fixed candidates and the PATH fallback
+([bundled binaries](#bundled-binaries-and-resources)).
 
 `register_uri_scheme_protocol` and
 `register_asynchronous_uri_scheme_protocol` map to the
@@ -203,7 +236,10 @@ label.
 
 `--write` copies `minWidth`, `minHeight`, `center`, `backgroundColor`,
 `titleBarStyle`, `hiddenTitle`, `theme` and `preventOverflow` to the window
-entry. Tauri's deprecated `titleBarStyle: "transparent"` becomes `"hidden"`
+entry. Tauri's capitalized values are lowercased first: `Overlay`, `Hidden`
+and `Visible` become `overlay`, `hidden` and `visible`; `Dark` and `Light`
+become `dark` and `light`; `Transparent` goes through the transparent mapping
+below. Tauri's deprecated `titleBarStyle: "transparent"` becomes `"hidden"`
 with a `partial` row; `overlay` is copied as is and `hiddenTitle` often
 accompanies it. Tureen centers by default while Tauri does not, so a Tauri
 window without `center` is still reported as a difference; set
@@ -216,14 +252,16 @@ fails to open on those platforms. Set the fields only for a macOS build, or
 deliver a platform-specific `tureen.json`. GTK approximates a requested
 `theme` with the global dark preference; Windows has no per-window theme.
 
-Window geometry persistence is not the `plugin-window-state` shim: add
-`"state": true` to the window in `tureen.json`. The runtime then stores
-`x`, `y`, `width`, `height` and `maximized` per label in
+`--write` detects `tauri-plugin-window-state` from the Cargo.toml
+dependency, `plugins.window-state` or a `window-state:` capability, and sets
+`"state": true` on the migrated windows. The plugin row is `mapped`. The
+runtime then stores `x`, `y`, `width`, `height` and `maximized` per label in
 `$APPDATA/window-state.json`, restores it before the first show, clamps
 off-screen positions and saves after a debounced move, on close and on quit.
 `center` applies only when no usable saved geometry exists. The shim's
-`restoreStateCurrent()` keeps using `localStorage`; with `state: true` the
-runtime has already restored the window, so do not call both.
+`restoreStateCurrent()` and `saveWindowState()` keep using `localStorage`;
+with `state: true` the runtime has already restored the window, so do not
+call both.
 
 ### Custom title bars and dragging
 
@@ -419,7 +457,7 @@ must use the renamed name. Events emitted or listened to in Rust are
 | --- | --- | --- |
 | clipboard-manager | partial | `clipboard`: text, HTML, PNG on Linux, macOS and Windows; clear is not implemented |
 | deep-link | partial | `deeplink` and `modules.deeplink.schemes`; run-time registration is not implemented |
-| dialog | partial | `dialog`; chosen paths become fs grants for the session; the Tureen `dialog.open`/`save` operations accept `persist: true` |
+| dialog | partial | `dialog`; chosen paths become fs grants for the session (a save pick grants read and write); the Tureen `dialog.open`/`save` operations accept `persist: true` |
 | fs | partial | `fs` with scopes; no streams |
 | http | partial | `http.fetch` with an URL scope; no streaming; Linux, macOS and Windows |
 | log | mapped | `log.write` |
@@ -433,7 +471,7 @@ must use the renamed name. Events emitted or listened to in Rust are
 | store | mapped | `store` |
 | updater | partial | `updater` with signed manifests on Linux and macOS, and on Windows with a runtime that links OpenSSL |
 | websocket | partial | Browser `WebSocket`; allow the server in `connect-src` |
-| window-state | partial | Size in `localStorage`; use `"state": true` in `tureen.json` for native position, size and maximized restore |
+| window-state | mapped | `window`: migration sets `"state": true` when the plugin is detected; `saveWindowState`/`restoreStateCurrent` keep using `localStorage`, so do not call both |
 | global-shortcut | not implemented | The shim sees keys only while the window has focus |
 | autostart, positioner, sql, stronghold, upload, barcode-scanner, biometric, geolocation, haptics, nfc, cli | not implemented | No module |
 | localhost | n.a. | Assets are served without a listener |

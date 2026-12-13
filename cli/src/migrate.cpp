@@ -228,16 +228,124 @@ Cap capability(Analysis &a, Plan &p, const S &file, const S &text, const V &src)
 
 // ---- tauri.conf.json -----------------------------------------------------------------------------
 
+S join_names(const std::vector<S> &names, size_t max = 3) {
+  S out;
+  for (size_t i = 0; i < names.size() && i < max; i++) out += (i ? ", " : "") + names[i];
+  if (names.size() > max) out += " and " + std::to_string(names.size() - max) + " more";
+  return out;
+}
+
 struct Config {
-  fs::path base, conf;
+  fs::path base, conf, sidecar;
   V cfg;
-  bool found=false;
+  bool found=false, sidecar_found=false;
 };
-Config load_config(Project &pr) {
+
+// json::Value::set appends: replace a field instead of adding a duplicate.
+V replace_field(V obj, const S &key, V value) {
+  V out = V::object();
+  for (auto &f : obj.fields())
+    if (f.first != key) out.set(f.first, f.second);
+  out.set(key, std::move(value));
+  return out;
+}
+
+// Reads src-tauri/tauri.sidecar.conf.json and merges its bundle into the
+// main config. Only bundle fields are merged: externalBin and resources are
+// lists and concatenate; a key the main config does not set is copied; a
+// conflicting value keeps the main config and is reported. Other top-level
+// keys are not applied, because a sidecar config may also override app or
+// build settings that Tureen cannot merge safely.
+void merge_sidecar(Project &pr, Analysis &a, Config &c) {
+  if (!c.found) return;
+  c.sidecar = c.base / "tauri.sidecar.conf.json";
+  if (!pr.has(c.sidecar)) return;
+  c.sidecar_found = true;
+  const S file = c.sidecar.generic_string();
+  S text;
+  try {
+    text = pr.read(c.sidecar);
+  } catch (const std::runtime_error &e) {
+    project(a, file, 0, "sidecar config", "manual", S("Not merged (") + e.what() + "): review it by hand.", "configuration");
+    return;
+  }
+  auto parsed = json::parse(text);
+  if (!parsed.ok() || !parsed.value.is_object()) {
+    project(a, file, line_of(text, "bundle"), "sidecar config", "manual",
+            "Expected a JSON object; not merged. Only bundle fields can be merged.", "configuration");
+    return;
+  }
+  V extra = std::move(parsed.value);
+  const V *side = extra.get("bundle");
+  if (!side || !side->is_object()) {
+    project(a, file, line_of(text, "bundle"), "sidecar config", "manual",
+            "No bundle object; only bundle fields are merged, so nothing was copied.", "configuration");
+    return;
+  }
+  V out = V::object();
+  if (const V *main_bundle = c.cfg.get("bundle")) {
+    if (!main_bundle->is_object()) {
+      project(a, c.conf.generic_string(), 0, "bundle", "manual",
+              "Expected an object; the sidecar bundle was not merged.", "configuration");
+      return;
+    }
+    out = *main_bundle;
+  }
+  std::vector<S> merged, kept, conflicts, ignored;
+  for (const auto &kv : side->fields()) {
+    const S &key = kv.first;
+    const V &v = kv.second;
+    const V *cur = out.get(key);
+    if (!cur) {
+      out.set(key, v);
+      merged.push_back(key);
+      continue;
+    }
+    bool lists = (key == "externalBin" || key == "resources") && cur->is_array() && v.is_array();
+    if (lists) {
+      V list = *cur;
+      std::set<S> have;
+      for (const auto &x : list.items()) have.insert(json::write(x));
+      size_t added = 0;
+      for (const auto &x : v.items())
+        if (have.insert(json::write(x)).second) {
+          list.push(x);
+          added++;
+        }
+      if (added) {
+        out = replace_field(std::move(out), key, list);
+        merged.push_back(key);
+      } else {
+        kept.push_back(key);
+      }
+    } else if (json::write(*cur) == json::write(v)) {
+      kept.push_back(key);
+    } else {
+      conflicts.push_back(key);
+    }
+  }
+  for (const auto &kv : extra.fields())
+    if (kv.first != "bundle" && kv.first != "$schema") ignored.push_back(kv.first);
+  if (!out.fields().empty()) c.cfg = replace_field(std::move(c.cfg), "bundle", out);
+  S note = "Merged bundle fields from \"" + file + "\"";
+  if (!merged.empty()) note += ": " + join_names(merged, 8);
+  else if (!kept.empty()) note += ": the main config already has " + join_names(kept, 8);
+  else note += ": no field changed";
+  note += ". Tureen treats the sidecar file as a bundle overlay; only its bundle object is merged.";
+  if (!conflicts.empty())
+    note += " Kept the tauri.conf.json values for " + join_names(conflicts, 8) + ".";
+  if (!ignored.empty())
+    note += " Not merged (unrelated overrides): " + join_names(ignored, 8) + ".";
+  const char *status = conflicts.empty() && ignored.empty() ? "mapped" : "partial";
+  project(a, file, line_of(text, "bundle"), "sidecar config", status, note, "configuration");
+}
+
+Config load_config(Project &pr, Analysis &a) {
   Config c;
   c.base = pr.has("src-tauri/tauri.conf.json") || pr.has("src-tauri/Cargo.toml") ? "src-tauri" : "";
   c.conf = c.base/"tauri.conf.json";
   if (pr.has(c.conf)) { c.cfg=pr.object(c.conf); c.found=true; }
+  merge_sidecar(pr, a, c);
   return c;
 }
 
@@ -270,22 +378,6 @@ bool bundle_version_ok(const S &v) {
 }
 
 bool glob_path(const S &p) { return p.find_first_of("*?[") != S::npos; }
-
-S join_names(const std::vector<S> &names, size_t max = 3) {
-  S out;
-  for (size_t i = 0; i < names.size() && i < max; i++) out += (i ? ", " : "") + names[i];
-  if (names.size() > max) out += " and " + std::to_string(names.size() - max) + " more";
-  return out;
-}
-
-// json::Value::set appends: replace a field instead of adding a duplicate.
-V replace_field(V obj, const S &key, V value) {
-  V out = V::object();
-  for (auto &f : obj.fields())
-    if (f.first != key) out.set(f.first, f.second);
-  out.set(key, std::move(value));
-  return out;
-}
 
 // A Tauri external binary is named <name>-<target-triple>. Only a suffix
 // that starts like a Rust target architecture is treated as one, so sidecar
@@ -571,6 +663,38 @@ bool known_window_option(const S &k) {
                   "create","windowClassname","proxyUrl","scrollBarStyle","allowLinkPreview"});
 }
 
+// True when the app uses tauri-plugin-window-state: the Cargo.toml
+// dependency, plugins.window-state in tauri.conf.json or a window-state
+// capability. Migration then sets "state": true on every window so the
+// runtime restores native geometry.
+bool window_state_plugin(Project &pr, const Config &c) {
+  fs::path cargo = c.base/"Cargo.toml";
+  if (pr.has(cargo)) {
+    try {
+      if (pr.read(cargo).find("tauri-plugin-window-state") != S::npos) return true;
+    } catch (const std::runtime_error &) {
+    }
+  }
+  if (field(c.cfg,"plugins").get("window-state")) return true;
+  auto from_cap = [](const V &cap) {
+    for (const auto &p : field(cap,"permissions").items()) {
+      S id = p.is_string() ? p.text() : val(p,"identifier");
+      if (starts(id,"window-state:")) return true;
+    }
+    return false;
+  };
+  for (const auto &f : pr.files) {
+    if (f.parent_path() != c.base/"capabilities" || f.extension() != ".json") continue;
+    try {
+      if (from_cap(pr.object(f))) return true;
+    } catch (const std::runtime_error &) {
+    }
+  }
+  for (const auto &x : field(field(field(c.cfg,"app"),"security"),"capabilities").items())
+    if (x.is_object() && from_cap(x)) return true;
+  return false;
+}
+
 struct Frontend {
   S dist;
   std::vector<S> routes;
@@ -690,6 +814,7 @@ void tauri(Project &pr, Analysis &a, const Config &c, V &app, V &manifest, Front
   }
   // Windows: labels, titles, sizes and pages.
   bool remote=false;
+  bool window_state=window_state_plugin(pr,c);
   if (ap.get("windows") && !field(ap,"windows").is_array()) throw std::runtime_error("app.windows: expected array");
   size_t index=0;
   for (auto &w:field(ap,"windows").items()) {
@@ -769,6 +894,7 @@ void tauri(Project &pr, Analysis &a, const Config &c, V &app, V &manifest, Front
         else project(a,file,wl,"window.backgroundColor","manual","Expected #RRGGBB or #RRGGBBAA; not copied.");
       } else if (kv.first=="titleBarStyle") {
         S style=kv.second.is_string()?kv.second.text():S();
+        std::transform(style.begin(),style.end(),style.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
         if (oneof(style,{"visible","hidden","overlay"})) win.set("titleBarStyle",str(style));
         else if (style=="transparent") {
           win.set("titleBarStyle",str("hidden"));
@@ -778,6 +904,7 @@ void tauri(Project &pr, Analysis &a, const Config &c, V &app, V &manifest, Front
         } else project(a,file,wl,"window.titleBarStyle","manual","Expected visible, hidden, overlay or transparent; not copied.");
       } else if (kv.first=="theme") {
         S theme=kv.second.is_string()?kv.second.text():S();
+        std::transform(theme.begin(),theme.end(),theme.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
         if (oneof(theme,{"light","dark"})) win.set("theme",str(theme));
         else project(a,file,wl,"window.theme","manual","Expected light or dark; system is the default.");
       } else if (kv.first!="label") {
@@ -788,6 +915,7 @@ void tauri(Project &pr, Analysis &a, const Config &c, V &app, V &manifest, Front
       }
     }
     win.set("url",str(url));
+    if (window_state) win.set("state",V::boolean(true));
     pr.p.windows.push(std::move(win));
   }
   S cmd=before;
@@ -841,7 +969,8 @@ void tauri(Project &pr, Analysis &a, const Config &c, V &app, V &manifest, Front
   for (auto &ic:inline_caps) sources.emplace_back(ic.first,text,ic.second);
   for (auto &f:pr.files) {
     S name=f.filename().string();
-    if (f.parent_path()==c.base && f!=c.conf && starts(name,"tauri.") && f.extension()==".json")
+    if (f.parent_path()==c.base && f!=c.conf && (!c.sidecar_found || f!=c.sidecar) &&
+        starts(name,"tauri.") && f.extension()==".json")
       project(a,f.generic_string(),0,"platform configuration "+name,"manual",
               "Platform overlays are not merged; compare it with tureen.json.");
   }
@@ -890,10 +1019,118 @@ S command_name(const S &name) {
   return out;
 }
 
+// Adds a command to modules.process.commands. False when the name is taken.
+bool add_process_command(V &manifest, const S &name, V command) {
+  V modules = manifest.get("modules") ? *manifest.get("modules") : V::object();
+  if (!modules.is_object()) modules = V::object();
+  V process = modules.get("process") ? *modules.get("process") : V::object();
+  if (!process.is_object()) process = V::object();
+  V commands = process.get("commands") ? *process.get("commands") : V::object();
+  if (!commands.is_object()) commands = V::object();
+  if (commands.get(name)) return false;
+  commands.set(name, std::move(command));
+  process = replace_field(process, "commands", commands);
+  modules = replace_field(modules, "process", process);
+  manifest = replace_field(std::move(manifest), "modules", modules);
+  return true;
+}
+
+// "binaries/ffmpeg-aarch64-apple-darwin" -> "ffmpeg"; a name without a
+// target-triple suffix is itself.
+S sidecar_base_name(const S &path) {
+  S base = fs::path(path).filename().generic_string();
+  for (size_t i = 0; i < base.size(); i++)
+    if (base[i] == '-' && triple_suffix(base.substr(i + 1))) return base.substr(0, i);
+  return base;
+}
+
+// Plain string literals after the first argument of every resolve_tool(...)
+// call: resolve_tool("TUREEN_FFMPEG", "ffmpeg") adds "ffmpeg". Only a
+// literal second argument is trusted; an expression is skipped.
+std::vector<std::pair<S, size_t>> resolve_tool_names(const S &text) {
+  std::vector<std::pair<S, size_t>> out;
+  const S key = "resolve_tool";
+  size_t at = 0;
+  while ((at = text.find(key, at)) != S::npos) {
+    const size_t call = at;
+    at += key.size();
+    if (call > 0) {
+      char before = text[call - 1];
+      if (std::isalnum(static_cast<unsigned char>(before)) || before == '_') continue;
+    }
+    size_t open = text.find_first_not_of(" \t\r\n", call + key.size());
+    if (open == S::npos || text[open] != '(') continue;
+    std::vector<std::pair<size_t, size_t>> args;
+    size_t depth = 1, start = open + 1;
+    bool closed = false;
+    for (size_t i = open + 1; i < text.size(); i++) {
+      char ch = text[i];
+      if (ch == '"') {
+        for (i++; i < text.size(); i++) {
+          if (text[i] == '\\') i++;
+          else if (text[i] == '"') break;
+        }
+        continue;
+      }
+      if (ch == '/' && i + 1 < text.size() && text[i + 1] == '/') {
+        i = text.find('\n', i);
+        if (i == S::npos) break;
+        continue;
+      }
+      if (ch == '(' || ch == '[' || ch == '{') depth++;
+      else if (ch == ')' || ch == ']' || ch == '}') {
+        if (--depth == 0) {
+          args.emplace_back(start, i);
+          closed = true;
+          break;
+        }
+      } else if (ch == ',' && depth == 1) {
+        args.emplace_back(start, i);
+        start = i + 1;
+      }
+    }
+    if (!closed) continue;
+    if (args.size() < 2) continue;  // resolve_tool("ENV", "name"): the name is not the first argument
+    size_t line = 1 + static_cast<size_t>(
+                            std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(call), '\n'));
+    size_t first = 1;
+    for (size_t i = first; i < args.size(); i++) {
+      S arg = text.substr(args[i].first, args[i].second - args[i].first);
+      size_t a = arg.find_first_not_of(" \t\r\n");
+      if (a == S::npos || arg[a] != '"') continue;
+      S name;
+      bool ok = true;
+      for (size_t j = a + 1; j < arg.size(); j++) {
+        if (arg[j] == '\\') {
+          ok = false;
+          break;
+        }
+        if (arg[j] == '"') {
+          if (arg.find_first_not_of(" \t\r\n", j + 1) != S::npos) ok = false;
+          break;
+        }
+        if (static_cast<unsigned char>(arg[j]) < 0x20) {
+          ok = false;
+          break;
+        }
+        name += arg[j];
+      }
+      if (!ok || name.empty() || name.size() > 64 || name.find_first_of("/\\ \t\r\n") != S::npos) continue;
+      out.emplace_back(name, line);
+    }
+  }
+  return out;
+}
+
 // Command::new_sidecar("name") becomes a bundle.externalBin entry (the file
 // or its target-triple variants) and a process command skeleton. The args,
 // env and cwd of the command cannot be inferred; the report asks for them.
-void apply_sidecars(Project &pr, Analysis &a, const S &base, V &manifest, const migration::RustScan &scan) {
+//
+// A bundled tool that is resolved by hand (bundle.externalBin plus
+// resolve_tool("ENV", "name") in src-tauri/src/binaries.rs) gets a command
+// too, because the frontend Command.sidecar call rejects in Tureen.
+void apply_sidecars(Project &pr, Analysis &a, const Config &c, V &manifest, const migration::RustScan &scan) {
+  const S base = c.base.generic_string();
   std::set<S> done;
   for (const auto &r : scan.refs) {
     if (r.kind != "native" || r.name != "Command::new_sidecar" || r.detail.empty()) continue;
@@ -961,6 +1198,100 @@ void apply_sidecars(Project &pr, Analysis &a, const S &base, V &manifest, const 
             "Added process command \"" + cmdname + "\" with $EXEDIR candidates " + join_names(basenames) + " and \"" + name +
                 "\" as the PATH fallback. Review args, env and cwd; the frontend Command.sidecar call must use the command name.",
             "configuration", "process");
+  }
+
+  // External tools that the app resolves itself: every bundle.externalBin
+  // basename (without its target-triple suffix) and every literal
+  // resolve_tool("ENV", "name") in src-tauri/src/binaries.rs. The frontend
+  // Command.sidecar call rejects, so the app needs a declared command.
+  V bundle = manifest.get("bundle") ? *manifest.get("bundle") : V::object();
+  if (!bundle.is_object()) bundle = V::object();
+  V bins = bundle.get("externalBin") && bundle.get("externalBin")->is_array() ? *bundle.get("externalBin") : V::array();
+  std::map<S, std::vector<S>> entries;
+  std::set<S> names;
+  for (const auto &x : bins.items()) {
+    S name = sidecar_base_name(x.text());
+    if (name.empty() || name.find_first_of("/\\") != S::npos) continue;
+    entries[name].push_back(x.text());
+    names.insert(name);
+  }
+  fs::path rs = c.base/"src/binaries.rs";
+  std::map<S, size_t> tool_line;
+  if (pr.has(rs)) {
+    try {
+      for (const auto &t : resolve_tool_names(pr.read(rs))) {
+        names.insert(t.first);
+        tool_line[t.first] = t.second;
+      }
+    } catch (const std::runtime_error &e) {
+      project(a, rs.generic_string(), 0, "resolve_tool", "manual",
+              S("Not scanned (") + e.what() + "): list its tools in modules.process.commands.", "configuration");
+    }
+  }
+  const S config_file = (c.sidecar_found ? c.sidecar : c.conf).generic_string();
+  for (const auto &name : names) {
+    if (!done.insert(name).second) continue;  // Command::new_sidecar already declared it
+    std::vector<S> listed = entries.count(name) ? entries[name] : std::vector<S>();
+    std::vector<S> files, missing;
+    for (const auto &f : listed) {
+      std::error_code ec;
+      auto st = fs::symlink_status(pr.root/f, ec);
+      if (!ec && fs::is_regular_file(st)) files.push_back(f);
+      else missing.push_back(f);
+    }
+    S cmdname = command_name(name);
+    if (!listed.empty() && files.empty()) {
+      project(a, config_file, 0, "process command " + cmdname, "manual",
+              "bundle.externalBin lists " + join_names(listed) +
+                  ", but the file is missing or not a regular file. No process command was added: create the file, or stage the "
+                  "selected target variant as the base name.",
+              "configuration");
+      continue;
+    }
+    std::vector<S> programs, staged;
+    auto add = [&](const S &p) {
+      if (programs.size() < 16 && std::find(programs.begin(), programs.end(), p) == programs.end()) programs.push_back(p);
+    };
+    for (const auto &f : files) {
+      S b = fs::path(f).filename().generic_string();
+      staged.push_back(b);
+      if (programs.size() < 8) add("$EXEDIR/" + b);
+    }
+    add("$EXEDIR/" + name);
+    add("$EXEDIR/binaries/" + name);
+    add("$RESOURCE/" + name);
+    add("$RESOURCE/binaries/" + name);
+    add("/opt/homebrew/bin/" + name);
+    add("/usr/local/bin/" + name);
+    add("/usr/bin/" + name);
+    add(name);
+    V program = V::array();
+    for (const auto &p : programs) program.push(str(p));
+    V cmd = V::object();
+    cmd.set("program", program);
+    cmd.set("args", V::array());
+    cmd.set("allowOverride", V::boolean(true));
+    if (!add_process_command(manifest, cmdname, std::move(cmd))) {
+      project(a, config_file, 0, "process command " + cmdname, "manual",
+              "A process command named \"" + cmdname + "\" already exists; declare the external tool \"" + name +
+                  "\" by hand.",
+              "configuration");
+      continue;
+    }
+    S note = "Added process command \"" + cmdname + "\" for the external tool \"" + name + "\"";
+    if (!staged.empty()) note += " with the staged basenames " + join_names(staged, 8);
+    if (!missing.empty()) note += "; missing externalBin files were skipped (" + join_names(missing) + ")";
+    note += ". Tureen stages externalBin by basename: use these exact candidates or stage the selected target variant as the base "
+            "name. The command sets allowOverride, so the app can call process.setProgramOverride after a user pick. Review args, "
+            "env and cwd, and whether the app exposes a binary override.";
+    if (staged.size() > 8) note += " Only the first 8 staged variants are listed; a command accepts 16 candidates.";
+    S rfile = config_file;
+    size_t rline = 0;
+    if (listed.empty() && tool_line.count(name)) {
+      rfile = rs.generic_string();
+      rline = tool_line[name];
+    }
+    project(a, rfile, rline, "process command " + cmdname, "partial", note, "configuration", "process");
   }
 }
 
@@ -1277,7 +1608,7 @@ S row_text(const V &x) {
 int port_report(Project &pr, const S &module, bool machine) {
   pr.inventory();
   Analysis a;
-  Config c=load_config(pr);
+  Config c=load_config(pr,a);
   V app=V::object(), manifest=V::object();
   Frontend fe;
   if (c.found) tauri(pr,a,c,app,manifest,fe);
@@ -1371,7 +1702,7 @@ int migrate(Project &pr,const S &from,bool write,bool machine,bool stub,const S 
   std::map<S,S> shims;
   bool tauri_app=from=="tauri";
   if (tauri_app) {
-    Config c=load_config(pr);
+    Config c=load_config(pr,a);
     tauri(pr,a,c,app,manifest,fe);
     b=backend(pr,a,module);
     if (stub) {
@@ -1398,7 +1729,7 @@ int migrate(Project &pr,const S &from,bool write,bool machine,bool stub,const S 
               "are rewritten where safe; point @tauri-apps/* at tureen-shim/*.ts in your bundler for the rest.","vite-aliases");
     }
     analyze(pr,a,b,pr.p.aliased);
-    apply_sidecars(pr,a,b.base.generic_string(),manifest,b.rust);
+    apply_sidecars(pr,a,c,manifest,b.rust);
     shims=migration::shim_files();
     shims["config.ts"]=config_ts(pr.p.windows);
     shims["commands.ts"]=migration::commands_ts(b.rust.commands,stub);

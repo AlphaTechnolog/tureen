@@ -43,7 +43,7 @@ headers are right. Statuses:
 | `updater` | partial | `updater` | Signed manifests with rollback on Linux and macOS, and on Windows with a runtime that links OpenSSL. |
 | `upload` | not implemented | | No transfer module. |
 | `websocket` | partial | Browser `WebSocket` | Allow the server in `connect-src`. |
-| `window-state` | partial | `window` | `localStorage` size; `"state": true` in `tureen.json` restores position, size and maximized state natively. |
+| `window-state` | mapped | `window` | The migrator sets `"state": true`; the runtime restores position, size and maximized state natively. The shim's direct save/restore exports remain partial (size via localStorage). |
 | Community or app plugins | manual | | Port like app commands. |
 
 ## Frontend API

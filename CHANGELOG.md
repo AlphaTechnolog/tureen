@@ -403,6 +403,26 @@ once releases begin.
 
 ### Fixed
 
+- `dialog.save` now grants `fs:read` as well as `fs:write` for every picked
+  path, for session grants and `persist: true` grants, without duplicating a
+  grant for the same path and kind. A saved file can therefore be read back
+  with `fs`, opened or revealed with `shell.open`/`shell.reveal`, and served
+  by the asset route. `dialog.listGrants` reports the two entries; the
+  dialog summaries, the migration guide and the security model document it
+  ([API design](specs/core/API_DESIGN.md#persistent-grants-p4a),
+  [security](specs/security/SECURITY_MODEL.md)).
+- `tureen migrate --from tauri` reads `src-tauri/tauri.sidecar.conf.json`
+  and merges its bundle fields, so a target app that keeps
+  `bundle.externalBin` in the sidecar config gets `bundle.externalBin` in
+  `tureen.json`. It also declares `modules.process.commands` for every
+  externalBin basename (after the target-triple suffix) and every literal
+  `resolve_tool("ENV", "name")` in `src-tauri/src/binaries.rs`, with the
+  staged `$EXEDIR` basenames, fixed candidates, a PATH fallback and
+  `allowOverride: true`; a missing file is reported as `manual` instead of
+  inventing a command. Capitalized Tauri `titleBarStyle` and `theme` values
+  are lowercased before mapping, and a detected
+  `tauri-plugin-window-state` sets `"state": true` on the migrated windows
+  ([guide](docs/guides/migrating.md#bundled-binaries-and-resources)).
 - `window.create` in `tureen dev` with a dev server loads its page from
   the dev server origin, like the windows of `tureen.json`, instead of
   `tureen://app`, where the page was "not found". Packaged apps open every

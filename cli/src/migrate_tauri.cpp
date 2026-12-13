@@ -888,7 +888,7 @@ Mapping map_plugin(const std::string &plugin) {
     {"updater", "partial", "updater", "Signed manifests with rollback on Linux and macOS, and on Windows with a runtime that links OpenSSL; a prebuilt runtime without OpenSSL has no updater."},
     {"upload", "not-implemented", "", "No transfer module; http.fetch has no streaming."},
     {"websocket", "partial", "", "The websocket shim uses the WebView WebSocket API; allow the server in security.csp connect-src."},
-    {"window-state", "partial", "window", "The shim saves and restores the size in localStorage; set \"state\": true in tureen.json for native position, size and maximized restore."},
+    {"window-state", "mapped", "window", "When Cargo.toml, plugins.window-state or the window-state capability uses the plugin, migration sets \"state\": true on the windows so the runtime restores native position, size and maximized state; the shim's saveWindowState and restoreStateCurrent keep using localStorage, so do not call both."},
   };
   for (auto &r : rows) if (plugin == r.name) return {r.status, r.tureen, r.note};
   return {"manual", "", "Community or app plugin: port to TS over SDK modules, a process command or native operations."};
@@ -1001,7 +1001,7 @@ Mapping map_permission(const V &perm, V &permissions, V &scopes) {
     if (action == "allow-save-window-state" || action == "allow-restore-state" || action == "default") {
       grant("window:read");
       grant("window:modify");
-      partial("Prefer \"state\": true in tureen.json for native position, size and maximized restore; the shim restores the size through window.setSize.");
+      partial("Migration sets \"state\": true when the plugin is detected, so the runtime restores native position, size and maximized state; these grants remain for window.setSize calls in the shim.");
     } else missing("No matching window-state permission.");
   } else if (plugin == "persisted-scope") {
     m.status = "n.a.";
