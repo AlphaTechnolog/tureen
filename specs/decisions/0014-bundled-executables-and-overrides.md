@@ -49,7 +49,10 @@ defeat the declared-command model.
 3. **Opt-in override.** A command opts in with `"allowOverride": true`.
    `process.setProgramOverride({ command, path })` and
    `process.clearProgramOverride({ command })` need `process:configure`.
-   The path must be absolute, a regular file and executable.
+   The path must be absolute, a regular file, executable and in the
+   calling window's `fs:read` scope. A dialog pick creates that grant; this
+   keeps a page with `process:configure` from naming an executable the user
+   never picked.
 4. **Runtime-owned store.** Overrides live in a runtime-private file, mode
    0600, outside the page's fs scope. The runtime denies page access to the
    file. A missing or non-executable override is ignored and logged; the

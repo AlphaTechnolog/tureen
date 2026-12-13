@@ -101,7 +101,7 @@ export interface SetProgramOverrideParams {
 }
 
 /**
- * Point a command declared with allowOverride at an absolute executable. The path must be a regular, executable file; the runtime follows symlinks, stores the canonical path in a private file and prefers it over the manifest program candidates. Needs process:configure.
+ * Point a command declared with allowOverride at an absolute executable. The path must be a regular, executable file in the calling window's fs:read scope; the runtime follows symlinks, stores the canonical path in a private file and prefers it over the manifest program candidates. Needs process:configure.
  *
  * Permission: `process:configure`.
  * @since 0.6.0 (experimental)

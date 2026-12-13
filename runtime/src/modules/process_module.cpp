@@ -973,7 +973,7 @@ void register_process(Runtime &rt, StdContext &ctx) {
     }).detach();
     r.responder.respond(Result::ok(json::Value::number(static_cast<int64_t>(s->handle))));
   });
-  rt.register_op("process.setProgramOverride", {}, [&ctx, overrides](Request &r) {
+  rt.register_op("process.setProgramOverride", {}, [&rt, &ctx, overrides](Request &r) {
     const std::string &name = r.args.get("command")->text();
     auto it = ctx.config.commands.find(name);
     if (it == ctx.config.commands.end()) {
@@ -1004,6 +1004,10 @@ void register_process(Runtime &rt, StdContext &ctx) {
       r.responder.respond(Result::error(code::kInvalidArgument, "path: not executable"));
       return;
     }
+    // The user's file dialog creates the fs:read grant. Requiring it here
+    // keeps a page with process:configure from pointing a command at an
+    // executable the user never picked.
+    if (!allow_path(rt, r, "fs:read", *resolved)) return;
     auto next = overrides->overrides;
     next[name] = *resolved;
     if (int e = save_overrides(*overrides, next)) {

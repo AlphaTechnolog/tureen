@@ -732,9 +732,10 @@ Linux path is the same POSIX code but was not run in this phase
 A command with `"allowOverride": true` accepts
 `process.setProgramOverride({ command, path })` and
 `process.clearProgramOverride({ command })`, both with permission
-`process:configure` and no scope. The path must be absolute and name an
-existing regular, executable file; the runtime follows symlinks and stores
-the canonical path. Overrides are app-global, never per project. They live
+`process:configure`. The path must be absolute, name an existing regular,
+executable file and be in the calling window's `fs:read` scope; the user's
+dialog pick creates that grant. The runtime follows symlinks and stores the
+canonical path. Overrides are app-global, never per project. They live
 in `<app data>/.tureen/program-overrides.json`: the directory is mode `0700`
 and the file `0600`. The file is outside every page-writable scope: the
 runtime registers the directory as a private path, so `fs` and the asset

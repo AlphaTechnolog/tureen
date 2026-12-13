@@ -208,6 +208,8 @@ Permissions `process:run`, `process:spawn`; scope `process` (command
 names). Commands and their argument rules are declared in `modules`; the
 page passes only the variable arguments. A command that opts in with
 `allowOverride` also uses `process:configure` for the override operations.
+The override path must be in the calling window's `fs:read` scope; a dialog
+pick creates that grant, so point the override at a path the user selected.
 
 `program` is one candidate or an array of up to 16. A candidate is an
 absolute path, a path under `$EXEDIR`, `$RESOURCE` or `$APPDATA`, or a bare

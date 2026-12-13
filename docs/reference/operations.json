@@ -2381,7 +2381,7 @@
     {
       "op": "process.setProgramOverride",
       "module": "process",
-      "summary": "Point a command declared with allowOverride at an absolute executable. The path must be a regular, executable file; the runtime follows symlinks, stores the canonical path in a private file and prefers it over the manifest program candidates. Needs process:configure.",
+      "summary": "Point a command declared with allowOverride at an absolute executable. The path must be a regular, executable file in the calling window's fs:read scope; the runtime follows symlinks, stores the canonical path in a private file and prefers it over the manifest program candidates. Needs process:configure.",
       "permission": "process:configure",
       "platforms": [
         "linux",

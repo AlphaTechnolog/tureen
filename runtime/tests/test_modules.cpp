@@ -1748,6 +1748,14 @@ TEST(process_program_override) {
     CHECK(contains(read_text(file), quote(script)));
   }
 
+  // A path outside the window's fs scope needs the user's dialog grant.
+  std::string outside = f.outside + "/outside.sh";
+  make_executable(outside, "printf X");
+  std::string denied = f.call("process.setProgramOverride",
+                              R"({"command":"echo","path":)" + quote(outside) + "}");
+  CHECK(contains(denied, "E_PERMISSION_DENIED"));
+  CHECK(!contains(read_text(file), quote(outside)));
+
   // Rejections never echo the supplied path.
   CHECK(contains(f.call("process.setProgramOverride", R"({"command":"echo","path":"bin/echo"})"),
                  "E_INVALID_ARGUMENT"));

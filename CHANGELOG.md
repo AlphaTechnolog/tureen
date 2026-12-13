@@ -256,8 +256,8 @@ once releases begin.
   `process.setProgramOverride`/`process.clearProgramOverride`
   (`process:configure`). Overrides are app-global in a `0700`/`0600`
   runtime-private file that the page's fs scope cannot read or write, are
-  validated as absolute regular executables, and are audited at `info`
-  level ([API design](specs/core/API_DESIGN.md#configuration),
+  validated as absolute regular executables in the calling window's
+  `fs:read` scope, and are audited at `info` level ([API design](specs/core/API_DESIGN.md#configuration),
   [security](specs/security/SECURITY_MODEL.md)).
 - Persistent file grants: `dialog.open` and `dialog.save` accept
   `persist: true`, and `dragdrop.enable` accepts
