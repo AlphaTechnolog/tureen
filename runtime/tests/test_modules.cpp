@@ -642,7 +642,7 @@ TEST(persisted_grants_restart_list_revoke) {
   {
     Fixture f(Profile::Standard, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
     CHECK(contains(read(f), R"("value":"media")"));
-    auto found = grant_id_for(f.call("dialog.listGrants"), picked, true);
+    auto found = grant_id_for(f.call("dialog.listGrants"), native(picked), true);
     CHECK(found.has_value());
     if (found) id = *found;
   }
