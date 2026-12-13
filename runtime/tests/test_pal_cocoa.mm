@@ -1315,7 +1315,9 @@ TEST(window_start_drag) {
 // P5b: a drag on a zoomed window restores the normal size first, as a title
 // bar drag does. The frame must not be clamped while the window server moves
 // it (that ends the drag and snaps the window back to the zoomed frame);
-// preventOverflow applies again when the gesture ends.
+// preventOverflow applies again when the gesture ends. The window stays
+// hidden: moving a visible window far off screen is itself constrained by
+// AppKit, so the notification is delivered directly.
 TEST(window_drag_zoomed) {
   tureen_window_desc d{};
   d.title = "drag zoom";
@@ -1324,15 +1326,16 @@ TEST(window_drag_zoomed) {
   d.url = "tureen://app/index.html";
   d.title_bar_style = TUREEN_TITLE_BAR_OVERLAY;
   d.hidden_title = 1;
+  d.hidden = 1;
   d.center = 1;
   d.prevent_overflow = 1;
-  d.maximized = 1;
   tureen_window *w = nullptr;
   CHECK(tureen_pal_window_create(&d, &w) == TUREEN_OK);
   CHECK(w != nullptr);
   if (!w) return;
-  CHECK(spin([&] { return w->win.isVisible; }, 2));
-  CHECK(w->win.isZoomed);
+  CHECK(!w->win.isVisible);
+  CHECK(tureen_pal_window_set_maximized(w, 1) == TUREEN_OK);
+  CHECK(spin([&] { return w->win.isZoomed; }, 2));
   NSRect zoomed = w->win.frame;
   // The unzoom before the window-server drag restores the normal frame.
   tureen_cocoa_begin_window_drag(w);
@@ -1341,6 +1344,8 @@ TEST(window_drag_zoomed) {
   CHECK(NSHeight(w->win.frame) < NSHeight(zoomed) && NSWidth(w->win.frame) < NSWidth(zoomed));
   // windowDidMove: during the drag must not re-apply the zoomed frame.
   [w->win setFrameOrigin:NSMakePoint(-4000, -4000)];
+  id<NSWindowDelegate> delegate = (id<NSWindowDelegate>)w->delegate;
+  [delegate windowDidMove:[NSNotification notificationWithName:NSWindowDidMoveNotification object:w->win]];
   settle(0.2);
   CHECK(NSMinX(w->win.frame) < -1000);
   // The end of the gesture restores preventOverflow.
