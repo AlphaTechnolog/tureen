@@ -60,6 +60,8 @@ struct Chrome {
   bool center = false, hidden_title = false, prevent_overflow = false, maximized = false;
   int title_bar_style = 0, theme = 0;
   std::string background_color;
+  bool has_traffic_light_position = false;
+  int traffic_light_x = 0, traffic_light_y = 0;
 };
 Chrome chrome(tureen_window *w);
 struct Rect {

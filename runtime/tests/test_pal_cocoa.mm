@@ -1183,6 +1183,71 @@ TEST(window_chrome) {
   settle(0.2);
 }
 
+// P5c: trafficLightPosition insets the three standard buttons and raises the
+// title-bar container (tao's inset_traffic_lights), and the inset is re-applied
+// after a title change and after leaving native fullscreen, where AppKit
+// resets the frames.
+TEST(window_traffic_lights) {
+  tureen_window_desc d{};
+  d.title = "lights";
+  d.width = 640;
+  d.height = 480;
+  d.url = "tureen://app/index.html";
+  d.title_bar_style = TUREEN_TITLE_BAR_OVERLAY;
+  d.hidden_title = 1;
+  d.center = 1;
+  d.has_traffic_light_position = 1;
+  d.traffic_light_x = 16;
+  d.traffic_light_y = 28;
+  tureen_window *w = nullptr;
+  CHECK(tureen_pal_window_create(&d, &w) == TUREEN_OK);
+  CHECK(w != nullptr);
+  if (!w) return;
+  CHECK(spin([&] { return w->win.isVisible; }, 2));
+  NSButton *close = [w->win standardWindowButton:NSWindowCloseButton];
+  NSButton *mini = [w->win standardWindowButton:NSWindowMiniaturizeButton];
+  NSButton *zoom = [w->win standardWindowButton:NSWindowZoomButton];
+  CHECK(close != nil && mini != nil && zoom != nil);
+  if (!close || !mini || !zoom) return;
+  NSView *container = close.superview.superview;
+  CHECK(container != nil);
+  if (!container) return;
+  CGFloat spacing = NSMinX(mini.frame) - NSMinX(close.frame);
+  CHECK(spacing > 0);
+  CGFloat button_height = NSHeight(close.frame);
+  auto inset = [&] {
+    return std::fabs(NSMinX(close.frame) - 16) < 0.5 &&
+           std::fabs((NSMinX(mini.frame) - NSMinX(close.frame)) - spacing) < 0.5 &&
+           std::fabs(NSMinX(zoom.frame) - (16 + 2 * spacing)) < 0.5 &&
+           std::fabs(NSHeight(container.frame) - (button_height + 28)) < 0.5;
+  };
+  auto reset = [&] {
+    close.frame = NSMakeRect(7, NSMinY(close.frame), NSWidth(close.frame), NSHeight(close.frame));
+    mini.frame = NSMakeRect(7 + spacing, NSMinY(mini.frame), NSWidth(mini.frame), NSHeight(mini.frame));
+    zoom.frame = NSMakeRect(7 + 2 * spacing, NSMinY(zoom.frame), NSWidth(zoom.frame), NSHeight(zoom.frame));
+    NSRect bar = container.frame;
+    bar.size.height = 28;
+    [container setFrame:bar];
+  };
+  CHECK(inset());
+  // AppKit resets the buttons on a title change: the PAL re-applies the inset.
+  reset();
+  CHECK(std::fabs(NSMinX(close.frame) - 7) < 0.5);
+  CHECK(tureen_pal_window_set_title(w, "renamed") == TUREEN_OK);
+  CHECK(inset());
+  // Leaving native fullscreen resets the frames too; the delegate re-applies.
+  reset();
+  id<NSWindowDelegate> delegate = (id<NSWindowDelegate>)w->delegate;
+  CHECK([delegate respondsToSelector:@selector(windowDidExitFullScreen:)]);
+  [delegate windowDidExitFullScreen:
+                [NSNotification notificationWithName:NSWindowDidExitFullScreenNotification object:w->win]];
+  CHECK(inset());
+  CHECK(tureen_pal_window_close(w) == TUREEN_OK);
+  settle(0.2);
+  [g_w->win makeKeyAndOrderFront:nil];
+  settle(0.2);
+}
+
 TEST(window_start_drag) {
   // The op is only valid during a mouse-down. Outside event dispatch AppKit
   // reports no current event, which the PAL must not turn into a fake drag.

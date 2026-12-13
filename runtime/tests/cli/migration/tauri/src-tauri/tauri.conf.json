@@ -18,6 +18,7 @@
         "hiddenTitle": true,
         "theme": "dark",
         "preventOverflow": false,
+        "trafficLightPosition": { "x": 16, "y": 28 },
         "url": "editor.html"
       }
     ]

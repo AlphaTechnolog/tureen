@@ -94,7 +94,10 @@ const off = win.onCloseRequested(async () => {
 second request while one is pending emits no second event and does not
 time out. A quit asks every guarded window and is cancelled if one stays
 open. The Tauri shim's `destroy()` force-closes; `close()` keeps Tauri
-semantics.
+semantics. `window.getInfo` (and `window.list`) reports `fullscreen`, the
+native macOS green-button state; Windows has no query and reports `false`.
+`window.create` accepts `trafficLightPosition` on macOS; a `tureen.json`
+window sets it there too. The Tauri shim's `isFullscreen()` reads it.
 
 ## clipboard
 
@@ -177,7 +180,10 @@ and leave never add a grant. Dropped paths outside what `fs:read` allows
 are withheld and counted in `denied`; `grant: "session"` or `"persistent"`
 turns a delivered drop into a user grant before `dragdrop.drop` is sent;
 deny rules, a missing `fs:read` permission and reserved paths are never
-granted. GTK and Windows report no paths before the drop.
+granted. GTK and Windows report no paths before the drop. Enabling again
+without `grant` keeps the mode already set, so a client that enables drops
+on every subscription does not reset a persistent grant; the first enable
+defaults to `none`. `disable` clears the mode.
 
 ```ts
 import { dragdrop } from "@tureen/api";

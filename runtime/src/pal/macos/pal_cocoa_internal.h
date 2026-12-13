@@ -25,6 +25,10 @@ struct tureen_window {
   int main_status = 0;                  // HTTP status of the last main-frame response
   bool prevent_overflow = false;        // keep the frame inside the visible screen
   bool fixing_frame = false;            // a clamp is in flight; ignore its move
+  // P5c: custom traffic-light position; re-applied after a title change and
+  // after leaving native fullscreen, where AppKit resets the button frames.
+  bool has_traffic_light_position = false;
+  int traffic_light_x = 0, traffic_light_y = 0;
   std::set<tureen_reply *> replies;
   std::set<tureen_scheme_request *> requests;
   // Pending dialogs and popups: called when the window goes, they finish

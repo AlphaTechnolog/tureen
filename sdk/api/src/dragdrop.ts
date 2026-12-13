@@ -6,7 +6,7 @@
 import { invoke, listen, type CallOptions } from "./core.js";
 
 export interface EnableParams {
-  /** Grant fs:read for every delivered drop: none (default), until this window closes, or across restarts for a window created from tureen.json windows[]. Withheld paths are never granted. */
+  /** Grant fs:read for every delivered drop: none, until this window closes, or across restarts for a window created from tureen.json windows[]. Omit it to keep the mode already set; the first enable defaults to none. Withheld paths are never granted. */
   grant?: "none" | "session" | "persistent";
 }
 

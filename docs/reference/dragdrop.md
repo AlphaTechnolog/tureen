@@ -25,7 +25,7 @@ Start sending dragdrop.enter, over, leave and drop events to the calling window.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `grant` | `"none" \| "session" \| "persistent"` | no | Grant fs:read for every delivered drop: none (default), until this window closes, or across restarts for a window created from tureen.json windows[]. Withheld paths are never granted. |
+| `grant` | `"none" \| "session" \| "persistent"` | no | Grant fs:read for every delivered drop: none, until this window closes, or across restarts for a window created from tureen.json windows[]. Omit it to keep the mode already set; the first enable defaults to none. Withheld paths are never granted. |
 
 Result:
 

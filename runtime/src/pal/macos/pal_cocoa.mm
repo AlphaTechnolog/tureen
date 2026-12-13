@@ -153,6 +153,33 @@ void window_moved(tureen_window *w) {
   if (g_cb.on_window_geometry) g_cb.on_window_geometry(g_cb.ctx, w);
 }
 
+// P5c: port of tao's inset_traffic_lights for a custom title bar. The three
+// standard buttons sit in a title-bar view inside a container; raise the
+// container to close.height + y and move each button to x + i * spacing.
+// Idempotent: a re-apply after AppKit resets the frames recomputes the same
+// values.
+void apply_traffic_light_inset(tureen_window *w) {
+  if (!w || !w->has_traffic_light_position || !w->win) return;
+  NSButton *close = [w->win standardWindowButton:NSWindowCloseButton];
+  NSButton *mini = [w->win standardWindowButton:NSWindowMiniaturizeButton];
+  NSButton *zoom = [w->win standardWindowButton:NSWindowZoomButton];
+  if (!close || !mini || !zoom) return;
+  NSView *title_bar = close.superview;
+  NSView *container = title_bar ? title_bar.superview : nil;
+  if (!container) return;
+  CGFloat spacing = NSMinX(mini.frame) - NSMinX(close.frame);
+  if (spacing <= 0) return;
+  NSRect bar = container.frame;
+  bar.size.height = NSHeight(close.frame) + static_cast<CGFloat>(w->traffic_light_y);
+  [container setFrame:bar];
+  NSArray<NSButton *> *buttons = @[ close, mini, zoom ];
+  for (NSUInteger i = 0; i < buttons.count; i++) {
+    NSRect r = buttons[i].frame;
+    r.origin.x = static_cast<CGFloat>(w->traffic_light_x) + static_cast<CGFloat>(i) * spacing;
+    buttons[i].frame = r;
+  }
+}
+
 }  // namespace
 
 @interface TureenSchemeHandler : NSObject <WKURLSchemeHandler>
@@ -307,6 +334,11 @@ static void finish_initial_load(tureen_window *w, bool ok) {
   if (!known(w)) return;
   keep_on_screen(w);
   window_moved(w);
+}
+// Leaving native fullscreen resets the title-bar frames: re-inset the
+// traffic lights (P5c).
+- (void)windowDidExitFullScreen:(NSNotification *)note {
+  if (known(self.w)) apply_traffic_light_inset(self.w);
 }
 // The close button, Cmd+W and performClose: end here. The core decides
 // whether a guarded window stays open; [NSWindow close] (the force path)
@@ -485,6 +517,9 @@ tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_windo
   w->win.title = [NSString stringWithUTF8String:d->title ? d->title : "Tureen"];
   w->win.delegate = del;
   w->prevent_overflow = d->prevent_overflow != 0;
+  w->has_traffic_light_position = d->has_traffic_light_position != 0;
+  w->traffic_light_x = d->traffic_light_x;
+  w->traffic_light_y = d->traffic_light_y;
   // Custom chrome: draw the page under a transparent title bar. The traffic
   // lights stay; the title text is hidden for hidden/overlay and hiddenTitle.
   if (chromeless) w->win.titlebarAppearsTransparent = YES;
@@ -519,6 +554,7 @@ tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_windo
   if (d->maximized) [w->win zoom:nil];
   // A hidden window keeps its WebView, which loads the page off screen.
   if (!d->hidden) [w->win makeKeyAndOrderFront:nil];
+  apply_traffic_light_inset(w);
   g_windows.insert(w);
   NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:d->url]];
   // Load from the main loop so the core registers the window first.
@@ -538,6 +574,8 @@ tureen_status tureen_pal_window_close(tureen_window *w) {
 tureen_status tureen_pal_window_set_title(tureen_window *w, const char *title) {
   if (!known(w) || !title) return TUREEN_INVALID_ARGUMENT;
   w->win.title = [NSString stringWithUTF8String:title] ?: @"";
+  // AppKit resets the title-bar frames on a title change.
+  apply_traffic_light_inset(w);
   return TUREEN_OK;
 }
 
@@ -559,15 +597,18 @@ tureen_status tureen_pal_window_focus(tureen_window *w) {
   if (!known(w)) return TUREEN_INVALID_ARGUMENT;
   [w->win makeKeyAndOrderFront:nil];
   [NSApp activateIgnoringOtherApps:YES];
+  apply_traffic_light_inset(w);
   return TUREEN_OK;
 }
 
 tureen_status tureen_pal_window_set_visible(tureen_window *w, int visible) {
   if (!known(w)) return TUREEN_INVALID_ARGUMENT;
-  if (visible)
+  if (visible) {
     [w->win orderFront:nil];
-  else
+    apply_traffic_light_inset(w);
+  } else {
     [w->win orderOut:nil];
+  }
   return TUREEN_OK;
 }
 

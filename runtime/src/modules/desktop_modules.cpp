@@ -904,8 +904,13 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
     if (on) {
       d->drop_windows.insert(r.window_id);
       d->drag_at.erase(r.window_id);
-      std::string grant = str_arg(r, "grant", "none");
-      d->drop_grants[r.window_id] = grant == "session" || grant == "persistent" ? grant : "none";
+      // Omitted grant: keep the mode already set, so enabling drops again
+      // (the Tauri shim does it on every onDragDropEvent) never widens or
+      // silently resets a persistent grant. The first enable starts at none.
+      if (const json::Value *g = r.args.get("grant")) {
+        std::string grant = g->text();
+        d->drop_grants[r.window_id] = grant == "session" || grant == "persistent" ? grant : "none";
+      }
     } else {
       d->drop_windows.erase(r.window_id);
       d->drop_grants.erase(r.window_id);

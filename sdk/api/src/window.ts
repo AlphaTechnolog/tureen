@@ -17,6 +17,8 @@ export function list(options?: CallOptions): Promise<{
   width: number;
   height: number;
   visible: boolean;
+  /** True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false. */
+  fullscreen: boolean;
 }[]> {
   return invoke<{
   label: string;
@@ -24,6 +26,8 @@ export function list(options?: CallOptions): Promise<{
   width: number;
   height: number;
   visible: boolean;
+  /** True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false. */
+  fullscreen: boolean;
 }[]>("window.list", {}, options);
 }
 
@@ -39,10 +43,12 @@ export interface GetInfoResult {
   height: number;
   /** False after window.hide or when the window was opened hidden, until it is shown. */
   visible: boolean;
+  /** True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false. */
+  fullscreen: boolean;
 }
 
 /**
- * Return the label, title, size and visibility of a window.
+ * Return the label, title, size, visibility and native fullscreen state of a window.
  *
  * Permission: `window:read`. Scope: `window` on `label`.
  * @since 0.3.0 (experimental)
@@ -79,6 +85,11 @@ export interface CreateParams {
   state?: boolean;
   /** Keep the window inside the visible screen. Default true. */
   preventOverflow?: boolean;
+  /** macOS: inset the three traffic lights for a custom title bar. x and y are logical pixels; y raises the title-bar container to close.height + y. Ignored on other platforms. */
+  trafficLightPosition?: {
+    x: number;
+    y: number;
+  };
 }
 
 /**

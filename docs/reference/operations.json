@@ -29,7 +29,7 @@
     "tray:set": "Show, change and remove the app's tray icon.",
     "updater:check": "Check whether an update is available.",
     "updater:install": "Download, verify and install an update.",
-    "window:read": "List windows and read their title, size and visibility.",
+    "window:read": "List windows and read their title, size, visibility and native fullscreen state.",
     "window:create": "Open new windows on pages of the app.",
     "window:close": "Close windows.",
     "window:modify": "Move windows with the mouse, and change their title, size, focus or visibility."
@@ -605,7 +605,7 @@
         "properties": {
           "grant": {
             "type": "string",
-            "description": "Grant fs:read for every delivered drop: none (default), until this window closes, or across restarts for a window created from tureen.json windows[]. Withheld paths are never granted.",
+            "description": "Grant fs:read for every delivered drop: none, until this window closes, or across restarts for a window created from tureen.json windows[]. Omit it to keep the mode already set; the first enable defaults to none. Withheld paths are never granted.",
             "enum": [
               "none",
               "session",
@@ -2915,6 +2915,10 @@
             },
             "visible": {
               "type": "boolean"
+            },
+            "fullscreen": {
+              "type": "boolean",
+              "description": "True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false."
             }
           },
           "required": [
@@ -2922,7 +2926,8 @@
             "title",
             "width",
             "height",
-            "visible"
+            "visible",
+            "fullscreen"
           ],
           "additionalProperties": false
         }
@@ -2931,7 +2936,7 @@
     {
       "op": "window.getInfo",
       "module": "window",
-      "summary": "Return the label, title, size and visibility of a window.",
+      "summary": "Return the label, title, size, visibility and native fullscreen state of a window.",
       "permission": "window:read",
       "scope": {
         "name": "window",
@@ -2975,6 +2980,10 @@
           "visible": {
             "type": "boolean",
             "description": "False after window.hide or when the window was opened hidden, until it is shown."
+          },
+          "fullscreen": {
+            "type": "boolean",
+            "description": "True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false."
           }
         },
         "required": [
@@ -2982,7 +2991,8 @@
           "title",
           "width",
           "height",
-          "visible"
+          "visible",
+          "fullscreen"
         ],
         "additionalProperties": false
       }
@@ -3086,6 +3096,27 @@
           "preventOverflow": {
             "type": "boolean",
             "description": "Keep the window inside the visible screen. Default true."
+          },
+          "trafficLightPosition": {
+            "type": "object",
+            "description": "macOS: inset the three traffic lights for a custom title bar. x and y are logical pixels; y raises the title-bar container to close.height + y. Ignored on other platforms.",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1024
+              },
+              "y": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1024
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

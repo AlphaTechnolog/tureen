@@ -178,6 +178,10 @@ struct WindowOptions {
   WindowTheme theme = WindowTheme::System;
   bool prevent_overflow = true;  // keep the window inside the visible screen
   bool state = false;            // persist and restore geometry under `label`
+  // macOS traffic lights (P5c): inset the standard buttons for a custom
+  // title bar. Ignored on other platforms.
+  bool has_traffic_light_position = false;
+  int traffic_light_x = 0, traffic_light_y = 0;
 };
 
 struct WindowInfo {
@@ -185,6 +189,7 @@ struct WindowInfo {
   std::string label, title;
   int width = 0, height = 0;
   bool visible = true;  // as last set by the app (open, show, hide, focus)
+  bool fullscreen = false;  // as last reported by the PAL; false where unsupported
 };
 
 // A path (or other scope value) that a user picked, for one window

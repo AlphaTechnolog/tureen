@@ -93,7 +93,7 @@ const Field F85[] = {{"id", &S84, true}};
 const Schema S86 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F85, 1, nullptr, 0, nullptr, false};
 const Schema S87 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
 const char *const E88[] = {"none", "session", "persistent"};
-const Schema S89 = {Type::String, nullptr, E88, 3, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Grant fs:read for every delivered drop: none (default), until this window closes, or across restarts for a window created from tureen.json windows[]. Withheld paths are never granted.", false};
+const Schema S89 = {Type::String, nullptr, E88, 3, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Grant fs:read for every delivered drop: none, until this window closes, or across restarts for a window created from tureen.json windows[]. Omit it to keep the mode already set; the first enable defaults to none. Withheld paths are never granted.", false};
 const Field F90[] = {{"grant", &S89, false}};
 const Schema S91 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F90, 1, nullptr, 0, nullptr, false};
 const Schema S92 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
@@ -431,80 +431,86 @@ const Schema S423 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0
 const Schema S424 = {Type::Integer, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
 const Schema S425 = {Type::Integer, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
 const Schema S426 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
-const Field F427[] = {{"label", &S422, true}, {"title", &S423, true}, {"width", &S424, true}, {"height", &S425, true}, {"visible", &S426, true}};
-const Schema S428 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F427, 5, nullptr, 0, nullptr, false};
-const Schema S429 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, &S428, nullptr, 0, nullptr, 0, nullptr, false};
-const Schema S430 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window.", false};
-const Field F431[] = {{"label", &S430, false}};
-const Schema S432 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F431, 1, nullptr, 0, nullptr, false};
-const Schema S433 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Schema S427 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false.", false};
+const Field F428[] = {{"label", &S422, true}, {"title", &S423, true}, {"width", &S424, true}, {"height", &S425, true}, {"visible", &S426, true}, {"fullscreen", &S427, true}};
+const Schema S429 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F428, 6, nullptr, 0, nullptr, false};
+const Schema S430 = {Type::Array, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, &S429, nullptr, 0, nullptr, 0, nullptr, false};
+const Schema S431 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window.", false};
+const Field F432[] = {{"label", &S431, false}};
+const Schema S433 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F432, 1, nullptr, 0, nullptr, false};
 const Schema S434 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
-const Schema S435 = {Type::Integer, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Schema S435 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
 const Schema S436 = {Type::Integer, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
-const Schema S437 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "False after window.hide or when the window was opened hidden, until it is shown.", false};
-const Field F438[] = {{"label", &S433, true}, {"title", &S434, true}, {"width", &S435, true}, {"height", &S436, true}, {"visible", &S437, true}};
-const Schema S439 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F438, 5, nullptr, 0, nullptr, false};
-const Schema S440 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Unique label of the new window.", false};
-const Schema S441 = {Type::String, "app-url", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Path inside the app, for example \"/settings.html\". Default \"/index.html\".", false};
-const Schema S442 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 1024, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
-const Schema S443 = {Type::Integer, nullptr, nullptr, 0, true, true, 100, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
-const Schema S444 = {Type::Integer, nullptr, nullptr, 0, true, true, 100, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
-const Schema S445 = {Type::Integer, nullptr, nullptr, 0, true, true, 0, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Content minimum width in logical pixels. 0: no minimum. Default 0.", false};
-const Schema S446 = {Type::Integer, nullptr, nullptr, 0, true, true, 0, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Content minimum height in logical pixels. 0: no minimum. Default 0.", false};
-const Schema S447 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "False opens the window hidden; window.show shows it. Default true.", false};
-const Schema S448 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Center the window on its screen. Ignored when a saved window state restores a position. Default true.", false};
-const Schema S449 = {Type::String, "color", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "\"#RRGGBB\" or \"#RRGGBBAA\" behind the page. Default: the platform background.", false};
-const char *const E450[] = {"visible", "hidden", "overlay"};
-const Schema S451 = {Type::String, nullptr, E450, 3, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "macOS: hidden and overlay draw the content under a transparent title bar. GTK and Windows return E_UNSUPPORTED for hidden and overlay. Default visible.", false};
-const Schema S452 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Hide the title text. macOS only; GTK and Windows return E_UNSUPPORTED. Default false.", false};
-const char *const E453[] = {"system", "light", "dark"};
-const Schema S454 = {Type::String, nullptr, E453, 3, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Window appearance. Default system. GTK approximates dark with the global application preference; Windows returns E_UNSUPPORTED for light and dark.", false};
-const Schema S455 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Persist x, y, width, height and maximized under the label in $APPDATA/window-state.json and restore them at start. Default false.", false};
-const Schema S456 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Keep the window inside the visible screen. Default true.", false};
-const Field F457[] = {{"label", &S440, true}, {"url", &S441, false}, {"title", &S442, false}, {"width", &S443, false}, {"height", &S444, false}, {"minWidth", &S445, false}, {"minHeight", &S446, false}, {"visible", &S447, false}, {"center", &S448, false}, {"backgroundColor", &S449, false}, {"titleBarStyle", &S451, false}, {"hiddenTitle", &S452, false}, {"theme", &S454, false}, {"state", &S455, false}, {"preventOverflow", &S456, false}};
-const Schema S458 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F457, 15, nullptr, 0, nullptr, false};
-const Schema S459 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
-const Schema S460 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window.", false};
-const Schema S461 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Close even when a close guard is enabled. Default false.", false};
-const Field F462[] = {{"label", &S460, false}, {"force", &S461, false}};
-const Schema S463 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F462, 2, nullptr, 0, nullptr, false};
-const Schema S464 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
-const Schema S465 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window.", false};
-const Schema S466 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
-const Field F467[] = {{"label", &S465, false}, {"enabled", &S466, true}};
-const Schema S468 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F467, 2, nullptr, 0, nullptr, false};
-const Schema S469 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
-const Schema S470 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window.", false};
-const Field F471[] = {{"label", &S470, false}};
-const Schema S472 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F471, 1, nullptr, 0, nullptr, false};
-const Schema S473 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
-const Schema S474 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window.", false};
-const Field F475[] = {{"label", &S474, false}};
-const Schema S476 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F475, 1, nullptr, 0, nullptr, false};
-const Schema S477 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
-const Schema S478 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window.", false};
-const Schema S479 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 1024, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
-const Field F480[] = {{"label", &S478, false}, {"title", &S479, true}};
-const Schema S481 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F480, 2, nullptr, 0, nullptr, false};
-const Schema S482 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
-const Schema S483 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window.", false};
-const Schema S484 = {Type::Integer, nullptr, nullptr, 0, true, true, 100, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
-const Schema S485 = {Type::Integer, nullptr, nullptr, 0, true, true, 100, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
-const Field F486[] = {{"label", &S483, false}, {"width", &S484, true}, {"height", &S485, true}};
-const Schema S487 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F486, 3, nullptr, 0, nullptr, false};
+const Schema S437 = {Type::Integer, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Schema S438 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "False after window.hide or when the window was opened hidden, until it is shown.", false};
+const Schema S439 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false.", false};
+const Field F440[] = {{"label", &S434, true}, {"title", &S435, true}, {"width", &S436, true}, {"height", &S437, true}, {"visible", &S438, true}, {"fullscreen", &S439, true}};
+const Schema S441 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F440, 6, nullptr, 0, nullptr, false};
+const Schema S442 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Unique label of the new window.", false};
+const Schema S443 = {Type::String, "app-url", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Path inside the app, for example \"/settings.html\". Default \"/index.html\".", false};
+const Schema S444 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 1024, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Schema S445 = {Type::Integer, nullptr, nullptr, 0, true, true, 100, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Schema S446 = {Type::Integer, nullptr, nullptr, 0, true, true, 100, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Schema S447 = {Type::Integer, nullptr, nullptr, 0, true, true, 0, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Content minimum width in logical pixels. 0: no minimum. Default 0.", false};
+const Schema S448 = {Type::Integer, nullptr, nullptr, 0, true, true, 0, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Content minimum height in logical pixels. 0: no minimum. Default 0.", false};
+const Schema S449 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "False opens the window hidden; window.show shows it. Default true.", false};
+const Schema S450 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Center the window on its screen. Ignored when a saved window state restores a position. Default true.", false};
+const Schema S451 = {Type::String, "color", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "\"#RRGGBB\" or \"#RRGGBBAA\" behind the page. Default: the platform background.", false};
+const char *const E452[] = {"visible", "hidden", "overlay"};
+const Schema S453 = {Type::String, nullptr, E452, 3, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "macOS: hidden and overlay draw the content under a transparent title bar. GTK and Windows return E_UNSUPPORTED for hidden and overlay. Default visible.", false};
+const Schema S454 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Hide the title text. macOS only; GTK and Windows return E_UNSUPPORTED. Default false.", false};
+const char *const E455[] = {"system", "light", "dark"};
+const Schema S456 = {Type::String, nullptr, E455, 3, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Window appearance. Default system. GTK approximates dark with the global application preference; Windows returns E_UNSUPPORTED for light and dark.", false};
+const Schema S457 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Persist x, y, width, height and maximized under the label in $APPDATA/window-state.json and restore them at start. Default false.", false};
+const Schema S458 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Keep the window inside the visible screen. Default true.", false};
+const Schema S459 = {Type::Integer, nullptr, nullptr, 0, true, true, 0, 1024, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Schema S460 = {Type::Integer, nullptr, nullptr, 0, true, true, 0, 1024, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Field F461[] = {{"x", &S459, true}, {"y", &S460, true}};
+const Schema S462 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F461, 2, nullptr, 0, "macOS: inset the three traffic lights for a custom title bar. x and y are logical pixels; y raises the title-bar container to close.height + y. Ignored on other platforms.", false};
+const Field F463[] = {{"label", &S442, true}, {"url", &S443, false}, {"title", &S444, false}, {"width", &S445, false}, {"height", &S446, false}, {"minWidth", &S447, false}, {"minHeight", &S448, false}, {"visible", &S449, false}, {"center", &S450, false}, {"backgroundColor", &S451, false}, {"titleBarStyle", &S453, false}, {"hiddenTitle", &S454, false}, {"theme", &S456, false}, {"state", &S457, false}, {"preventOverflow", &S458, false}, {"trafficLightPosition", &S462, false}};
+const Schema S464 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F463, 16, nullptr, 0, nullptr, false};
+const Schema S465 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Schema S466 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window.", false};
+const Schema S467 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Close even when a close guard is enabled. Default false.", false};
+const Field F468[] = {{"label", &S466, false}, {"force", &S467, false}};
+const Schema S469 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F468, 2, nullptr, 0, nullptr, false};
+const Schema S470 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Schema S471 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window.", false};
+const Schema S472 = {Type::Boolean, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Field F473[] = {{"label", &S471, false}, {"enabled", &S472, true}};
+const Schema S474 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F473, 2, nullptr, 0, nullptr, false};
+const Schema S475 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Schema S476 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window.", false};
+const Field F477[] = {{"label", &S476, false}};
+const Schema S478 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F477, 1, nullptr, 0, nullptr, false};
+const Schema S479 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Schema S480 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window.", false};
+const Field F481[] = {{"label", &S480, false}};
+const Schema S482 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F481, 1, nullptr, 0, nullptr, false};
+const Schema S483 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Schema S484 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window.", false};
+const Schema S485 = {Type::String, nullptr, nullptr, 0, false, false, 0, 0, 1024, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Field F486[] = {{"label", &S484, false}, {"title", &S485, true}};
+const Schema S487 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F486, 2, nullptr, 0, nullptr, false};
 const Schema S488 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
 const Schema S489 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window.", false};
-const Field F490[] = {{"label", &S489, false}};
-const Schema S491 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F490, 1, nullptr, 0, nullptr, false};
-const Schema S492 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
-const Schema S493 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window.", false};
-const Field F494[] = {{"label", &S493, false}};
-const Schema S495 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F494, 1, nullptr, 0, nullptr, false};
-const Schema S496 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
-const Schema S497 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window.", false};
-const Field F498[] = {{"label", &S497, false}};
-const Schema S499 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F498, 1, nullptr, 0, nullptr, false};
-const Schema S500 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Schema S490 = {Type::Integer, nullptr, nullptr, 0, true, true, 100, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Schema S491 = {Type::Integer, nullptr, nullptr, 0, true, true, 100, 16384, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Field F492[] = {{"label", &S489, false}, {"width", &S490, true}, {"height", &S491, true}};
+const Schema S493 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F492, 3, nullptr, 0, nullptr, false};
+const Schema S494 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Schema S495 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window.", false};
+const Field F496[] = {{"label", &S495, false}};
+const Schema S497 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F496, 1, nullptr, 0, nullptr, false};
+const Schema S498 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Schema S499 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window.", false};
+const Field F500[] = {{"label", &S499, false}};
+const Schema S501 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F500, 1, nullptr, 0, nullptr, false};
+const Schema S502 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
+const Schema S503 = {Type::String, "window-label", nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, "Target window. Default: the calling window.", false};
+const Field F504[] = {{"label", &S503, false}};
+const Schema S505 = {Type::Object, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, F504, 1, nullptr, 0, nullptr, false};
+const Schema S506 = {Type::Null, nullptr, nullptr, 0, false, false, 0, 0, 0, 0, nullptr, nullptr, 0, nullptr, 0, nullptr, false};
 }  // namespace
 
 const OpSpec kOps[] = {
@@ -577,18 +583,18 @@ const OpSpec kOps[] = {
     {"tray.remove", "tray", "Remove the tray icon.", "tray:set", {}, &S408, &S409, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
     {"updater.check", "updater", "Fetch and verify the update manifest. available is false and version is empty when there is none.", "updater:check", {}, &S410, &S415, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
     {"updater.install", "updater", "Download the update, verify every file and install it next to the running app, keeping the current version for rollback. The new version runs after a restart.", "updater:install", {}, &S416, &S420, kLinux | kMacos | kWindows, false, false, "0.6.0", "experimental"},
-    {"window.list", "window", "List open windows, hidden ones included.", "window:read", {}, &S421, &S429, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"window.getInfo", "window", "Return the label, title, size and visibility of a window.", "window:read", {"window", "value", "label", false}, &S432, &S439, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"window.create", "window", "Open a new window on a page of the app.", "window:create", {"window", "value", "label", false}, &S458, &S459, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"window.close", "window", "Close a window. With a close guard enabled, the runtime emits window.close-requested and keeps the window open unless force is true.", "window:close", {"window", "value", "label", false}, &S463, &S464, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"window.setCloseGuard", "window", "Ask the page before the window closes. With the guard on, the native close button, window.close without force, Cmd+W and app quit emit window.close-requested and keep the window open. The page answers by calling window.close with force true or window.cancelClose. Enabling a guard that is already on does nothing; disabling clears a pending request.", "window:close", {"window", "value", "label", false}, &S468, &S469, kLinux | kWindows | kMacos, false, false, "0.7.0", "experimental"},
-    {"window.cancelClose", "window", "Cancel a pending close request and keep the window open. Does nothing when no close request is pending.", "window:close", {"window", "value", "label", false}, &S472, &S473, kLinux | kWindows | kMacos, false, false, "0.7.0", "experimental"},
-    {"window.startDragging", "window", "Start moving a window with the mouse. Call it from a mousedown handler: where the platform needs the current mouse event, the operation returns E_UNSUPPORTED outside one. WKWebView reports no support for -webkit-app-region, so custom title bars call this or use data-tauri-drag-region.", "window:modify", {"window", "value", "label", false}, &S476, &S477, kLinux | kWindows | kMacos, false, false, "0.7.0", "experimental"},
-    {"window.setTitle", "window", "Set the title of a window.", "window:modify", {"window", "value", "label", false}, &S481, &S482, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"window.setSize", "window", "Set the size of a window's content area in logical pixels.", "window:modify", {"window", "value", "label", false}, &S487, &S488, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"window.focus", "window", "Show a window and bring it to the front.", "window:modify", {"window", "value", "label", false}, &S491, &S492, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
-    {"window.show", "window", "Show a hidden window. window.focus also brings it to the front. Showing a visible window does nothing.", "window:modify", {"window", "value", "label", false}, &S495, &S496, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
-    {"window.hide", "window", "Hide a window. The window and its page stay open; window.show or window.focus shows it again.", "window:modify", {"window", "value", "label", false}, &S499, &S500, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
+    {"window.list", "window", "List open windows, hidden ones included.", "window:read", {}, &S421, &S430, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"window.getInfo", "window", "Return the label, title, size, visibility and native fullscreen state of a window.", "window:read", {"window", "value", "label", false}, &S433, &S441, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"window.create", "window", "Open a new window on a page of the app.", "window:create", {"window", "value", "label", false}, &S464, &S465, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"window.close", "window", "Close a window. With a close guard enabled, the runtime emits window.close-requested and keeps the window open unless force is true.", "window:close", {"window", "value", "label", false}, &S469, &S470, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"window.setCloseGuard", "window", "Ask the page before the window closes. With the guard on, the native close button, window.close without force, Cmd+W and app quit emit window.close-requested and keep the window open. The page answers by calling window.close with force true or window.cancelClose. Enabling a guard that is already on does nothing; disabling clears a pending request.", "window:close", {"window", "value", "label", false}, &S474, &S475, kLinux | kWindows | kMacos, false, false, "0.7.0", "experimental"},
+    {"window.cancelClose", "window", "Cancel a pending close request and keep the window open. Does nothing when no close request is pending.", "window:close", {"window", "value", "label", false}, &S478, &S479, kLinux | kWindows | kMacos, false, false, "0.7.0", "experimental"},
+    {"window.startDragging", "window", "Start moving a window with the mouse. Call it from a mousedown handler: where the platform needs the current mouse event, the operation returns E_UNSUPPORTED outside one. WKWebView reports no support for -webkit-app-region, so custom title bars call this or use data-tauri-drag-region.", "window:modify", {"window", "value", "label", false}, &S482, &S483, kLinux | kWindows | kMacos, false, false, "0.7.0", "experimental"},
+    {"window.setTitle", "window", "Set the title of a window.", "window:modify", {"window", "value", "label", false}, &S487, &S488, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"window.setSize", "window", "Set the size of a window's content area in logical pixels.", "window:modify", {"window", "value", "label", false}, &S493, &S494, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"window.focus", "window", "Show a window and bring it to the front.", "window:modify", {"window", "value", "label", false}, &S497, &S498, kLinux | kWindows | kMacos, false, false, "0.3.0", "experimental"},
+    {"window.show", "window", "Show a hidden window. window.focus also brings it to the front. Showing a visible window does nothing.", "window:modify", {"window", "value", "label", false}, &S501, &S502, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
+    {"window.hide", "window", "Hide a window. The window and its page stay open; window.show or window.focus shows it again.", "window:modify", {"window", "value", "label", false}, &S505, &S506, kLinux | kWindows | kMacos, false, false, "0.6.0", "experimental"},
 };
 const size_t kOpCount = 81;
 
@@ -621,7 +627,7 @@ const PermissionSpec kPermissions[] = {
     {"tray:set", "tray", "Show, change and remove the app's tray icon."},
     {"updater:check", "updater", "Check whether an update is available."},
     {"updater:install", "updater", "Download, verify and install an update."},
-    {"window:read", "window", "List windows and read their title, size and visibility."},
+    {"window:read", "window", "List windows and read their title, size, visibility and native fullscreen state."},
     {"window:create", "window", "Open new windows on pages of the app."},
     {"window:close", "window", "Close windows."},
     {"window:modify", "window", "Move windows with the mouse, and change their title, size, focus or visibility."},

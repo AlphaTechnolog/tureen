@@ -206,7 +206,10 @@
   // Tauri drag regions (P5b). WKWebView does not implement
   // -webkit-app-region, so a mousedown on [data-tauri-drag-region] starts the
   // native drag through the window.startDragging operation. Buttons and
-  // interactive controls inside the region keep their own behavior.
+  // interactive controls inside the region keep their own behavior, and
+  // data-tauri-drag-region="false" disables the region. Like Tauri's drag.js,
+  // the handler cancels the default mousedown action so a drag does not
+  // select text.
   const INTERACTIVE =
     "button, a[href], input, textarea, select, option, label, summary, " +
     "[contenteditable]:not([contenteditable='false']), [role='button'], [role='link'], [role='menuitem']";
@@ -216,8 +219,11 @@
     if (!(target instanceof Element)) return;
     const region = target.closest("[data-tauri-drag-region]");
     if (!region) return;
+    if (region.getAttribute("data-tauri-drag-region") === "false") return;
     const interactive = target.closest(INTERACTIVE);
     if (interactive && region.contains(interactive)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
     api.invoke("window.startDragging").catch(() => {});
   });
 })();

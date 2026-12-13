@@ -41,6 +41,11 @@ struct WindowSpec {
   WindowTheme theme = WindowTheme::System;
   bool state = false;           // persist and restore geometry across restarts
   bool prevent_overflow = true; // keep the window inside the visible screen
+  // macOS: inset the three traffic lights for a custom title bar. x and y are
+  // logical pixels; y raises the title-bar container to close.height + y.
+  // Other platforms ignore the fields (Tauri does the same).
+  bool has_traffic_light_position = false;
+  int traffic_light_x = 0, traffic_light_y = 0;
 };
 
 // "frontend" (Phase 4): where `tureen dev` gets the pages.

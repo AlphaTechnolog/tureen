@@ -194,8 +194,10 @@ modules). Sample apps and the dev runtime use `full`
 [ADR 0013](../decisions/0013-persistent-file-grants.md) makes a user pick
 survive a restart. `dialog.open` and `dialog.save` accept `persist: true`
 (default `false`), and `dragdrop.enable` accepts
-`grant: "none" | "session" | "persistent"` (default `"none"`). A save pick
-grants both `fs:write` and `fs:read`: the app must be able to read back the
+`grant: "none" | "session" | "persistent"` (default `"none"` when omitted on
+the first enable; a later enable without `grant` keeps the mode already set,
+so a client that re-enables on every subscription does not reset it). A save
+pick grants both `fs:write` and `fs:read`: the app must be able to read back the
 file the user chose. An open pick grants `fs:read`. A repeated pick reuses an
 existing grant for the same path and kind instead of adding a duplicate. A
 drop with a grant mode resolves each path, checks `fs:read`, and adds the
@@ -311,16 +313,27 @@ with the same validation and defaults:
 | `theme` | `system`, `light`, `dark` | `system` |
 | `state` | boolean; persist geometry by label | `false` |
 | `preventOverflow` | boolean; keep the frame on screen | `true` |
+| `trafficLightPosition` | object `{ "x": 0–1024, "y": 0–1024 }`; macOS traffic-light inset | unset |
 
 macOS maps `hidden` and `overlay` to
 `NSWindowStyleMaskFullSizeContentView`, `titlebarAppearsTransparent` and
 `titleVisibility = Hidden`, so the page draws under the title bar while the
-traffic lights stay. The window `backgroundColor` and the WebView
+traffic lights stay. `trafficLightPosition` insets the three standard window
+buttons: the title-bar container grows to `close.height + y` and each button
+moves to `x + i * spacing`, as in tao's `inset_traffic_lights`. The PAL
+re-applies it after a title change and after leaving native fullscreen,
+where AppKit resets the frames; GTK, Windows and mobile ignore the field
+(mobile returns `E_UNSUPPORTED` for it like the other desktop chrome). The
+window `backgroundColor` and the WebView
 `underPageBackgroundColor` use the parsed color, `contentMinSize` carries
 the minimum, `theme` sets the window `NSAppearance`, and `center` or the
 restored position is applied before the first show. `preventOverflow`
 clamps the frame to the visible screen on move, resize, restore and
 `setPosition`.
+
+`window.getInfo` and `window.list` report `fullscreen`, populated from
+`tureen_pal_window_get_fullscreen`; Windows has no query and reports
+`false`.
 
 `state: true` stores `x`, `y`, `width`, `height` and `maximized` per label
 in `$APPDATA/window-state.json`:
@@ -366,8 +379,9 @@ Platforms:
 - macOS: all chrome fields and state getters/setters are **VERIFIED** by
   [`test_pal_cocoa`](../../runtime/tests/test_pal_cocoa.mm) (style mask,
   transparency, title visibility, content minimum, background, appearance,
-  centering, position round trip, maximize, fullscreen, decorations and
-  prevent-overflow).
+  centering, position round trip, maximize, fullscreen, decorations,
+  prevent-overflow, traffic-light inset, and the inset re-applied after a
+  title change and a fullscreen exit).
 - GTK: minimum size, background, centering, position and maximize map to
   GTK calls; `theme` is approximated with the global
   `gtk-application-prefer-dark-theme`; `hidden`/`overlay` title bars and

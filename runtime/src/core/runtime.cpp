@@ -1640,6 +1640,9 @@ std::optional<uint64_t> Runtime::open_window(const WindowOptions &o, tureen_stat
   d.hidden_title = o.hidden_title ? 1 : 0;
   d.theme = static_cast<int>(o.theme);
   d.prevent_overflow = o.prevent_overflow ? 1 : 0;
+  d.has_traffic_light_position = o.has_traffic_light_position ? 1 : 0;
+  d.traffic_light_x = o.traffic_light_x;
+  d.traffic_light_y = o.traffic_light_y;
   d.has_position = has_position ? 1 : 0;
   d.x = x;
   d.y = y;
@@ -1765,6 +1768,8 @@ std::optional<WindowInfo> Runtime::window_info(uint64_t id) const {
   i.title = w->title;
   i.visible = w->visible;
   tureen_pal_window_get_size(w->pal, &i.width, &i.height);
+  int fullscreen = 0;
+  if (tureen_pal_window_get_fullscreen(w->pal, &fullscreen) == TUREEN_OK) i.fullscreen = fullscreen != 0;
   return i;
 }
 

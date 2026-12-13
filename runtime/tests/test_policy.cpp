@@ -291,7 +291,7 @@ TEST(manifest_parse) {
                    "minWidth": 640, "minHeight": 480, "center": false,
                    "backgroundColor": "#1e1e1eff", "titleBarStyle": "overlay",
                    "hiddenTitle": true, "theme": "dark", "state": true,
-                   "preventOverflow": false } ],
+                   "preventOverflow": false, "trafficLightPosition": { "x": 16, "y": 28 } } ],
     "capabilities": [ { "id": "main", "windows": ["main"], "permissions": ["window:read"] } ],
     "security": { "csp": "default-src 'self'" },
     "frontend": { "root": "web", "devServer": "none", "devUrl": "http://127.0.0.1:5173/", "dist": "web/out",
@@ -322,6 +322,9 @@ TEST(manifest_parse) {
     CHECK(m->windows[0].theme == WindowTheme::Dark);
     CHECK(m->windows[0].state);
     CHECK(!m->windows[0].prevent_overflow);
+    CHECK(m->windows[0].has_traffic_light_position);
+    CHECK_EQ(m->windows[0].traffic_light_x, 16);
+    CHECK_EQ(m->windows[0].traffic_light_y, 28);
     CHECK_EQ(m->capabilities.size(), size_t(1));
     CHECK(m->csp == std::optional<std::string>("default-src 'self'"));
     CHECK_EQ(m->frontend.root, std::string("web"));
@@ -375,6 +378,13 @@ TEST(manifest_parse) {
   bad(R"({"windows":[{"label":"a","state":"on"}]})", "windows[0].state");
   bad(R"({"windows":[{"label":"a","preventOverflow":0}]})", "windows[0].preventOverflow");
   bad(R"({"windows":[{"label":"a","shadow":true}]})", "windows[0].shadow: unknown key");
+  bad(R"({"windows":[{"label":"a","trafficLightPosition":16}]})", "windows[0].trafficLightPosition");
+  bad(R"({"windows":[{"label":"a","trafficLightPosition":{"x":1}}]})", "windows[0].trafficLightPosition.y");
+  bad(R"({"windows":[{"label":"a","trafficLightPosition":{"x":1,"y":2,"z":3}}]})",
+      "windows[0].trafficLightPosition.z: unknown key");
+  bad(R"({"windows":[{"label":"a","trafficLightPosition":{"x":-1,"y":0}}]})", "windows[0].trafficLightPosition.x");
+  bad(R"({"windows":[{"label":"a","trafficLightPosition":{"x":1.5,"y":0}}]})", "windows[0].trafficLightPosition.x");
+  bad(R"({"windows":[{"label":"a","trafficLightPosition":{"x":0,"y":2000}}]})", "windows[0].trafficLightPosition.y");
   if (auto d = parse_manifest(R"({"windows":[{"label":"a"}]})", error)) {
     const WindowSpec &w = d->windows.at(0);
     CHECK_EQ(w.min_width, 0);
@@ -386,6 +396,9 @@ TEST(manifest_parse) {
     CHECK(w.theme == WindowTheme::System);
     CHECK(!w.state);
     CHECK(w.prevent_overflow);
+    CHECK(!w.has_traffic_light_position);
+    CHECK_EQ(w.traffic_light_x, 0);
+    CHECK_EQ(w.traffic_light_y, 0);
   } else {
     CHECK(false);
   }

@@ -3,7 +3,7 @@
   "summary": "Open, inspect and change app windows. Windows are addressed by label; operations without a label act on the calling window.",
   "tier": "core",
   "permissions": {
-    "window:read": "List windows and read their title, size and visibility.",
+    "window:read": "List windows and read their title, size, visibility and native fullscreen state.",
     "window:create": "Open new windows on pages of the app.",
     "window:close": "Close windows.",
     "window:modify": "Move windows with the mouse, and change their title, size, focus or visibility."
@@ -22,9 +22,10 @@
             "title": { "type": "string" },
             "width": { "type": "integer" },
             "height": { "type": "integer" },
-            "visible": { "type": "boolean" }
+            "visible": { "type": "boolean" },
+            "fullscreen": { "type": "boolean", "description": "True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false." }
           },
-          "required": ["label", "title", "width", "height", "visible"]
+          "required": ["label", "title", "width", "height", "visible", "fullscreen"]
         }
       },
       "permission": "window:read",
@@ -34,7 +35,7 @@
     },
     {
       "op": "window.getInfo",
-      "summary": "Return the label, title, size and visibility of a window.",
+      "summary": "Return the label, title, size, visibility and native fullscreen state of a window.",
       "params": {
         "type": "object",
         "properties": {
@@ -48,9 +49,10 @@
           "title": { "type": "string" },
           "width": { "type": "integer" },
           "height": { "type": "integer" },
-          "visible": { "type": "boolean", "description": "False after window.hide or when the window was opened hidden, until it is shown." }
+          "visible": { "type": "boolean", "description": "False after window.hide or when the window was opened hidden, until it is shown." },
+          "fullscreen": { "type": "boolean", "description": "True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false." }
         },
-        "required": ["label", "title", "width", "height", "visible"]
+        "required": ["label", "title", "width", "height", "visible", "fullscreen"]
       },
       "permission": "window:read",
       "scope": { "name": "window", "kind": "value", "param": "label" },
@@ -78,7 +80,16 @@
           "hiddenTitle": { "type": "boolean", "description": "Hide the title text. macOS only; GTK and Windows return E_UNSUPPORTED. Default false." },
           "theme": { "type": "string", "enum": ["system", "light", "dark"], "description": "Window appearance. Default system. GTK approximates dark with the global application preference; Windows returns E_UNSUPPORTED for light and dark." },
           "state": { "type": "boolean", "description": "Persist x, y, width, height and maximized under the label in $APPDATA/window-state.json and restore them at start. Default false." },
-          "preventOverflow": { "type": "boolean", "description": "Keep the window inside the visible screen. Default true." }
+          "preventOverflow": { "type": "boolean", "description": "Keep the window inside the visible screen. Default true." },
+          "trafficLightPosition": {
+            "type": "object",
+            "description": "macOS: inset the three traffic lights for a custom title bar. x and y are logical pixels; y raises the title-bar container to close.height + y. Ignored on other platforms.",
+            "properties": {
+              "x": { "type": "integer", "minimum": 0, "maximum": 1024 },
+              "y": { "type": "integer", "minimum": 0, "maximum": 1024 }
+            },
+            "required": ["x", "y"]
+          }
         },
         "required": ["label"]
       },

@@ -187,7 +187,8 @@ tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_windo
   if (opened || strncmp(d->url, prefix.c_str(), prefix.size())) return TUREEN_UNSUPPORTED;
   // Desktop window chrome has no meaning for one full-screen activity.
   if (d->title_bar_style != TUREEN_TITLE_BAR_VISIBLE || d->hidden_title || d->theme != TUREEN_THEME_SYSTEM ||
-      d->min_width > 0 || d->min_height > 0 || (d->background_color && *d->background_color))
+      d->min_width > 0 || d->min_height > 0 || (d->background_color && *d->background_color) ||
+      d->has_traffic_light_position)
     return TUREEN_UNSUPPORTED;
   ui->CallVoidMethod(activity, ui->GetMethodID(cls, "open", "([B[B)V"), bytes(d->url), bytes({d->init_js,d->init_js_len}));
   if (ui->ExceptionCheck()) return TUREEN_ERROR;
