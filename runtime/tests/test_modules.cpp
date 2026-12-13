@@ -360,7 +360,7 @@ TEST(process_template_config) {
     error.clear();
     return parse_module_config(json::parse(text).value, error);
   };
-  CHECK(parse(R"({"process":{"commands":{"render":{"program":"/usr/bin/ffmpeg","args":[
+  CHECK(parse(R"({"process":{"commands":{"render":{"program":"ffmpeg","args":[
     "-hide_banner","-y",
     {"group":"video","max":64,"min":1,"item":["-ss",{"regex":"[0-9.]+"},"-i",{"path":"read"}]},
     {"group":"maps","max":2,"min":1,"item":["-map",{"regex":"^\\[[a-z]+\\]$"}]},
@@ -416,7 +416,11 @@ TEST(process_program_config) {
     error.clear();
     return parse_module_config(json::parse(R"({"process":{"commands":{"x":)" + body + "}}}").value, error);
   };
+#if defined(_WIN32)
+  CHECK(parse(R"({"program":"C:/Windows/System32/echo.exe"})"));
+#else
   CHECK(parse(R"({"program":"/bin/echo"})"));
+#endif
   CHECK(parse(R"({"program":"echo"})"));
   CHECK(parse(R"({"program":"$EXEDIR/ffmpeg"})"));
   CHECK(parse(R"({"program":"$RESOURCE/bin/ffmpeg"})"));
@@ -1102,17 +1106,17 @@ TEST(drop_grants) {
   CHECK(f.ok(f.call("dragdrop.enable")));
   fake::drop(f.w, {inside});
   fake::drain_once(1);
-  CHECK(f.events_contain(quote(inside)));
+  CHECK(f.events_contain(quote(native(inside))));
   CHECK(contains(f.call("dialog.listGrants"), R"("value":[])"));
   // "session" grants the delivered path before the event.
   CHECK(f.ok(f.call("dragdrop.enable", R"({"grant":"session"})")));
   fake::drop(f.w, {dropped});
   CHECK(contains(f.call("fs.readTextFile", R"({"path":)" + quote(dropped) + "}"), R"("value":"dropped")"));
   fake::drain_once(1);
-  CHECK(f.events_contain(quote(dropped)));
+  CHECK(f.events_contain(quote(native(dropped))));
   std::string grants = f.call("dialog.listGrants");
   CHECK(contains(grants, R"("persisted":false)"));
-  auto id = grant_id_for(grants, dropped, false);
+  auto id = grant_id_for(grants, native(dropped), false);
   CHECK(id.has_value());
   if (id) {
     CHECK(f.ok(f.call("dialog.revokeGrant", R"({"id":)" + std::to_string(*id) + "}")));
@@ -1182,8 +1186,8 @@ TEST(drag_phases_and_positions) {
   CHECK(events[0].first == "dragdrop.enter" && events[1].first == "dragdrop.over" &&
         events[2].first == "dragdrop.leave");
   // Enter and over name only paths inside fs:read; no grant is added.
-  CHECK(contains(events[0].second, quote(inside)));
-  CHECK(!contains(events[0].second, quote(outside)));
+  CHECK(contains(events[0].second, quote(native(inside))));
+  CHECK(!contains(events[0].second, quote(native(outside))));
   CHECK(contains(events[0].second, R"("position":{"x":4,"y":5})"));
   CHECK(contains(events[1].second, R"("paths":[])"));
   CHECK(contains(events[1].second, R"("position":{"x":6,"y":7})"));
@@ -1201,8 +1205,8 @@ TEST(drag_phases_and_positions) {
   events = drag_events();
   CHECK(events.size() == 6);
   CHECK(events[3].first == "dragdrop.enter" && events[4].first == "dragdrop.over" && events[5].first == "dragdrop.drop");
-  CHECK(contains(events[5].second, quote(inside)));
-  CHECK(!contains(events[5].second, quote(outside)));
+  CHECK(contains(events[5].second, quote(native(inside))));
+  CHECK(!contains(events[5].second, quote(native(outside))));
   CHECK(contains(events[5].second, R"("denied":1)"));
   CHECK(contains(events[5].second, R"("position":{"x":9,"y":10})"));
 
@@ -1250,7 +1254,7 @@ TEST(shell_paths_and_reveal) {
   CHECK(f.ok(f.call("shell.open", R"({"path":)" + quote(file) + "}")));
   CHECK(f.ok(f.call("shell.open", R"({"path":)" + quote(folder) + "}")));
   auto opened = fake::opened_uris();
-  CHECK(opened.size() == 2 && opened[0] == file && opened[1] == folder);
+  CHECK(opened.size() == 2 && opened[0] == native(file) && opened[1] == native(folder));
 
   CHECK(contains(f.call("shell.open", R"({"path":)" + quote(outside) + "}"), "E_PERMISSION_DENIED"));
   CHECK(contains(f.call("shell.open", R"({"path":"relative.txt"})"), "E_INVALID_ARGUMENT"));
@@ -1261,7 +1265,7 @@ TEST(shell_paths_and_reveal) {
   CHECK(fake::opened_uris().size() == 2);  // only the two allowed paths reached the PAL
 
   CHECK(f.ok(f.call("shell.reveal", R"({"path":)" + quote(file) + "}")));
-  CHECK(fake::opened_uris().size() == 3 && fake::opened_uris().back() == "reveal:" + file);
+  CHECK(fake::opened_uris().size() == 3 && fake::opened_uris().back() == "reveal:" + native(file));
   CHECK(contains(f.call("shell.reveal", R"({"path":)" + quote(outside) + "}"), "E_PERMISSION_DENIED"));
   CHECK(contains(f.call("shell.reveal", R"({"path":)" + quote(f.root + "/missing.txt") + "}"), "E_NOT_FOUND"));
   CHECK(contains(f.call("shell.reveal", R"({"path":"relative.txt"})"), "E_INVALID_ARGUMENT"));

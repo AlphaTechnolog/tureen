@@ -351,6 +351,16 @@ json::Value id_payload(const char *id) {
   return p;
 }
 
+// The persisted store keeps portable paths; the API reports the platform's
+// form, like dialog results and drag/drop events, so both grant kinds agree.
+std::string native_path(const std::string &path) {
+#if defined(_WIN32)
+  return std::filesystem::u8path(path).make_preferred().u8string();
+#else
+  return path;
+#endif
+}
+
 // Drag phases and drops share one gate: the platform enabled drops for the
 // window and the window may receive dragdrop events.
 bool drag_allowed(Desktop *ds, uint64_t wid) {
@@ -643,11 +653,11 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
     };
     for (const auto &g : rt.session_grants(r.window_id)) {
       if (g.scope != "fs") continue;
-      add(g.id, g.value, g.permission == "fs:write" ? "write" : "read", g.tree, false, g.added_at);
+      add(g.id, native_path(g.value), g.permission == "fs:write" ? "write" : "read", g.tree, false, g.added_at);
     }
     for (const auto &g : rt.persisted_grants(r.window_id)) {
       if (g.scope != "fs") continue;
-      add(g.id, g.value, g.permission == "fs:write" ? "write" : "read", g.tree, true, g.added_at);
+      add(g.id, native_path(g.value), g.permission == "fs:write" ? "write" : "read", g.tree, true, g.added_at);
     }
     r.responder.respond(Result::ok(std::move(a)));
   });

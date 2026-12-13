@@ -54,9 +54,14 @@ int LocalFile::open(const std::string &path) {
 #if defined(_WIN32)
   fs::path p = fs::u8path(path);
   if (!p.is_absolute()) return EINVAL;
+  // BACKUP_SEMANTICS lets CreateFileW open a directory; without it a
+  // directory fails with ERROR_ACCESS_DENIED and would be reported as a
+  // permission denial instead of the non-regular file it is.
   HANDLE h = CreateFileW(p.wstring().c_str(), GENERIC_READ,
                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+                         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN |
+                             FILE_FLAG_BACKUP_SEMANTICS,
+                         nullptr);
   if (h == INVALID_HANDLE_VALUE) return error_from_win32();
   BY_HANDLE_FILE_INFORMATION info{};
   if (!GetFileInformationByHandle(h, &info)) {

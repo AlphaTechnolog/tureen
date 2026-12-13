@@ -140,7 +140,12 @@ struct Fixture {
     std::replace(root.begin(), root.end(), '\\', '/');
     server = std::make_unique<dev::AssetServer>(
         dev::AssetServer::make_token(), "http://127.0.0.1:5173",
-        [root](const std::string &p) {
+        [root](const std::string &path) {
+          // The real authorizer asks the policy engine, which normalizes
+          // separators; this stand-in does the same so native Windows paths
+          // match the forward-slash root below.
+          std::string p = path;
+          std::replace(p.begin(), p.end(), '\\', '/');
           return p == root || (p.size() > root.size() && p.compare(0, root.size(), root) == 0 && p[root.size()] == '/');
         });
     std::string error;
