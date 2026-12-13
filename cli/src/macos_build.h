@@ -77,8 +77,9 @@ inline bool stage_app(const Manifest &m, const std::string &project, const std::
     return false;
   }
   const fsys::path exe = fsys::u8path(stage) / fsys::u8path(l.exe_rel);
-  if (!fsys::copy_file(fsys::u8path(runtime_source), exe, fsys::copy_options::none, ec)) {
-    error = {"E_IO", "cannot stage the runtime in the app bundle: " + ec.message(), "", kFailure};
+  std::string copy_error;
+  if (!bundle_detail::copy_file(fsys::u8path(runtime_source), exe, copy_error)) {
+    error = {"E_IO", "cannot stage the runtime in the app bundle: " + copy_error, "", kFailure};
     return false;
   }
 #if !defined(_WIN32)

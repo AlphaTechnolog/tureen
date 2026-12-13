@@ -9,7 +9,17 @@
 
 #include "manifest.h"
 
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include <system_error>
+#else
 #include <sys/stat.h>
 #endif
 
@@ -41,6 +51,26 @@ inline bool under(const std::filesystem::path &root, const std::filesystem::path
   return q.size() > prefix.size() && q.compare(0, prefix.size(), prefix) == 0;
 }
 
+// Copies one file and refuses an existing destination. Windows uses CopyFileW
+// because the MSVC std::filesystem::copy_file calls CopyFile2, which Wine (the
+// windows-cross runner) does not implement.
+inline bool copy_file(const std::filesystem::path &source, const std::filesystem::path &dest, std::string &error) {
+#if defined(_WIN32)
+  if (!CopyFileW(source.wstring().c_str(), dest.wstring().c_str(), TRUE)) {
+    error = std::system_category().message(static_cast<int>(GetLastError()));
+    return false;
+  }
+  return true;
+#else
+  std::error_code ec;
+  if (!std::filesystem::copy_file(source, dest, std::filesystem::copy_options::none, ec)) {
+    error = ec.message();
+    return false;
+  }
+  return true;
+#endif
+}
+
 inline bool copy_one(const std::filesystem::path &source, const std::filesystem::path &dest, bool executable,
                      const std::string &label, std::string &error) {
   std::error_code ec;
@@ -49,8 +79,9 @@ inline bool copy_one(const std::filesystem::path &source, const std::filesystem:
     error = "bundle path \"" + label + "\": cannot create " + dest.parent_path().generic_string();
     return false;
   }
-  if (!std::filesystem::copy_file(source, dest, std::filesystem::copy_options::none, ec)) {
-    error = "bundle path \"" + label + "\": " + ec.message();
+  std::string copy_error;
+  if (!copy_file(source, dest, copy_error)) {
+    error = "bundle path \"" + label + "\": " + copy_error;
     return false;
   }
 #if !defined(_WIN32)
