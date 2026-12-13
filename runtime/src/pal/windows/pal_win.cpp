@@ -355,7 +355,11 @@ void create_controller(tureen_window *w) {
               // The page background before the document paints. Older
               // WebView2 runtimes lack the controller2 interface.
               ICoreWebView2Controller2 *ctrl2 = nullptr;
-              if (SUCCEEDED(ctrl->QueryInterface(IID_PPV_ARGS(&ctrl2))) && ctrl2) {
+              // The IID constant works for MSVC and mingw-w64; IID_PPV_ARGS
+              // needs a __uuidof specialization that mingw-w64 lacks.
+              if (SUCCEEDED(ctrl->QueryInterface(IID_ICoreWebView2Controller2,
+                                                 reinterpret_cast<void **>(&ctrl2))) &&
+                  ctrl2) {
                 ctrl2->put_DefaultBackgroundColor(w->background);
                 ctrl2->Release();
               } else {
