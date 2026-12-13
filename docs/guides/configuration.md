@@ -17,7 +17,7 @@ expects a file at `web/index.html`:
 |---|---|
 | `app.id` | String up to 128 bytes. At least two dot-separated segments; each starts with a letter and contains letters, digits or hyphens. Default: `dev.tureen.app`. |
 | `app.name`, `app.version` | Nonempty strings (up to 1024 and 64 bytes). Defaults: `Tureen app`, `0.0.0`. |
-| `windows` | Array. Each window requires a unique `label` (1–64 letters, digits, underscores or hyphens). Optional `title` and app-local `url`; URL defaults to `/index.html`. Integer `width` and `height` range from 100 to 16384 and default to 800 and 600. Minimum sizes: `minWidth` and `minHeight` (0–16384, default 0). `visible` (default `true`) opens the window hidden when false. `center` (default `true`) centers the window when there is no saved state geometry; Tauri defaults to `false`. `backgroundColor` is `#RRGGBB` or `#RRGGBBAA`. `titleBarStyle` is `visible` (default), `hidden` or `overlay`; `hiddenTitle` hides the title text; `theme` is `system` (default), `light` or `dark`. `preventOverflow` (default `true`) keeps the window inside the visible screen. `state` (default `false`) persists geometry per label in `$APPDATA/window-state.json`. `trafficLightPosition` is a macOS-only object `{ "x": 0–1024, "y": 0–1024 }` that positions the three window buttons for a custom title bar: x moves the group's left edge, y sets the title-bar container height to `close.height + y`, and the buttons keep the platform's native vertical offset; other platforms ignore it. macOS implements all of these; GTK and Windows support minimum size, background, centering, position and maximize, and return `E_UNSUPPORTED` for `hidden`/`overlay` title bars, `hiddenTitle` and non-system themes (GTK approximates `theme` with the global dark preference instead). |
+| `windows` | Array. Each window requires a unique `label` (1–64 letters, digits, underscores or hyphens). Optional `title` and app-local `url`; URL defaults to `/index.html`. Integer `width` and `height` range from 100 to 16384 and default to 800 and 600. Minimum sizes: `minWidth` and `minHeight` (0–16384, default 0). `visible` (default `true`) opens the window hidden when false. `center` (default `true`) centers the window when there is no saved state geometry; Tauri defaults to `false`. `backgroundColor` is `#RRGGBB` or `#RRGGBBAA`. `titleBarStyle` is `visible` (default), `hidden` or `overlay`; `hiddenTitle` hides the title text; `theme` is `system` (default), `light` or `dark`. `preventOverflow` (default `true`) keeps the window inside the visible screen. `state` (default `false`) persists geometry per label in `$APPDATA/window-state.json`. `trafficLightPosition` is a macOS-only object `{ "x": 0–1024, "y": 0–1024 }` that positions the three window buttons for a custom title bar: x moves the group's left edge, y sets the title-bar container height to at least `close.height + y` (never below the native height), and the buttons keep the platform's native vertical offset; other platforms ignore it. macOS implements all of these; GTK and Windows support minimum size, background, centering, position and maximize, and return `E_UNSUPPORTED` for `hidden`/`overlay` title bars, `hiddenTitle` and non-system themes (GTK approximates `theme` with the global dark preference instead). |
 | `frontend.root`, `frontend.dist` | Static source directory (default: `.`) and packaged assets directory (default: root). Use project-relative paths without parent segments. |
 | `frontend.devServer` | One of `auto` (default), `vite` or `none`. Use `none` for static files. |
 | `frontend.devUrl` | URL for a server you run: HTTP on a loopback host with an explicit port. |
@@ -73,10 +73,11 @@ its `fs:write` scope allows `$APPDATA/**`; the runtime validates every field
 and clamps again, because geometry is not a security boundary.
 
 `trafficLightPosition` and `window.create`'s same key apply on macOS only:
-x moves the group and y raises the title-bar container while the buttons
-keep their native vertical offset (Tauri's visible position for the same
-value). The runtime re-applies the inset after a title change, a resize and
-leaving native fullscreen, where AppKit resets the button frames.
+x moves the group and y raises the title-bar container to at least
+`close.height + y` (never below its native height) while the buttons keep
+their native vertical offset (Tauri's visible position for the same value).
+The runtime re-applies the inset after a title change, a resize and leaving
+native fullscreen, where AppKit resets the button frames.
 `window.getInfo` and `window.list` report `fullscreen`, the native
 green-button state; Windows has no query and reports `false`.
 

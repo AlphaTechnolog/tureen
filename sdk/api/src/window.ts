@@ -85,7 +85,7 @@ export interface CreateParams {
   state?: boolean;
   /** Keep the window inside the visible screen. Default true. */
   preventOverflow?: boolean;
-  /** macOS: position the traffic lights for a custom title bar. x puts the group's left edge at that many logical pixels from the left; y sets the title-bar container height to close.height + y. The buttons keep the platform's native vertical offset. Ignored on other platforms. */
+  /** macOS: position the traffic lights for a custom title bar. x puts the group's left edge at that many logical pixels from the left; y sets the title-bar container height to at least close.height + y (never below the native title-bar height). The buttons keep the platform's native vertical offset. Ignored on other platforms. */
   trafficLightPosition?: {
     x: number;
     y: number;

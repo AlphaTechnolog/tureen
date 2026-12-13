@@ -474,6 +474,9 @@ and window geometry across restarts, and the top bar drags the window.
 - macOS: a zoomed window is unzoomed before the drag, and preventOverflow
   does not clamp the frame while the drag is in flight; changing the frame
   during a window-server drag ends it and snaps the window back.
+  `performWindowDragWithEvent:` returns immediately and may not deliver a
+  mouseUp, so a short timer polls `NSEvent.pressedMouseButtons` and ends the
+  drag state on release (invalidated when the window closes).
 - Add a small init script in the Tauri shim that binds `mousedown` on
   `[data-tauri-drag-region]` and calls the op. Test `-webkit-app-region`
   first; if WKWebView supports it, the op is the fallback.

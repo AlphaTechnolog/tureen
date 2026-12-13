@@ -1337,22 +1337,36 @@ TEST(window_drag_zoomed) {
   CHECK(tureen_pal_window_set_maximized(w, 1) == TUREEN_OK);
   CHECK(spin([&] { return w->win.isZoomed; }, 2));
   NSRect zoomed = w->win.frame;
-  // The unzoom before the window-server drag restores the normal frame.
-  tureen_cocoa_begin_window_drag(w);
+  // The unzoom before the window-server drag restores the normal frame. The
+  // AppKit drag call returns immediately and may not deliver a mouseUp, so
+  // the start hook arms the release watcher; the drag state must survive the
+  // return.
+  tureen_cocoa_start_window_drag(w, 1);
   CHECK(w->dragging);
+  CHECK(w->drag_timer != nil);
   CHECK(!w->win.isZoomed);
   CHECK(NSHeight(w->win.frame) < NSHeight(zoomed) && NSWidth(w->win.frame) < NSWidth(zoomed));
   // windowDidMove: during the drag must not re-apply the zoomed frame.
   [w->win setFrameOrigin:NSMakePoint(-4000, -4000)];
   id<NSWindowDelegate> delegate = (id<NSWindowDelegate>)w->delegate;
   [delegate windowDidMove:[NSNotification notificationWithName:NSWindowDidMoveNotification object:w->win]];
-  settle(0.2);
   CHECK(NSMinX(w->win.frame) < -1000);
-  // The end of the gesture restores preventOverflow.
+  // The end hook restores preventOverflow and stops the watcher.
   tureen_cocoa_end_window_drag(w);
   CHECK(!w->dragging);
+  CHECK(w->drag_timer == nil);
   settle(0.2);
   NSRect visible = (w->win.screen ?: NSScreen.mainScreen).visibleFrame;
+  CHECK(w->win.frame.origin.x >= visible.origin.x - 1);
+  CHECK(w->win.frame.origin.y >= visible.origin.y - 1);
+  // The watcher also ends the drag when the button is already released, as
+  // in this test process.
+  tureen_cocoa_start_window_drag(w, 1);
+  CHECK(w->dragging);
+  CHECK(w->drag_timer != nil);
+  settle(0.2);
+  CHECK(!w->dragging);
+  CHECK(w->drag_timer == nil);
   CHECK(w->win.frame.origin.x >= visible.origin.x - 1);
   CHECK(w->win.frame.origin.y >= visible.origin.y - 1);
   CHECK(tureen_pal_window_close(w) == TUREEN_OK);

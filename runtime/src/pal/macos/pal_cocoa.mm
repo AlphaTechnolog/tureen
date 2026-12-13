@@ -220,6 +220,10 @@ void apply_traffic_light_inset(tureen_window *w) {
 
 void tureen_cocoa_begin_window_drag(tureen_window *w) {
   if (!known(w)) return;
+  if (w->drag_timer) {
+    [w->drag_timer invalidate];
+    w->drag_timer = nil;
+  }
   // A zoomed window restores its normal size first, as a title-bar drag does.
   // Mark the drag before the unzoom so its resize and move notifications do
   // not clamp the frame either.
@@ -227,8 +231,32 @@ void tureen_cocoa_begin_window_drag(tureen_window *w) {
   if (w->win.isZoomed) [w->win zoom:nil];
 }
 
+void tureen_cocoa_start_window_drag(tureen_window *w, NSUInteger button_mask) {
+  if (!known(w)) return;
+  tureen_cocoa_begin_window_drag(w);
+  w->drag_button_mask = button_mask ? button_mask : 1;
+  // AppKit returns from performWindowDragWithEvent: right away and may never
+  // deliver a mouseUp, so poll the pressed button instead. The timer keeps
+  // the clamp off after the call returns and ends the drag on release.
+  w->drag_timer = [NSTimer timerWithTimeInterval:0.05
+                                        repeats:YES
+                                          block:^(NSTimer *timer) {
+                                            if (!known(w)) {
+                                              [timer invalidate];
+                                              return;
+                                            }
+                                            if (([NSEvent pressedMouseButtons] & w->drag_button_mask) != 0) return;
+                                            tureen_cocoa_end_window_drag(w);
+                                          }];
+  [[NSRunLoop mainRunLoop] addTimer:w->drag_timer forMode:NSRunLoopCommonModes];
+}
+
 void tureen_cocoa_end_window_drag(tureen_window *w) {
   if (!known(w)) return;
+  if (w->drag_timer) {
+    [w->drag_timer invalidate];
+    w->drag_timer = nil;
+  }
   w->dragging = false;
   apply_traffic_light_inset(w);
   keep_on_screen(w);
@@ -407,6 +435,10 @@ static void finish_initial_load(tureen_window *w, bool ok) {
   tureen_window *w = self.w;
   if (!w || w->closing) return;
   w->closing = true;
+  if (w->drag_timer) {
+    [w->drag_timer invalidate];
+    w->drag_timer = nil;
+  }
   tureen_cocoa_window_closing(w);  // fails pending dialogs and menus
   g_cb.on_close(g_cb.ctx, w);
   for (auto *r : w->replies) {
@@ -700,9 +732,13 @@ tureen_status tureen_pal_window_start_drag(tureen_window *w) {
   if (type != NSEventTypeLeftMouseDown && type != NSEventTypeRightMouseDown &&
       type != NSEventTypeOtherMouseDown)
     return TUREEN_UNSUPPORTED;
-  tureen_cocoa_begin_window_drag(w);
+  NSUInteger button_mask = type == NSEventTypeLeftMouseDown   ? 1
+                           : type == NSEventTypeRightMouseDown ? 2
+                                                              : 4;
+  tureen_cocoa_start_window_drag(w, button_mask);
   [w->win performWindowDragWithEvent:event];
-  tureen_cocoa_end_window_drag(w);
+  // AppKit returns right away and may not send a mouseUp; the release watcher
+  // started above keeps the drag state until the button is released.
   return TUREEN_OK;
 }
 

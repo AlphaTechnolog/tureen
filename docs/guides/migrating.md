@@ -248,8 +248,9 @@ window without `center` is still reported as a difference; set
 `trafficLightPosition` must be an object with integer `x` and `y` from 0 to
 1024; an invalid value is reported as a `manual` row and not copied. Other
 platforms ignore it. On macOS x moves the traffic-light group and y sets the
-title-bar container height; the buttons keep the native vertical offset, the
-same visible position Tauri renders for the value.
+title-bar container height to at least `close.height + y` (never below the
+native height); the buttons keep the native vertical offset, the same
+visible position Tauri renders for the value.
 
 The chrome maps fully on macOS. GTK and Windows open the window but return
 `E_UNSUPPORTED` from `window.create` for `hidden`/`overlay` title bars,
@@ -288,10 +289,12 @@ held. The pointer does not have to be on the native title bar. A zoomed
 (maximized) macOS window restores its normal size before the drag, and
 `preventOverflow` does not clamp the frame while the window server moves it,
 so the drag follows the pointer instead of snapping back to the zoomed frame.
-The macOS error path, the zoomed-drag state and the missing CSS support are
-**VERIFIED**; a real native drag gesture is **UNVERIFIED** because the tests
-cannot synthesize a trusted mouse-down. GTK and Windows are **UNVERIFIED**
-in this phase
+Because AppKit returns from the drag call immediately and may not send a
+mouseUp, the runtime polls the pressed button and ends the drag state on
+release. The macOS error path, the zoomed-drag state and the missing CSS
+support are **VERIFIED**; a real native drag gesture is **UNVERIFIED**
+because the tests cannot synthesize a trusted mouse-down. GTK and Windows
+are **UNVERIFIED** in this phase
 ([window dragging](../../specs/core/API_DESIGN.md#window-dragging-p5b)).
 
 ### Close requests

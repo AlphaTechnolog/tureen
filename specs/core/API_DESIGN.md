@@ -422,8 +422,11 @@ Platform behavior:
   returns `E_UNSUPPORTED` when there is no current mouse-down event, because
   AppKit only performs the drag during one. A zoomed (maximized) window is
   unzoomed before the drag, so the gesture restores its normal size and
-  moves that frame, like a native title-bar drag. While
-  the window server moves the window, `windowDidMove:` does not apply
+  moves that frame, like a native title-bar drag. `performWindowDragWithEvent:`
+  returns immediately and may never deliver a mouseUp, so the PAL keeps the
+  drag state and polls `NSEvent.pressedMouseButtons` on a short timer until
+  the button is released. While the window server moves the window,
+  `windowDidMove:` does not apply
   `preventOverflow`: changing the frame during the drag ends it and snaps
   the window back to the zoomed frame. A zoomed window is skipped as well,
   because its frame fills the screen and a clamp would pin its origin. The

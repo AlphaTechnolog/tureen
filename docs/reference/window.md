@@ -94,7 +94,7 @@ Open a new window on a page of the app.
 | `theme` | `"system" \| "light" \| "dark"` | no | Window appearance. Default system. GTK approximates dark with the global application preference; Windows returns E_UNSUPPORTED for light and dark. |
 | `state` | `boolean` | no | Persist x, y, width, height and maximized under the label in $APPDATA/window-state.json and restore them at start. Default false. |
 | `preventOverflow` | `boolean` | no | Keep the window inside the visible screen. Default true. |
-| `trafficLightPosition` | `object` | no | macOS: position the traffic lights for a custom title bar. x puts the group's left edge at that many logical pixels from the left; y sets the title-bar container height to close.height + y. The buttons keep the platform's native vertical offset. Ignored on other platforms. |
+| `trafficLightPosition` | `object` | no | macOS: position the traffic lights for a custom title bar. x puts the group's left edge at that many logical pixels from the left; y sets the title-bar container height to at least close.height + y (never below the native title-bar height). The buttons keep the platform's native vertical offset. Ignored on other platforms. |
 
 Result:
 

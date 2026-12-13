@@ -116,8 +116,8 @@ typedef struct tureen_window_desc {
   int prevent_overflow;       /* nonzero: keep the frame inside the visible screen */
   /* P5c, macOS only. has_traffic_light_position: inset the three standard
      window buttons for a custom title bar; x and y are logical pixels and y
-     raises the title-bar container to close.height + y. Other platforms
-     ignore these fields, as Tauri does. */
+     raises the title-bar container to at least close.height + y (never below
+     the native height). Other platforms ignore these fields, as Tauri does. */
   int has_traffic_light_position;
   int traffic_light_x, traffic_light_y;
   int has_position;           /* nonzero: apply x and y before the first show */
