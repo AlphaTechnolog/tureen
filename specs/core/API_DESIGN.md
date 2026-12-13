@@ -142,7 +142,7 @@ Tier legend: **core** = in every runtime; **std** = in the `standard` profile;
 | `path` | core | app data/config/cache/log dirs, home, temp, resource and executable dirs | no filesystem access by itself |
 | `os` | core | platform, arch, version, locale, `supports()` | |
 | `fs` | std | read/write text and bytes, stat, readDir, mkdir, remove, rename, watch, streams | path scopes mandatory |
-| `dialog` | std | open/save file, message, confirm, list/revoke grants | picks are session grants; `persist` makes them durable |
+| `dialog` | std | open/save file, message, confirm, list/revoke grants | picks are session grants; a save pick grants read and write; `persist` makes them durable |
 | `clipboard` | std | text, image, HTML | |
 | `shell` | std | `open` URL/path with default handler, `reveal` in the file manager | spawn lives in `process` |
 | `notification` | std | show, permission state | |
@@ -194,11 +194,14 @@ modules). Sample apps and the dev runtime use `full`
 [ADR 0013](../decisions/0013-persistent-file-grants.md) makes a user pick
 survive a restart. `dialog.open` and `dialog.save` accept `persist: true`
 (default `false`), and `dragdrop.enable` accepts
-`grant: "none" | "session" | "persistent"` (default `"none"`). A drop with a
-grant mode resolves each path, checks `fs:read`, and adds the grant before
-`dragdrop.drop` names the path. A path denied by a deny rule, a missing
-`fs:read` permission, a reserved path or an invalid path stays withheld and
-is never granted.
+`grant: "none" | "session" | "persistent"` (default `"none"`). A save pick
+grants both `fs:write` and `fs:read`: the app must be able to read back the
+file the user chose. An open pick grants `fs:read`. A repeated pick reuses an
+existing grant for the same path and kind instead of adding a duplicate. A
+drop with a grant mode resolves each path, checks `fs:read`, and adds the
+grant before `dragdrop.drop` names the path. A path denied by a deny rule, a
+missing `fs:read` permission, a reserved path or an invalid path stays
+withheld and is never granted.
 
 Persisted grants live in `$APPDATA/.tureen/grants.json` (directory `0700`,
 file `0600`, written atomically). The file is app-global, not
@@ -220,7 +223,8 @@ its media. It is keyed by app id and manifest window label:
 
 Entries carry a stable id, the canonical path, `access` (`fs:read` or
 `fs:write`; `dialog.listGrants` reports these as `read` and `write`), the
-recursive flag and the epoch milliseconds. The store is capped at 1024
+recursive flag and the epoch milliseconds. A save pick therefore has two
+entries for one path, one read and one write. The store is capped at 1024
 entries and 1 MiB; a malformed, oversized, duplicate or unknown-shape file
 is ignored with a log line and never trusted. `$APPDATA/.tureen` is a
 registered private path, so `fs`, the asset route and process path arguments

@@ -253,6 +253,21 @@ std::optional<uint64_t> grant_id_for(const std::string &reply, const std::string
   return std::nullopt;
 }
 
+// How many entries dialog.listGrants reports for one path, access and kind.
+int grant_count(const std::string &reply, const std::string &path, const char *access, bool persisted) {
+  auto parsed = json::parse(reply);
+  if (!parsed.ok()) return 0;
+  const json::Value *value = parsed.value.get("value");
+  if (!value || !value->is_array()) return 0;
+  int count = 0;
+  for (const auto &o : value->items()) {
+    const json::Value *p = o.get("path"), *a = o.get("access"), *pe = o.get("persisted");
+    if (!p || !a || !pe || !p->is_string() || !a->is_string() || !pe->is_bool()) continue;
+    if (p->text() == path && a->text() == access && pe->as_bool() == persisted) count++;
+  }
+  return count;
+}
+
 // Adds commands from a {"process":{"commands":...}} snippet and allows them
 // in the fixture's process scope.
 void merge_commands(Fixture &f, const std::string &text) {
@@ -502,11 +517,29 @@ TEST(dialog_session_grants) {
   // Cancelled dialogs return an empty list and grant nothing.
   fake::next_file_dialog({});
   CHECK(contains(f.call("dialog.open"), R"("value":[])"));
-  // Save grants write access to the chosen path only.
+  // Save grants read and write access to the chosen path only.
   std::string target = f.outside + "/saved.txt";
   fake::next_file_dialog({target});
   CHECK(contains(f.call("dialog.save", R"({"defaultName":"saved.txt"})"), quote(native(target))));
   CHECK(f.ok(f.call("fs.writeTextFile", R"({"path":)" + quote(target) + R"(,"contents":"ok"})")));
+  CHECK(contains(f.call("fs.readTextFile", R"({"path":)" + quote(target) + "}"), R"("value":"ok")"));
+  CHECK(contains(f.call("fs.stat", R"({"path":)" + quote(target) + "}"), R"("type":"file")"));
+  std::string saved = f.call("dialog.listGrants");
+  CHECK_EQ(grant_count(saved, native(target), "read", false), 1);
+  CHECK_EQ(grant_count(saved, native(target), "write", false), 1);
+  // A repeated save pick refreshes nothing and adds no duplicate grants.
+  fake::next_file_dialog({target});
+  CHECK(contains(f.call("dialog.save"), quote(native(target))));
+  saved = f.call("dialog.listGrants");
+  CHECK_EQ(grant_count(saved, native(target), "read", false), 1);
+  CHECK_EQ(grant_count(saved, native(target), "write", false), 1);
+  // shell.open and shell.reveal need fs:read, which the save pick now grants.
+  CHECK(f.ok(f.call("shell.open", R"({"path":)" + quote(target) + "}")));
+  CHECK(f.ok(f.call("shell.reveal", R"({"path":)" + quote(target) + "}")));
+  // A sibling outside the pick is still denied for read and write.
+  write_file(f.outside + "/other.txt", "no");
+  CHECK(contains(f.call("fs.readTextFile", R"({"path":)" + quote(f.outside + "/other.txt") + "}"),
+                 "E_PERMISSION_DENIED"));
   CHECK(contains(f.call("fs.writeTextFile", R"({"path":)" + quote(f.outside + "/other.txt") + R"(,"contents":"x"})"),
                  "E_PERMISSION_DENIED"));
   fake::next_message_answer(1);
@@ -630,15 +663,29 @@ TEST(persisted_save_grant) {
     fake::next_file_dialog({target});
     CHECK(contains(f.call("dialog.save", R"({"persist":true})"), quote(native(target))));
     CHECK(f.ok(write(f)));
-    // Save adds fs:write only; the same path is not readable.
-    CHECK(contains(read(f), "E_PERMISSION_DENIED"));
-    CHECK(contains(f.call("dialog.listGrants"), R"("access":"write")"));
-    CHECK(contains(ad.read("grants.json"), R"("access":"fs:write")"));
+    // Save grants fs:write and fs:read: the app can read back the file.
+    CHECK(contains(read(f), R"("value":"ok")"));
+    std::string grants = f.call("dialog.listGrants");
+    CHECK_EQ(grant_count(grants, native(target), "read", true), 1);
+    CHECK_EQ(grant_count(grants, native(target), "write", true), 1);
+    // A repeated pick refreshes the existing entries instead of adding more.
+    fake::next_file_dialog({target});
+    CHECK(contains(f.call("dialog.save", R"({"persist":true})"), quote(native(target))));
+    grants = f.call("dialog.listGrants");
+    CHECK_EQ(grant_count(grants, native(target), "read", true), 1);
+    CHECK_EQ(grant_count(grants, native(target), "write", true), 1);
+    std::string file = ad.read("grants.json");
+    CHECK(contains(file, R"("access":"fs:read")"));
+    CHECK(contains(file, R"("access":"fs:write")"));
+    CHECK(f.ok(f.call("fs.stat", R"({"path":)" + quote(target) + "}")));
+    CHECK(f.ok(f.call("shell.open", R"({"path":)" + quote(target) + "}")));
+    CHECK(f.ok(f.call("shell.reveal", R"({"path":)" + quote(target) + "}")));
   }
   {
     Fixture f(Profile::Standard, [&](StdContext &c) { c.dirs.app_data = ad.dir; });
     CHECK(f.ok(write(f)));
-    CHECK(contains(read(f), "E_PERMISSION_DENIED"));
+    CHECK(contains(read(f), R"("value":"ok")"));
+    CHECK(f.ok(f.call("fs.stat", R"({"path":)" + quote(target) + "}")));
   }
 }
 

@@ -1,6 +1,6 @@
 {
   "module": "dialog",
-  "summary": "Native file and message dialogs. Paths the user picks are added to the fs scope of the calling window until it closes (open: fs:read, save: fs:write); the window still needs the fs permission. With persist true, the grant survives restarts for a window created from tureen.json windows[]. Grants can be listed and revoked.",
+  "summary": "Native file and message dialogs. Paths the user picks are added to the fs scope of the calling window until it closes (open: fs:read; save: fs:read and fs:write, so the app can read back what it wrote); the window still needs the fs permission. With persist true, the grant survives restarts for a window created from tureen.json windows[]. Grants can be listed and revoked.",
   "tier": "std",
   "permissions": {
     "dialog:open": "Show the open-file and open-folder dialog.",
@@ -11,7 +11,7 @@
   "ops": [
     {
       "op": "dialog.open",
-      "summary": "Ask the user to pick files or a folder. Returns the picked paths; an empty array if the user cancelled. A picked folder grants its whole subtree.",
+      "summary": "Ask the user to pick files or a folder. Returns the picked paths; an empty array if the user cancelled. A picked file or folder grants fs:read; a picked folder grants its whole subtree.",
       "params": {
         "type": "object",
         "properties": {
@@ -82,7 +82,7 @@
     },
     {
       "op": "dialog.save",
-      "summary": "Ask the user for a file to save to. Returns the path; an empty string if the user cancelled.",
+      "summary": "Ask the user for a file to save to. Returns the path; an empty string if the user cancelled. The picked path grants fs:write and fs:read.",
       "params": {
         "type": "object",
         "properties": {
@@ -128,7 +128,7 @@
           },
           "persist": {
             "type": "boolean",
-            "description": "Keep the grants across restarts. Default false. Persisted grants apply only to a window created from tureen.json windows[] with the same label and only while its capability still grants fs:write."
+            "description": "Keep the grants across restarts. Default false. Persisted grants apply only to a window created from tureen.json windows[] with the same label and only while its capability still grants fs:write and fs:read."
           }
         }
       },
@@ -224,7 +224,7 @@
     },
     {
       "op": "dialog.listGrants",
-      "summary": "List the session grants of the calling window and, for a window created from tureen.json windows[], its persisted grants.",
+      "summary": "List the session grants of the calling window and, for a window created from tureen.json windows[], its persisted grants. A save pick appears twice for the same path, once with access read and once with access write.",
       "params": {
         "type": "object",
         "properties": {}

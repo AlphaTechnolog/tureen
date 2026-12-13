@@ -280,7 +280,7 @@
     {
       "op": "dialog.open",
       "module": "dialog",
-      "summary": "Ask the user to pick files or a folder. Returns the picked paths; an empty array if the user cancelled. A picked folder grants its whole subtree.",
+      "summary": "Ask the user to pick files or a folder. Returns the picked paths; an empty array if the user cancelled. A picked file or folder grants fs:read; a picked folder grants its whole subtree.",
       "permission": "dialog:open",
       "platforms": [
         "linux",
@@ -354,7 +354,7 @@
     {
       "op": "dialog.save",
       "module": "dialog",
-      "summary": "Ask the user for a file to save to. Returns the path; an empty string if the user cancelled.",
+      "summary": "Ask the user for a file to save to. Returns the path; an empty string if the user cancelled. The picked path grants fs:write and fs:read.",
       "permission": "dialog:save",
       "platforms": [
         "linux",
@@ -409,7 +409,7 @@
           },
           "persist": {
             "type": "boolean",
-            "description": "Keep the grants across restarts. Default false. Persisted grants apply only to a window created from tureen.json windows[] with the same label and only while its capability still grants fs:write."
+            "description": "Keep the grants across restarts. Default false. Persisted grants apply only to a window created from tureen.json windows[] with the same label and only while its capability still grants fs:write and fs:read."
           }
         },
         "additionalProperties": false
@@ -503,7 +503,7 @@
     {
       "op": "dialog.listGrants",
       "module": "dialog",
-      "summary": "List the session grants of the calling window and, for a window created from tureen.json windows[], its persisted grants.",
+      "summary": "List the session grants of the calling window and, for a window created from tureen.json windows[], its persisted grants. A save pick appears twice for the same path, once with access read and once with access write.",
       "permission": "dialog:grants",
       "platforms": [
         "linux",

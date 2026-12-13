@@ -563,12 +563,27 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
             auto p = resolve_path(paths[i] ? paths[i] : "");
             if (!p) continue;
             // The pick widens the fs scope of this window only; deny rules
-            // and the missing fs permission still apply. With persist, the
-            // grant is stored for the next run; a window that cannot own a
-            // persisted grant gets a session grant instead.
-            const char *permission = save ? "fs:write" : "fs:read";
-            bool persisted = fc->persist && fc->rt->add_persisted_grant(fc->window, permission, *p, folder);
-            if (!persisted) fc->rt->add_session_grant(fc->window, permission, "fs", *p, folder);
+            // and the missing fs permission still apply. A save pick grants
+            // read and write: the app must be able to read back the file it
+            // just chose. With persist, the grant is stored for the next run;
+            // a window that cannot own a persisted grant gets a session grant
+            // instead. A repeated pick does not duplicate an existing grant.
+            auto has_session = [&](const char *permission) {
+              for (const auto &g : fc->rt->session_grants(fc->window))
+                if (g.scope == "fs" && g.permission == permission && g.value == *p && g.tree == folder) return true;
+              return false;
+            };
+            auto grant = [&](const char *permission) {
+              if (fc->persist && fc->rt->add_persisted_grant(fc->window, permission, *p, folder)) return;
+              if (has_session(permission)) return;
+              fc->rt->add_session_grant(fc->window, permission, "fs", *p, folder);
+            };
+            if (save) {
+              grant("fs:write");
+              grant("fs:read");
+            } else {
+              grant("fs:read");
+            }
             if (first.empty()) first = *p;
             list.push(json::Value::string(*p));
           }

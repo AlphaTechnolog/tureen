@@ -46,12 +46,15 @@ const stop = fs.onChange((e) => console.log(e.watch, e.changes));
 ## dialog
 
 Permissions `dialog:open`, `dialog:save`, `dialog:message`,
-`dialog:grants`. A path the user picks is readable (open) or writable
-(save) by this window until the window closes or the grant is revoked,
-even outside the `fs` scope. Add `persist: true` to keep the grant across
-restarts; persisted picks are stored per manifest window label in
-`$APPDATA/.tureen/grants.json` and still need the window's `fs:read` or
-`fs:write` permission. `listGrants` reports `persisted` and `addedAt`.
+`dialog:grants`. A path the user picks is readable (open) or readable and
+writable (save) by this window until the window closes or the grant is
+revoked, even outside the `fs` scope. Add `persist: true` to keep the grant
+across restarts; persisted picks are stored per manifest window label in
+`$APPDATA/.tureen/grants.json` and still need the window's `fs:read`
+permission (open) or `fs:read` and `fs:write` (save). `listGrants` reports
+`persisted` and `addedAt`; a save pick appears twice for the same path, once
+with access `read` and once with access `write`. Repeated picks do not add
+duplicate grants.
 
 ```ts
 import { dialog, fs } from "@tureen/api";

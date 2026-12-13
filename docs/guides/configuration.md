@@ -57,8 +57,8 @@ label, capped at 1024 entries and 1 MiB. The store is app-global, not
 project-global, and is runtime-private like the override file: `fs`, the
 asset route and process path arguments deny it with `reserved-path` even
 when the page's scope allows `$APPDATA/**`. A persisted grant only adds an
-allow rule; the window still needs `fs:read` or `fs:write`, and deny rules
-win. See [module examples](modules.md#dialog).
+allow rule; the window still needs `fs:read` (open) or `fs:read` and
+`fs:write` (save), and deny rules win. See [module examples](modules.md#dialog).
 
 A window with `"state": true` stores `x`, `y`, `width`, `height` and
 `maximized` per label in `$APPDATA/window-state.json`, next to `visible`,
