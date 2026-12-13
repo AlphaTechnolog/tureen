@@ -1,7 +1,7 @@
 // @module @tauri-apps/api/window
 // @map getCurrentWindow partial window:read Label from the page URL, confirmed by window.getInfo; see the Window rows.
 // @map getAllWindows partial window:read window.list.
-// @map Window partial window:read close, destroy, onCloseRequested, setTitle, setSize, setFocus, show, hide, isVisible, title, innerSize, scale factor, theme, focus, resize, the four drag-drop phases and startDragging work; other controls are logged no-ops.
+// @map Window partial window:read close, destroy, onCloseRequested, setTitle, setSize, setFocus, show, hide, isVisible, isFullscreen, title, innerSize, scale factor, theme, focus, resize, the four drag-drop phases and startDragging work; other controls are logged no-ops.
 // @map currentMonitor partial - Built from window.screen; one monitor only.
 // @map primaryMonitor partial - Built from window.screen; one monitor only.
 // @map availableMonitors partial - Built from window.screen; one monitor only.
@@ -18,7 +18,7 @@
 // @map CloseRequestedEvent mapped - Type; onCloseRequested enables the runtime close guard.
 // @map Theme mapped - Type.
 // @map Monitor mapped - Type.
-// @map WindowOptions partial - Type; url, title, width, height, visible, minWidth, minHeight, center, backgroundColor, titleBarStyle, hiddenTitle, theme, state and preventOverflow apply.
+// @map WindowOptions partial - Type; url, title, width, height, visible, minWidth, minHeight, center, backgroundColor, titleBarStyle, hiddenTitle, theme, state, preventOverflow and trafficLightPosition apply.
 import { dragdrop, listen as tureenListen, window as win } from "@tureen/api";
 import { LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize, Size, logical } from "./dpi.js";
 import { emit as eventEmit, emitTo as eventEmitTo, listen as eventListen, once as eventOnce } from "./event.js";
@@ -77,6 +77,8 @@ export interface WindowOptions {
   theme?: "light" | "dark" | "system";
   state?: boolean;
   preventOverflow?: boolean;
+  /** Tureen macOS extension; Tauri ignores it outside macOS. */
+  trafficLightPosition?: { x: number; y: number };
   [option: string]: unknown;
 }
 export interface DragDropEvent {
@@ -89,7 +91,7 @@ export interface DragDropEvent {
 // window already exists (getCurrentWindow) or is opened by another call.
 const CREATE_OPTIONS = [
   "url", "title", "width", "height", "minWidth", "minHeight", "visible", "center", "backgroundColor",
-  "titleBarStyle", "hiddenTitle", "theme", "state", "preventOverflow",
+  "titleBarStyle", "hiddenTitle", "theme", "state", "preventOverflow", "trafficLightPosition",
 ] as const;
 
 const ratio = () => (typeof devicePixelRatio === "number" ? devicePixelRatio : 1);
@@ -196,7 +198,7 @@ export class Window {
         minWidth: options.minWidth, minHeight: options.minHeight, center: options.center,
         backgroundColor: options.backgroundColor, titleBarStyle: options.titleBarStyle,
         hiddenTitle: options.hiddenTitle, theme: options.theme, state: options.state,
-        preventOverflow: options.preventOverflow,
+        preventOverflow: options.preventOverflow, trafficLightPosition: options.trafficLightPosition,
       })
       .then(() => eventEmit(`tauri://created`))
       .catch((e: unknown) => warnOnce(`new Window(${label})`, String(e)));
@@ -260,7 +262,7 @@ export class Window {
     return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   }
   async isFullscreen(): Promise<boolean> {
-    return this.here && typeof document !== "undefined" && !!document.fullscreenElement;
+    return (await win.getInfo({ label: this.label })).fullscreen;
   }
   async isFocused(): Promise<boolean> {
     return this.here && typeof document !== "undefined" && document.hasFocus();
@@ -404,6 +406,9 @@ export class Window {
     return () => q.removeEventListener("change", fn);
   }
   async onDragDropEvent(handler: EventCallback<DragDropEvent>): Promise<UnlistenFn> {
+    // Enable without a grant: the runtime keeps the mode already set, so an
+    // earlier dragdrop.enable({ grant: "persistent" }) through @tureen/api is
+    // not reset. Enable with the grant before or after subscribing.
     await dragdrop.enable().catch(() => warnOnce("dragdrop", "dragdrop:receive is not granted"));
     // Tauri's payload adds the phase to the runtime's events; a platform that
     // reports no position sends 0,0.

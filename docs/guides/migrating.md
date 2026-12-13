@@ -71,7 +71,7 @@ also carry a suggested issue title. Line `0` means the file as a whole.
 | `app.windows[]` `label`, `title`, `width`, `height` | Same keys |
 | `app.windows[].url` | `/` for `index.html` or no URL; `/<route>/` for routes ([window routes](#window-routes)) |
 | `app.windows[].visible: false` | `visible: false`, except on the first window ([hidden windows](#hidden-windows)) |
-| `app.windows[]` `minWidth`, `minHeight`, `center`, `backgroundColor`, `titleBarStyle`, `hiddenTitle`, `theme`, `preventOverflow` | Same keys; Tauri's capitalized values are lowercased before mapping: `Overlay` becomes `overlay`, `Hidden` becomes `hidden`, `Visible` becomes `visible`, `Dark` becomes `dark`, `Light` becomes `light`; `Transparent` becomes `hidden` ([window chrome](#window-chrome)) |
+| `app.windows[]` `minWidth`, `minHeight`, `center`, `backgroundColor`, `titleBarStyle`, `hiddenTitle`, `theme`, `preventOverflow`, `trafficLightPosition` | Same keys; Tauri's capitalized values are lowercased before mapping: `Overlay` becomes `overlay`, `Hidden` becomes `hidden`, `Visible` becomes `visible`, `Dark` becomes `dark`, `Light` becomes `light`; `Transparent` becomes `hidden`; `trafficLightPosition` is copied as `{ "x", "y" }` (macOS) ([window chrome](#window-chrome)) |
 | Other window options | `not-implemented` rows: no equivalent option |
 | `app.security.csp` string | `security.csp` ([inline scripts](#inline-scripts-and-csp)) |
 | `app.security.csp` null | Tureen default CSP |
@@ -235,8 +235,9 @@ label.
 ### Window chrome
 
 `--write` copies `minWidth`, `minHeight`, `center`, `backgroundColor`,
-`titleBarStyle`, `hiddenTitle`, `theme` and `preventOverflow` to the window
-entry. Tauri's capitalized values are lowercased first: `Overlay`, `Hidden`
+`titleBarStyle`, `hiddenTitle`, `theme`, `preventOverflow` and
+`trafficLightPosition` to the window entry. Tauri's capitalized values are
+lowercased first: `Overlay`, `Hidden`
 and `Visible` become `overlay`, `hidden` and `visible`; `Dark` and `Light`
 become `dark` and `light`; `Transparent` goes through the transparent mapping
 below. Tauri's deprecated `titleBarStyle: "transparent"` becomes `"hidden"`
@@ -244,6 +245,9 @@ with a `partial` row; `overlay` is copied as is and `hiddenTitle` often
 accompanies it. Tureen centers by default while Tauri does not, so a Tauri
 window without `center` is still reported as a difference; set
 `"center": false` when the app placed its window itself.
+`trafficLightPosition` must be an object with integer `x` and `y` from 0 to
+1024; an invalid value is reported as a `manual` row and not copied. Other
+platforms ignore it.
 
 The chrome maps fully on macOS. GTK and Windows open the window but return
 `E_UNSUPPORTED` from `window.create` for `hidden`/`overlay` title bars,

@@ -658,7 +658,7 @@ bool known_window_option(const S &k) {
                   "maxHeight","x","y","visible","skipTaskbar","maximized","minimizable",
                   "maximizable","closable","focus","focused","shadow",
                   "dragDropEnabled","contentProtected","visibleOnAllWorkspaces","windowEffects","incognito",
-                  "additionalBrowserArgs","userAgent","tabbingIdentifier","trafficLightPosition",
+                  "additionalBrowserArgs","userAgent","tabbingIdentifier",
                   "zoomHotkeysEnabled","browserExtensionsEnabled","useHttpsScheme","devtools","parent","acceptFirstMouse",
                   "create","windowClassname","proxyUrl","scrollBarStyle","allowLinkPreview"});
 }
@@ -907,6 +907,16 @@ void tauri(Project &pr, Analysis &a, const Config &c, V &app, V &manifest, Front
         std::transform(theme.begin(),theme.end(),theme.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
         if (oneof(theme,{"light","dark"})) win.set("theme",str(theme));
         else project(a,file,wl,"window.theme","manual","Expected light or dark; system is the default.");
+      } else if (kv.first=="trafficLightPosition") {
+        auto x=field(kv.second,"x").is_number()?field(kv.second,"x").as_int():std::nullopt;
+        auto y=field(kv.second,"y").is_number()?field(kv.second,"y").as_int():std::nullopt;
+        bool shape=kv.second.is_object();
+        for (auto &f:kv.second.fields()) if (f.first!="x" && f.first!="y") shape=false;
+        if (shape && x && y && *x>=0 && *x<=1024 && *y>=0 && *y<=1024)
+          win.set("trafficLightPosition",record({{"x",num(static_cast<size_t>(*x))},
+                                                 {"y",num(static_cast<size_t>(*y))}}));
+        else project(a,file,wl,"window.trafficLightPosition","manual",
+                     "Expected an object with integer x and y from 0 to 1024; not copied.");
       } else if (kv.first!="label") {
         if (known_window_option(kv.first))
           project(a,file,wl,"window."+kv.first,"not-implemented",

@@ -355,6 +355,24 @@ once releases begin.
   macOS drag phases, accent, path opening/reveal and the detection shape are
   **VERIFIED**; GTK and Windows drag phases, accent and open/reveal are
   **UNVERIFIED** (not built or run on those platforms in this phase).
+- Custom title-bar parity (P5c): `tureen.json` `windows[]` and
+  `window.create` accept `trafficLightPosition` (`{ "x", "y" }`, integers
+  0–1024). macOS insets the three standard window buttons like tao's
+  `inset_traffic_lights` and re-applies the inset after a title change, a
+  resize and after leaving native fullscreen; GTK and Windows ignore the
+  field.
+  `window.getInfo` and `window.list` report `fullscreen`, populated from the
+  PAL, and the Tauri shim's `Window.isFullscreen()` reads it instead of
+  `document.fullscreenElement`. The Tauri shim's `dialog.open`/`save` accept
+  the Tureen `persist` extension, `dragdrop.enable` without `grant` keeps the
+  mode already set (so `onDragDropEvent` does not reset a persistent grant),
+  and the drag-region bridge honors `data-tauri-drag-region="false"` and
+  cancels the default mousedown action like Tauri's drag.js.
+  `tureen migrate --from tauri` copies `trafficLightPosition`
+  ([API design](specs/core/API_DESIGN.md#window-chrome-and-state-p5a),
+  [configuration](docs/guides/configuration.md)). macOS is **VERIFIED** by
+  the native and unit tests; GTK and Windows are **UNVERIFIED** (not built or
+  run on those platforms in this change).
 
 ### Changed
 

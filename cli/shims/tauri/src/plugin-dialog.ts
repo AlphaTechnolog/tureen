@@ -1,6 +1,6 @@
 // @module @tauri-apps/plugin-dialog
-// @map open mapped dialog:open Same result shape; each chosen path becomes a session grant for fs.
-// @map save mapped dialog:save Same result shape; the path becomes a session grant for fs.
+// @map open mapped dialog:open Same result shape; each chosen path becomes a session grant for fs. Tureen extension: persist keeps the grant across restarts.
+// @map save mapped dialog:save Same result shape, with fs:read and fs:write grants. Tureen extension: persist keeps the grant across restarts.
 // @map message partial dialog:message Custom button labels are ignored.
 // @map ask partial dialog:message dialog.confirm; custom button labels are ignored.
 // @map confirm partial dialog:message dialog.confirm; custom button labels are ignored.
@@ -23,12 +23,16 @@ export interface OpenDialogOptions {
   directory?: boolean;
   recursive?: boolean;
   canCreateDirectories?: boolean;
+  /** Tureen extension: keep the fs:read grant across restarts. Tauri ignores it. */
+  persist?: boolean;
 }
 export interface SaveDialogOptions {
   title?: string;
   filters?: DialogFilter[];
   defaultPath?: string;
   canCreateDirectories?: boolean;
+  /** Tureen extension: keep the fs:read and fs:write grants across restarts. Tauri ignores it. */
+  persist?: boolean;
 }
 type Kind = "info" | "warning" | "error";
 export interface MessageDialogOptions {
@@ -52,13 +56,19 @@ export async function open<T extends OpenDialogOptions>(options: T = {} as T): P
     multiple: options.multiple,
     defaultPath: options.defaultPath,
     filters: options.filters,
+    persist: options.persist,
   });
   if (!paths.length) return null as OpenResult<T>;
   return (options.multiple ? paths : paths[0]) as OpenResult<T>;
 }
 
 export async function save(options: SaveDialogOptions = {}): Promise<string | null> {
-  const path = await dialog.save({ title: options.title, defaultPath: options.defaultPath, filters: options.filters });
+  const path = await dialog.save({
+    title: options.title,
+    defaultPath: options.defaultPath,
+    filters: options.filters,
+    persist: options.persist,
+  });
   return path || null;
 }
 

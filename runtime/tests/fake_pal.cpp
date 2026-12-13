@@ -32,6 +32,8 @@ struct tureen_window {
   bool fullscreen = false, decorations = true;
   int title_bar_style = 0, theme = 0;
   std::string background_color;
+  bool has_traffic_light_position = false;
+  int traffic_light_x = 0, traffic_light_y = 0;
   int drag_calls = 0;
 };
 struct tureen_reply {
@@ -266,6 +268,9 @@ Chrome chrome(tureen_window *w) {
   c.title_bar_style = w->title_bar_style;
   c.theme = w->theme;
   c.background_color = w->background_color;
+  c.has_traffic_light_position = w->has_traffic_light_position;
+  c.traffic_light_x = w->traffic_light_x;
+  c.traffic_light_y = w->traffic_light_y;
   return c;
 }
 
@@ -355,6 +360,9 @@ tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_windo
   w->title_bar_style = d->title_bar_style;
   w->theme = d->theme;
   w->background_color = d->background_color ? d->background_color : "";
+  w->has_traffic_light_position = d->has_traffic_light_position != 0;
+  w->traffic_light_x = d->traffic_light_x;
+  w->traffic_light_y = d->traffic_light_y;
   if (d->has_position) {
     w->x = d->x;
     w->y = d->y;

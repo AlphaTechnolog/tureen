@@ -27,6 +27,7 @@ json::Value window_json(const WindowInfo &i) {
   o.set("width", json::Value::number(i.width));
   o.set("height", json::Value::number(i.height));
   o.set("visible", json::Value::boolean(i.visible));
+  o.set("fullscreen", json::Value::boolean(i.fullscreen));
   return o;
 }
 
@@ -161,6 +162,11 @@ void register_core_modules(Runtime &rt, const AppInfo &app, const AppDirs &dirs)
     }
     if ((v = r.args.get("state"))) o.state = v->as_bool();
     if ((v = r.args.get("preventOverflow"))) o.prevent_overflow = v->as_bool();
+    if ((v = r.args.get("trafficLightPosition"))) {
+      o.has_traffic_light_position = true;
+      o.traffic_light_x = static_cast<int>(v->get("x")->as_int().value_or(0));
+      o.traffic_light_y = static_cast<int>(v->get("y")->as_int().value_or(0));
+    }
     tureen_status created = TUREEN_OK;
     if (!rt.open_window(o, &created)) {
       if (created == TUREEN_UNSUPPORTED) {

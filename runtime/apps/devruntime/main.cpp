@@ -413,6 +413,9 @@ class DevHost {
       o.theme = s.theme;
       o.state = s.state;
       o.prevent_overflow = s.prevent_overflow;
+      o.has_traffic_light_position = s.has_traffic_light_position;
+      o.traffic_light_x = s.traffic_light_x;
+      o.traffic_light_y = s.traffic_light_y;
       o.from_manifest = true;
       if (!rt.open_window(o)) return false;
     }

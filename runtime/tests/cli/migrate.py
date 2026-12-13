@@ -33,6 +33,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert first["backgroundColor"] == "#1e1e1e", first
     assert first["titleBarStyle"] == "overlay" and first["hiddenTitle"] is True, first
     assert first["theme"] == "dark", first
+    assert first["trafficLightPosition"] == {"x": 16, "y": 28}, first
+    assert not any(r["item"] == "window.trafficLightPosition" for r in preview["findings"]), preview["findings"]
     assert manifest["frontend"]["dist"] == "dist"
     scope = manifest["capabilities"][0]["scopes"]
     assert scope == {"window": {"allow": ["editor"]}, "shell": {"allow": ["https://example.org/docs"]}}
@@ -69,6 +71,11 @@ with tempfile.TemporaryDirectory() as tmp:
     assert (shim / "core.ts").is_file() and (shim / "sdk/index.ts").is_file() and (shim / "vite.mjs").is_file()
     assert '"editor"' in (shim / "config.ts").read_text()
     assert '"@tureen/api"' not in (shim / "plugin-fs.ts").read_text()
+    # The generated Tauri shim reads native fullscreen from window.getInfo and
+    # passes the Tureen persist extension through dialog.open/save.
+    assert "(await win.getInfo({ label: this.label })).fullscreen" in (shim / "window.ts").read_text()
+    dialog_shim = (shim / "plugin-dialog.ts").read_text()
+    assert dialog_shim.count("persist: options.persist") == 2, dialog_shim
     for row in preview["findings"]:
         if row["status"] != "mapped" and row["file"] != "":
             assert row.get("docs", "").startswith("https://"), row
@@ -79,7 +86,8 @@ with tempfile.TemporaryDirectory() as tmp:
     data["app"]["windows"] = [
         {"label": "main window", "title": "", "width": 50, "height": 650.5,
          "minWidth": -1, "minHeight": "tall", "center": "yes", "backgroundColor": "red",
-         "titleBarStyle": "diagonal", "hiddenTitle": 1, "theme": "sepia", "preventOverflow": "no"},
+         "titleBarStyle": "diagonal", "hiddenTitle": 1, "theme": "sepia", "preventOverflow": "no",
+         "trafficLightPosition": {"x": -1, "y": 28}},
         {"label": "transparent", "titleBarStyle": "transparent"},
     ]
     conf.write_text(json.dumps(data))
@@ -89,7 +97,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for item in ["window.title", "window.width", "window.height", "window.label: main window",
                  "window.minWidth", "window.minHeight", "window.center", "window.backgroundColor",
                  "window.titleBarStyle", "window.hiddenTitle", "window.theme", "window.preventOverflow",
-                 "window.titleBarStyle: transparent"]:
+                 "window.trafficLightPosition", "window.titleBarStyle: transparent"]:
         assert item in odd_result["markdown"], item
     # A Vite + SvelteKit project: aliases instead of rewritten imports,
     # client-side routes, inline scripts and --check.

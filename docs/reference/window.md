@@ -9,7 +9,7 @@ Tier: **core**. Import: `import { window } from "@tureen/api"`.
 
 | Permission | Grants |
 |---|---|
-| `window:read` | List windows and read their title, size and visibility. |
+| `window:read` | List windows and read their title, size, visibility and native fullscreen state. |
 | `window:create` | Open new windows on pages of the app. |
 | `window:close` | Close windows. |
 | `window:modify` | Move windows with the mouse, and change their title, size, focus or visibility. |
@@ -35,12 +35,14 @@ Result:
   width: number;
   height: number;
   visible: boolean;
+  /** True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false. */
+  fullscreen: boolean;
 }[]
 ```
 
 ### `window.getInfo`
 
-Return the label, title, size and visibility of a window.
+Return the label, title, size, visibility and native fullscreen state of a window.
 
 - Permission: `window:read`
 - Scope: `window` (value) on parameter `label`, optional
@@ -61,6 +63,8 @@ Result:
   height: number;
   /** False after window.hide or when the window was opened hidden, until it is shown. */
   visible: boolean;
+  /** True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false. */
+  fullscreen: boolean;
 }
 ```
 
@@ -90,6 +94,7 @@ Open a new window on a page of the app.
 | `theme` | `"system" \| "light" \| "dark"` | no | Window appearance. Default system. GTK approximates dark with the global application preference; Windows returns E_UNSUPPORTED for light and dark. |
 | `state` | `boolean` | no | Persist x, y, width, height and maximized under the label in $APPDATA/window-state.json and restore them at start. Default false. |
 | `preventOverflow` | `boolean` | no | Keep the window inside the visible screen. Default true. |
+| `trafficLightPosition` | `object` | no | macOS: inset the three traffic lights for a custom title bar. x and y are logical pixels; y raises the title-bar container to close.height + y. Ignored on other platforms. |
 
 Result:
 

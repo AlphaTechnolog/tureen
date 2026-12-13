@@ -131,6 +131,30 @@ bool get_color(const json::Value &v, const std::string &where, std::string &out,
   return true;
 }
 
+// macOS traffic lights: an object with exactly the integer keys x and y.
+bool get_traffic_light_position(const json::Value &v, const std::string &where, int &x, int &y, std::string &error) {
+  if (!v.is_object()) {
+    error = where + ": expected an object with integer x and y";
+    return false;
+  }
+  for (const auto &f : v.fields())
+    if (f.first != "x" && f.first != "y") {
+      error = where + "." + f.first + ": unknown key";
+      return false;
+    }
+  const json::Value *xv = v.get("x");
+  const json::Value *yv = v.get("y");
+  if (!xv) {
+    error = where + ".x: required";
+    return false;
+  }
+  if (!yv) {
+    error = where + ".y: required";
+    return false;
+  }
+  return get_int(*xv, where + ".x", 0, 1024, x, error) && get_int(*yv, where + ".y", 0, 1024, y, error);
+}
+
 // LSMinimumSystemVersion: one or more dot-separated numbers ("13", "13.0").
 bool valid_system_version(std::string_view v) {
   if (v.empty() || v.size() > 16 || v[0] < '0' || v[0] > '9') return false;
@@ -301,6 +325,10 @@ std::optional<Manifest> parse_manifest(std::string_view text, std::string &error
             if (!get_bool(f.second, w, s.state, error)) return std::nullopt;
           } else if (f.first == "preventOverflow") {
             if (!get_bool(f.second, w, s.prevent_overflow, error)) return std::nullopt;
+          } else if (f.first == "trafficLightPosition") {
+            if (!get_traffic_light_position(f.second, w, s.traffic_light_x, s.traffic_light_y, error))
+              return std::nullopt;
+            s.has_traffic_light_position = true;
           } else {
             error = w + ": unknown key";
             return std::nullopt;

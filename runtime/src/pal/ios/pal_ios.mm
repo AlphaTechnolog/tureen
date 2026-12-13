@@ -231,7 +231,8 @@ tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_windo
   if (!g_inited || !d || !out || !d->url || g_scheme.empty()) return TUREEN_INVALID_ARGUMENT;
   // Desktop window chrome has no meaning for one full-screen scene.
   if (d->title_bar_style != TUREEN_TITLE_BAR_VISIBLE || d->hidden_title || d->theme != TUREEN_THEME_SYSTEM ||
-      d->min_width > 0 || d->min_height > 0 || (d->background_color && *d->background_color))
+      d->min_width > 0 || d->min_height > 0 || (d->background_color && *d->background_color) ||
+      d->has_traffic_light_position)
     return TUREEN_UNSUPPORTED;
   if (!g_windows.empty() || !tureen_ios_scene()) return TUREEN_UNSUPPORTED;
   NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:d->url]];

@@ -1114,6 +1114,22 @@ TEST(drop_grants) {
   CHECK(contains(f.call("fs.readTextFile", R"({"path":)" + quote(dropped) + "}"), R"("value":"dropped")"));
   fake::drain_once(1);
   CHECK(f.events_contain(quote(native(dropped))));
+  // Omitting grant keeps the mode already set: a bare enable (what the Tauri
+  // shim does on every subscription) does not reset the session grant.
+  CHECK(f.ok(f.call("dragdrop.enable")));
+  std::string again = f.outside + "/again.txt";
+  write_file(again, "again");
+  fake::drop(f.w, {again});
+  CHECK(contains(f.call("fs.readTextFile", R"({"path":)" + quote(again) + "}"), R"("value":"again")"));
+  // The same holds for persistent grants: set it, enable with no grant, and
+  // the next outside drop is still stored across restarts.
+  CHECK(f.ok(f.call("dragdrop.enable", R"({"grant":"persistent"})")));
+  CHECK(f.ok(f.call("dragdrop.enable")));
+  std::string kept = f.outside + "/kept.txt";
+  write_file(kept, "kept");
+  fake::drop(f.w, {kept});
+  CHECK(contains(f.call("dialog.listGrants"), "kept.txt"));
+  CHECK(contains(read_text(f.ctx.dirs.app_data + "/.tureen/grants.json"), "kept.txt"));
   std::string grants = f.call("dialog.listGrants");
   CHECK(contains(grants, R"("persisted":false)"));
   auto id = grant_id_for(grants, native(dropped), false);
@@ -2292,14 +2308,21 @@ TEST(window_visibility_and_dev_origin) {
     tureen_window *prefs = fake::window(2);
     CHECK_EQ(fake::url(prefs), std::string("http://127.0.0.1:5173/prefs.html"));
     CHECK(!fake::visible(prefs));
-    CHECK(contains(call("window.list", "{}"), R"("label":"prefs","title":"Tureen","width":800,"height":600,"visible":false)"));
+    CHECK(contains(call("window.list", "{}"), R"("label":"prefs","title":"Tureen","width":800,"height":600,"visible":false,"fullscreen":false)"));
+    // P5c: window.getInfo and window.list report the native fullscreen state.
+    fake::set_fullscreen(prefs, true);
+    CHECK(contains(call("window.getInfo", R"({"label":"prefs"})"), R"("fullscreen":true)"));
+    CHECK(contains(call("window.list", "{}"), R"("label":"prefs","title":"Tureen","width":800,"height":600,"visible":false,"fullscreen":true)"));
+    fake::set_fullscreen(prefs, false);
+    CHECK(contains(call("window.getInfo", R"({"label":"prefs"})"), R"("fullscreen":false)"));
     // Only paths: an authority after the origin is rejected by the schema.
     CHECK(contains(call("window.create", R"({"label":"prefs","url":"@evil.example/"})"), "E_INVALID_ARGUMENT"));
     CHECK(contains(call("window.create", R"({"label":"prefs","url":"//evil.example/"})"), "E_INVALID_ARGUMENT"));
     // P5a: window chrome and state fields reach the PAL description.
     CHECK(contains(call("window.create", R"({"label":"chrome","width":640,"height":480,"minWidth":500,
           "minHeight":300,"center":false,"backgroundColor":"#112233","titleBarStyle":"overlay",
-          "hiddenTitle":true,"theme":"dark","state":true,"preventOverflow":false})"), R"("ok":true)"));
+          "hiddenTitle":true,"theme":"dark","state":true,"preventOverflow":false,
+          "trafficLightPosition":{"x":16,"y":28}})"), R"("ok":true)"));
     tureen_window *chrome = fake::window(3);
     if (chrome) {
       fake::Chrome c = fake::chrome(chrome);
@@ -2311,6 +2334,9 @@ TEST(window_visibility_and_dev_origin) {
       CHECK(c.hidden_title);
       CHECK_EQ(c.theme, static_cast<int>(WindowTheme::Dark));
       CHECK(!c.prevent_overflow);
+      CHECK(c.has_traffic_light_position);
+      CHECK_EQ(c.traffic_light_x, 16);
+      CHECK_EQ(c.traffic_light_y, 28);
       CHECK_EQ(fake::geometry(chrome).width, 640);
       CHECK_EQ(fake::geometry(chrome).height, 480);
     }
@@ -2326,6 +2352,7 @@ TEST(window_visibility_and_dev_origin) {
       CHECK_EQ(c.title_bar_style, static_cast<int>(TitleBarStyle::Visible));
       CHECK(!c.hidden_title);
       CHECK_EQ(c.theme, static_cast<int>(WindowTheme::System));
+      CHECK(!c.has_traffic_light_position);
     }
     // Every new field is validated by the schema.
     CHECK(contains(call("window.create", R"({"label":"prefs","titleBarStyle":"transparent"})"), "E_INVALID_ARGUMENT"));
@@ -2339,6 +2366,10 @@ TEST(window_visibility_and_dev_origin) {
     CHECK(contains(call("window.create", R"({"label":"prefs","preventOverflow":0})"), "E_INVALID_ARGUMENT"));
     CHECK(contains(call("window.create", R"({"label":"prefs","center":"yes"})"), "E_INVALID_ARGUMENT"));
     CHECK(contains(call("window.create", R"({"label":"prefs","shadow":true})"), "E_INVALID_ARGUMENT"));
+    CHECK(contains(call("window.create", R"({"label":"prefs","trafficLightPosition":16})"), "E_INVALID_ARGUMENT"));
+    CHECK(contains(call("window.create", R"({"label":"prefs","trafficLightPosition":{"x":16}})"), "E_INVALID_ARGUMENT"));
+    CHECK(contains(call("window.create", R"({"label":"prefs","trafficLightPosition":{"x":-1,"y":0}})"), "E_INVALID_ARGUMENT"));
+    CHECK(contains(call("window.create", R"({"label":"prefs","trafficLightPosition":{"x":0,"y":2000}})"), "E_INVALID_ARGUMENT"));
   }
   fake::reset();
   {

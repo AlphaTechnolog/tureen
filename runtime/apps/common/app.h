@@ -130,6 +130,9 @@ inline void apply_window_spec(const tureen::WindowSpec &w, tureen::WindowOptions
   o.theme = w.theme;
   o.state = w.state;
   o.prevent_overflow = w.prevent_overflow;
+  o.has_traffic_light_position = w.has_traffic_light_position;
+  o.traffic_light_x = w.traffic_light_x;
+  o.traffic_light_y = w.traffic_light_y;
   o.from_manifest = true;
 }
 
