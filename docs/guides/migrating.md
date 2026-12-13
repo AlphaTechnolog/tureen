@@ -71,14 +71,125 @@ also carry a suggested issue title. Line `0` means the file as a whole.
 | `app.windows[]` `label`, `title`, `width`, `height` | Same keys |
 | `app.windows[].url` | `/` for `index.html` or no URL; `/<route>/` for routes ([window routes](#window-routes)) |
 | `app.windows[].visible: false` | `visible: false`, except on the first window ([hidden windows](#hidden-windows)) |
-| Other window options | `not-implemented` rows: Tureen windows have no such option |
+| `app.windows[]` `minWidth`, `minHeight`, `center`, `backgroundColor`, `titleBarStyle`, `hiddenTitle`, `theme`, `preventOverflow` | Same keys; Tauri's capitalized values are lowercased before mapping: `Overlay` becomes `overlay`, `Hidden` becomes `hidden`, `Visible` becomes `visible`, `Dark` becomes `dark`, `Light` becomes `light`; `Transparent` becomes `hidden` ([window chrome](#window-chrome)) |
+| Other window options | `not-implemented` rows: no equivalent option |
 | `app.security.csp` string | `security.csp` ([inline scripts](#inline-scripts-and-csp)) |
 | `app.security.csp` null | Tureen default CSP |
+| `app.security.assetProtocol` | Built in: `assetUrl` and `convertFileSrc` serve local files with `fs:read` ([local files](#local-files-and-convertfilesrc)); the Tauri scope object is not copied |
 | `plugins.deep-link.desktop.schemes` | `modules.deeplink.schemes` |
 | `plugins.updater` | Manual: `modules.updater.endpoint` and `pubkeys` |
 | `app.withGlobalTauri` | Manual: import from `@tauri-apps/*` instead of `window.__TAURI__` |
 | `capabilities/*.json` and inline capabilities | `capabilities[]` ([capabilities](#capabilities)) |
-| `tauri.<platform>.conf.json`, `bundle` | Manual review; overlays are not merged |
+| `tauri.<platform>.conf.json` | Manual review; overlays are not merged, except `tauri.sidecar.conf.json` whose bundle fields are merged ([bundled binaries](#bundled-binaries-and-resources)) |
+| `bundle.externalBin` | `bundle.externalBin`, project-relative; `<name>-<target-triple>` variants are resolved when the declared path is absent ([bundled binaries](#bundled-binaries-and-resources)) |
+| `bundle.resources` | `bundle.resources`; files and directories keep their relative paths; globs and target remaps are `manual` |
+| `bundle.icon` | `bundle.icon`: the first `.icns` entry; other formats are listed |
+| `bundle.copyright` | Same key |
+| `bundle.macOS.minimumSystemVersion`, `bundle.macOS.category` | `bundle.macos.minimumSystemVersion` and `bundle.macos.category` |
+| `bundle.targets`, `bundle.macOS.dmg` | Manual: `tureen build --format app` or `dmg`; layout and installer settings are not copied |
+
+### Bundled binaries and resources
+
+Tauri resolves `bundle.externalBin` and `bundle.resources` against
+`tauri.conf.json` (`src-tauri/` in a v2 project); Tureen resolves them against
+the project root, so `--write` rebases every path. Tauri appends
+`<target-triple>` to an external binary (`binaries/ffmpeg` becomes
+`binaries/ffmpeg-aarch64-apple-darwin`). When the declared path does not
+exist, `--write` copies every matching `<path>-<triple>` file instead and
+reports a `partial` row. Tureen stages each file with its basename
+(`Contents/MacOS/ffmpeg-aarch64-apple-darwin` on macOS), so remove the
+variants that the app does not ship and list the staged basenames in the
+process `program` candidates. A declared path that exists is copied as is.
+
+When `src-tauri/tauri.sidecar.conf.json` exists, `--write` reads it and
+merges its `bundle` object into the config that drives `tauri_bundle`:
+`externalBin` and `resources` concatenate without duplicates, a bundle key
+that `tauri.conf.json` does not set is copied, and a conflicting value keeps
+the `tauri.conf.json` value with a `partial` row. Other top-level keys of the
+sidecar file (for example `app` or `build` overrides) are not applied; the
+report names them as not merged. Tureen treats the sidecar file as a bundle
+overlay; if the Tauri build passes it with `--config`, migration folds its
+bundle fields into `tureen.json`.
+
+Every basename in the merged `bundle.externalBin`, after removing a
+`-<target-triple>` suffix, and every literal `resolve_tool("ENV", "name")`
+in `src-tauri/src/binaries.rs` also becomes a `modules.process.commands`
+entry. The command sets `allowOverride: true` and `args: []` and lists the
+staged `$EXEDIR/<basename>` files first, then `$EXEDIR/<name>`,
+`$EXEDIR/binaries/<name>`, `$RESOURCE/<name>`, `$RESOURCE/binaries/<name>`,
+`/opt/homebrew/bin/<name>`, `/usr/local/bin/<name>`, `/usr/bin/<name>` and
+the bare `<name>` PATH fallback. The report row is `partial`: Tureen stages
+externalBin by basename, so use the exact candidates or stage the selected
+target variant as the base name; review the arguments, environment and
+working directory, and whether the app exposes a binary override. If an
+`externalBin` file is missing, the row is `manual` and no command is
+invented.
+
+`bundle.resources` accepts files and directories and keeps the
+project-relative path under `Contents/Resources` on macOS (the app root
+elsewhere). Tauri globs and resource target remaps are `manual`: list each
+file and keep its source path. The macOS metadata maps one to one; the first
+`.icns` of `bundle.icon` becomes `bundle.icon` and other icon formats are
+listed. `bundle.macOS.dmg`, signing settings and `bundle.targets` are
+`manual`: use `tureen build --format app` or `dmg` and the signing flags.
+`tureen build` refuses a missing path or a symbolic link that leaves the
+project, and `tureen doctor` lists missing paths.
+
+### Sidecars and custom URI schemes
+
+`Command::new_sidecar("name")` becomes an entry in `bundle.externalBin` plus a
+skeleton command in `modules.process.commands`:
+
+```json
+"process": { "commands": { "video-tools": {
+  "program": ["$EXEDIR/video-tools-aarch64-apple-darwin", "$EXEDIR/video-tools-x86_64-apple-darwin", "video-tools"],
+  "args": []
+} } }
+```
+
+The report row is `partial`: add the arguments the sidecar needs (as literals,
+groups or typed values), add its environment and working directory, then call
+`process.run` or `process.spawn` with the command name. The candidates try the
+staged basenames first and the bare name in `PATH` last, so `tureen dev` can
+use an installed tool. A dynamic sidecar name is `manual`: list the file in
+`bundle.externalBin` and declare the command by hand. The Tauri
+`Command.sidecar("name")` call in the page still rejects with `E_UNSUPPORTED`;
+replace it with `Command.create("video-tools", args)` so that it calls the
+declared command.
+
+A tool bundled through `tauri.sidecar.conf.json` and resolved by hand in
+`src-tauri/src/binaries.rs` gets the same skeleton even without
+`Command::new_sidecar`. For example, `binaries/ffmpeg` plus
+`resolve_tool("TUREEN_FFMPEG", "ffmpeg")` declares `ffmpeg` with
+`"allowOverride": true`, `"args": []` and the staged `$EXEDIR` files first,
+then the fixed candidates and the PATH fallback
+([bundled binaries](#bundled-binaries-and-resources)).
+
+`register_uri_scheme_protocol` and
+`register_asynchronous_uri_scheme_protocol` map to the
+[local-file asset protocol](#local-files-and-convertfilesrc) when the handler
+reads local files (`std::fs`, `tokio::fs`, `File`): replace the URL with
+`assetUrl(path)` (or `convertFileSrc`). The route serves `GET` and `HEAD` with
+Range and an `fs:read` check. The Tauri scheme name is not registered, so
+review the URL shape, headers and MIME. A handler that returns something else
+is `manual`: keep it in a custom host, or serve its local files with
+`assetUrl`.
+
+`app.emit` keeps the event mapping: the page calls `event.emit` through the
+`@tauri-apps/api/event` shim. An emit from Rust is `manual`: `rt.emit` in a
+custom host, or `event.emit` from the page. Tureen has no app-specific emit
+operation.
+
+### Local files and convertFileSrc
+
+The asset protocol is built in. `assetUrl(path)` (exported by
+`@tureen/api`) and the Tauri `convertFileSrc` shim return
+`tureen://app/__tureen/file?path=...` (or the loopback dev asset origin when
+`tureen dev` provides one). The runtime resolves the path, checks `fs:read`
+for the calling window, and serves `GET` and `HEAD` with Range and the
+correct MIME. `loadFileSrc` is an alias inside a Tureen window and keeps the
+blob fallback elsewhere. `app.security.assetProtocol` is not copied: grant
+`fs:read` scopes instead.
 
 ### Window routes
 
@@ -121,11 +232,120 @@ code, which is not ported, so `--write` keeps it visible and reports a
 `"visible": false` on it in `tureen.json` and grant `window:modify` for its
 label.
 
+### Window chrome
+
+`--write` copies `minWidth`, `minHeight`, `center`, `backgroundColor`,
+`titleBarStyle`, `hiddenTitle`, `theme` and `preventOverflow` to the window
+entry. Tauri's capitalized values are lowercased first: `Overlay`, `Hidden`
+and `Visible` become `overlay`, `hidden` and `visible`; `Dark` and `Light`
+become `dark` and `light`; `Transparent` goes through the transparent mapping
+below. Tauri's deprecated `titleBarStyle: "transparent"` becomes `"hidden"`
+with a `partial` row; `overlay` is copied as is and `hiddenTitle` often
+accompanies it. Tureen centers by default while Tauri does not, so a Tauri
+window without `center` is still reported as a difference; set
+`"center": false` when the app placed its window itself.
+
+The chrome maps fully on macOS. GTK and Windows open the window but return
+`E_UNSUPPORTED` from `window.create` for `hidden`/`overlay` title bars,
+`hiddenTitle` and non-system themes; a manifest window with those fields
+fails to open on those platforms. Set the fields only for a macOS build, or
+deliver a platform-specific `tureen.json`. GTK approximates a requested
+`theme` with the global dark preference; Windows has no per-window theme.
+
+`--write` detects `tauri-plugin-window-state` from the Cargo.toml
+dependency, `plugins.window-state` or a `window-state:` capability, and sets
+`"state": true` on the migrated windows. The plugin row is `mapped`. The
+runtime then stores `x`, `y`, `width`, `height` and `maximized` per label in
+`$APPDATA/window-state.json`, restores it before the first show, clamps
+off-screen positions and saves after a debounced move, on close and on quit.
+`center` applies only when no usable saved geometry exists. The shim's
+`restoreStateCurrent()` and `saveWindowState()` keep using `localStorage`;
+with `state: true` the runtime has already restored the window, so do not
+call both.
+
+### Custom title bars and dragging
+
+Tauri custom title bars usually carry `data-tauri-drag-region`. The Tureen
+page bridge binds `mousedown` on that attribute (primary button) to
+`window.startDragging`; buttons, links, inputs and other interactive controls
+inside the region keep their own behavior. WKWebView reports no support for
+`-webkit-app-region: drag` in the tested build (**VERIFIED** with
+`CSS.supports`), so use the data attribute or call
+`Window.startDragging()` from your own `mousedown` handler instead of relying
+on the CSS property.
+
+`Window.startDragging()` maps to `window.startDragging` (`window:modify`,
+window scope; the target defaults to the calling window). Call it during a
+mouse-down. macOS needs the current mouse event and returns `E_UNSUPPORTED`
+outside one; GTK and Windows return `E_UNSUPPORTED` when no primary button is
+held. The pointer does not have to be on the native title bar. The macOS
+error path and the missing CSS support are **VERIFIED**; a real native drag
+gesture is **UNVERIFIED** because the tests cannot synthesize a trusted
+mouse-down. GTK and Windows are **UNVERIFIED** in this phase
+([window dragging](../../specs/core/API_DESIGN.md#window-dragging-p5b)).
+
+### Close requests
+
+`Window.onCloseRequested(handler)` works: the first listener enables the
+runtime close guard (`window.setCloseGuard`), the event arrives as
+`tauri://close-requested` with `preventDefault()`, and the shim force-closes
+the window unless the handler prevents it. `destroy()` force-closes;
+`close()` asks the guard. Grant `window:close` with a window scope that
+lists the label. Unlisten: call the returned function; the last listener
+disables the guard. Only the current window can register the listener,
+because Tureen events are page-local.
+
+The same gate covers the native close button, Cmd+W and app quit. A quit
+that a guarded window refuses is cancelled; force the close first if the
+app should exit after saving. There is no timeout: a handler that never
+answers keeps the window open, and the OS force-quit still works. The shim
+maps Tauri's `CloseRequestedEvent`; a Rust-side `WindowEvent::CloseRequested`
+handler must move to the page or to a custom host.
+
 In `tureen dev` with a dev server (`frontend.devServer` `vite` or
 `frontend.devUrl`), every window loads its page from the dev server: the
 windows of `tureen.json` and the windows that `window.create` opens. Mobile
 runtimes have one full-screen window: they ignore `visible`, and
 `window.show` and `window.hide` return `E_UNSUPPORTED`.
+
+### Menus, roles and Open Recent
+
+`PredefinedMenuItem` emits a native `role` instead of a page-side action:
+`About`, `Services`, `Hide`, `HideOthers`, `ShowAll`, `Quit`,
+`CloseWindow`, `Minimize`, `Maximize` (the macOS zoom), `Fullscreen`,
+`Undo`, `Redo`, `Cut`, `Copy`, `Paste`, `SelectAll` and `Separator`. On
+macOS the roles use the AppKit selectors and key equivalents, so Copy and
+Paste work in the focused text field; the old `document.execCommand` shim is
+gone. Quit and Close still go through the close guard and quit gate.
+`Menu.setAsAppMenu()` sends one top-level `app` role menu. The runtime merges
+the menu's custom items (Settings, About, ...) with the standard About,
+Services, hide/show, Close and Quit items and never adds a second
+application menu.
+
+After `Menu.setAsWindowMenu()` or `setAsAppMenu()`, item changes are live:
+`MenuItem.setText/setEnabled/setAccelerator` and
+`CheckMenuItem.setChecked` call `menu.setItem`, while a submenu label or
+enabled change re-sets the menu; `append`, `prepend`, `insert`,
+`remove` and `removeAt` on a submenu call `menu.setSubmenuItems`, which is
+how an Open Recent list updates without rebuilding the whole menu bar. A
+role item has no id, so the shim re-sets the menu to change its label or
+enabled state. Calls made before the menu is set, or on an item that the
+runtime no longer knows, warn once and do not fail the app.
+
+Only custom items emit `menu.click`, delivered with their id. The shim
+subscribes once and dispatches the event to the item's `action` callback.
+A Tauri app that handled menu events in Rust through `on_menu_event` or its
+own `menu-action` bridge must port that handler to the page: either pass an
+`action` function when creating the item or subscribe with
+`menu.onClick` from `@tureen/api` and route on the id. Role items never
+reach that handler. Context menus (`popup`) keep the same routing.
+
+macOS maps every role. GTK maps About, Quit, Close, Minimize, Zoom,
+Fullscreen and the editing roles, and shows Services, Hide, HideOthers and
+ShowAll disabled. Windows maps Quit, Close, Minimize and Zoom and shows the
+other roles disabled. Neither platform runs a different command for a role
+it cannot provide, and neither dispatches an application menu (the window
+menu bar is used).
 
 ### Inline scripts and CSP
 
@@ -184,15 +404,15 @@ Highlights:
 
 | Module | Behavior |
 | --- | --- |
-| `core` | `invoke` dispatches to `tureen-shim/commands.ts`; `plugin:*` commands reject; `convertFileSrc` is not implemented, use `loadFileSrc` |
+| `core` | `invoke` dispatches to `tureen-shim/commands.ts`; `plugin:*` commands reject; `convertFileSrc` returns `assetUrl(path)` and `loadFileSrc` is an alias |
 | `event` | `listen`, `once`, `emit`; `/` in names becomes `.` |
-| `window`, `webviewWindow` | Title, size, focus, close, fullscreen, info; other controls warn once and do nothing |
+| `window`, `webviewWindow` | Title, size, focus, close, destroy, onCloseRequested, fullscreen, info, chrome, startDragging and drag-drop phases; other controls warn once and do nothing |
 | `path` | Directories, `join`, `resolve`, `BaseDirectory` |
-| `menu`, `tray` | Classes over `menu.setWindowMenu`, `menu.popup` and `tray.set` |
+| `menu`, `tray` | Classes over `menu.setWindowMenu`, `menu.setItem`, `menu.setSubmenuItems`, `menu.popup` and `tray.set`; predefined items are native roles, and item/submenu mutations update the set menu |
 | `plugin-fs` | Calls with `baseDir`, file handles and `watch` over the fs module |
 | `plugin-store` | `Store`, `LazyStore`, `load`; the store name is the file name without extension |
 | `plugin-http` | `fetch` returns a `Response` over `http.fetch` |
-| `plugin-shell` | `Command` over declared process commands; no sidecars |
+| `plugin-shell` | `Command` over declared process commands; `Command.sidecar` rejects, so use the command name that migration declares |
 
 A call to a `not-implemented` export rejects with `E_UNSUPPORTED` and a
 message that links to [not implemented](#not-implemented); a `partial`
@@ -235,28 +455,40 @@ must use the renamed name. Events emitted or listened to in Rust are
 
 | Tauri plugin | Status | Tureen |
 | --- | --- | --- |
-| clipboard-manager | partial | `clipboard`: text, HTML, PNG; clear is not implemented |
+| clipboard-manager | partial | `clipboard`: text, HTML, PNG on Linux, macOS and Windows; clear is not implemented |
 | deep-link | partial | `deeplink` and `modules.deeplink.schemes`; run-time registration is not implemented |
-| dialog | partial | `dialog`; chosen paths become fs grants for the session |
+| dialog | partial | `dialog`; chosen paths become fs grants for the session (a save pick grants read and write); the Tureen `dialog.open`/`save` operations accept `persist: true` |
 | fs | partial | `fs` with scopes; no streams |
-| http | partial | `http.fetch` with an URL scope; no streaming |
+| http | partial | `http.fetch` with an URL scope; no streaming; Linux, macOS and Windows |
 | log | mapped | `log.write` |
-| notification | partial | `notification.show`; actions and channels are not implemented |
-| opener | partial | `shell.open` for URLs; paths and reveal are not implemented |
-| os | partial | `os.info`; hostname is not implemented |
+| notification | partial | `notification.show` on Linux, macOS and Windows; actions and channels are not implemented |
+| opener | partial | `shell.open` for URLs and existing files/folders in `fs:read`, and `shell.reveal`; `openWith` is ignored because Tureen never launches a program |
+| os | partial | `os.info`, `os.supports` and `os.accentColor`; hostname is not implemented |
+| persisted-scope | partial | `dialog.open`/`save` with `persist: true` and `dragdrop.enable` with `grant: "persistent"` keep grants; list and revoke them with `dialog.listGrants` and `dialog.revokeGrant`. Automatic persistence of every fs scope change is not reproduced |
 | process | partial | `app.exit`; relaunch is not implemented |
-| shell | partial | `process.run`/`spawn` with declared commands; no sidecars |
-| single-instance | partial | `modules.deeplink.singleInstance` forwards deep links (Linux) |
+| shell | partial | `process.run`/`spawn` with declared commands on Linux and macOS; `bundle.externalBin` plus `modules.process.commands` cover sidecars; `shell.open` for URLs |
+| single-instance | partial | `modules.deeplink.singleInstance` forwards deep links on Linux; macOS and Windows are not implemented |
 | store | mapped | `store` |
-| updater | partial | `updater` with signed manifests (Linux) |
+| updater | partial | `updater` with signed manifests on Linux and macOS, and on Windows with a runtime that links OpenSSL |
 | websocket | partial | Browser `WebSocket`; allow the server in `connect-src` |
-| window-state | partial | Size only, in `localStorage` |
+| window-state | mapped | `window`: migration sets `"state": true` when the plugin is detected; `saveWindowState`/`restoreStateCurrent` keep using `localStorage`, so do not call both |
 | global-shortcut | not implemented | The shim sees keys only while the window has focus |
-| autostart, positioner, sql, stronghold, persisted-scope, upload, barcode-scanner, biometric, geolocation, haptics, nfc, cli | not implemented | No module |
+| autostart, positioner, sql, stronghold, upload, barcode-scanner, biometric, geolocation, haptics, nfc, cli | not implemented | No module |
 | localhost | n.a. | Assets are served without a listener |
 
 Tauri delivers file drops to the page without a permission. Tureen needs
 `dragdrop:receive`; without it the shim warns once and no drop arrives.
+`Window.onDragDropEvent` maps `enter`, `over`, `drop` and `leave` with
+`paths` and a physical `position`. Enter, over and leave never grant
+access; only a drop can add a session or persisted `fs:read` grant.
+
+Tauri apps and libraries detect the host through
+`window.__TAURI_INTERNALS__`. Under Tureen the page bridge defines a
+minimal object with the current window/webview labels, `transformCallback`
+and a rejecting `invoke`; `window.__TAURI__` stays undefined. A bundled
+`@tauri-apps/api` that calls the internals directly fails with
+`E_UNSUPPORTED` instead of a `TypeError`; app commands still go through
+the Tureen shim.
 
 ## Capabilities
 
@@ -276,8 +508,11 @@ generated: without rules, any event or store name is allowed.
 
 `manage`, `setup`, window events and background tasks are `manual`: keep the
 state in TypeScript, or port them to a custom host. Calls of `std::fs`,
-`reqwest` and `Command::new` map to the fs, http and process modules. Custom
-URI schemes, sidecars, `rusqlite`/`sqlx` and `keyring` are not implemented.
+`reqwest` and `Command::new` map to the fs, http and process modules.
+`Command::new_sidecar` becomes `bundle.externalBin` plus a process command
+([sidecars](#sidecars-and-custom-uri-schemes)), and a local-file URI scheme
+handler maps to the asset protocol. Other custom URI schemes,
+`rusqlite`/`sqlx` and `keyring` are not implemented.
 See [Rust to C++](../../skills/tureen-port-from-tauri/references/rust-to-cpp.md).
 
 ## Not implemented
@@ -382,8 +617,8 @@ the denominators differ. **VERIFIED** on the pinned commits on Linux,
 The previous CLI stopped on HuLa with "source token limit exceeded"; this
 version reports the file as a `manual` row. Most remaining `manual` rows are
 command bodies and Rust code (state, emits, plugin calls inside commands).
-Most `not-implemented` rows are window options, `convertFileSrc`, global
-shortcuts, SQL and autostart.
+Most `not-implemented` rows are window options, global shortcuts, SQL,
+autostart and file associations.
 
 ## End-to-end on real apps
 
@@ -428,7 +663,8 @@ What these runs do not show:
   Vite server (`location.origin`).
 - Floral Notepaper shows a toast for `take_startup_file` after the new
   note; categories, images, settings and the updater are not ported. Its
-  `convertFileSrc` calls are `not-implemented` rows.
+  `convertFileSrc` calls were `not-implemented` rows in that run; the
+  current CLI maps them to `assetUrl`.
 - **UNVERIFIED**: packaged builds (`tureen build`), Windows and macOS, and
   every screen not listed above.
 

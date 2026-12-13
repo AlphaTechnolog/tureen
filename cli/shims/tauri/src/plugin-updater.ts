@@ -1,5 +1,5 @@
 // @module @tauri-apps/plugin-updater
-// @map check partial updater:check Returns an Update or null; signed manifests from modules.updater (Linux only); headers, timeout and target are ignored.
+// @map check partial updater:check Returns an Update or null; signed manifests from modules.updater on Linux and macOS, and on Windows with a runtime that links OpenSSL; headers, timeout and target are ignored.
 // @map Update partial updater:install downloadAndInstall and install call updater.install; progress events are not reported.
 // @map DownloadEvent partial - Type; only Finished is sent.
 import { updater } from "@tureen/api";

@@ -2,17 +2,20 @@
 //  - dialogs:       IFileOpenDialog / IFileSaveDialog, MessageBoxW
 //  - clipboard:     CF_UNICODETEXT, "HTML Format" (CF_HTML) and "PNG"
 //  - shell:         ShellExecuteExW; local file URLs only, never executable types
+//  - appearance:    the current DWM accent value (the value UISettings reports)
 //  - notifications: a Shell_NotifyIconW balloon (Windows 10 and 11 show it as
 //                   a toast); no AppUserModelID or Start menu shortcut needed
 //  - menus:         Win32 menu bar and TrackPopupMenuEx; shortcuts come from
 //                   AcceleratorKeyPressed while the WebView has the focus
 //  - drops:         files dropped on the page reach the host as File objects
-//                   (postMessageWithAdditionalObjects) and their paths
+//                   (postMessageWithAdditionalObjects) and their paths; drag
+//                   phases arrive as messages from the DOM, not IDropTarget
 //  - tray:          Shell_NotifyIconW; the PNG icon via CreateIconFromResourceEx
 //  - http:          WinHTTP on a worker thread, no automatic redirects,
 //                   no cookies, no automatic authentication
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <shlwapi.h>
 #include <shobjidl.h>
 #include <windowsx.h>
@@ -179,9 +182,33 @@ bool parse_accel(const char *a, tureen_win_accel &out, std::string &shown) {
   return true;
 }
 
+// Roles without a direct Win32 action stay visible but unavailable; they must
+// not run a different command.
+bool win_role_supported(const char *role) {
+  return role && (std::strcmp(role, "quit") == 0 || std::strcmp(role, "close") == 0 ||
+                  std::strcmp(role, "minimize") == 0 || std::strcmp(role, "zoom") == 0);
+}
+
+bool win_run_role(tureen_window *w, const std::string &role) {
+  if (!w || !tureen_win_known(w)) return false;
+  if (role == "quit") {
+    tureen_win_request_quit();
+  } else if (role == "close") {
+    PostMessageW(w->hwnd, WM_CLOSE, 0, 0);  // the P4b gate
+  } else if (role == "minimize") {
+    ShowWindow(w->hwnd, SW_MINIMIZE);
+  } else if (role == "zoom") {
+    ShowWindow(w->hwnd, IsZoomed(w->hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+  } else {
+    return false;
+  }
+  return true;
+}
+
 // Fills `menu` from `items`; command ids start at `next`.
-void fill_menu(HMENU menu, const tureen_menu_item *items, size_t count, std::map<UINT, tureen_win_command> &cmds,
-               std::vector<tureen_win_accel> *accels, UINT &next, std::wstring *mnemonics) {
+void fill_menu(HMENU menu, const tureen_menu_item *items, size_t count, tureen_window *w,
+               std::map<UINT, tureen_win_command> &cmds, std::vector<tureen_win_accel> *accels, UINT &next,
+               std::wstring *mnemonics) {
   for (size_t i = 0; i < count; i++) {
     const tureen_menu_item &m = items[i];
     if (m.label && std::strcmp(m.label, "-") == 0) {
@@ -192,22 +219,29 @@ void fill_menu(HMENU menu, const tureen_menu_item *items, size_t count, std::map
     wchar_t mn = 0;
     std::wstring text = menu_text(m.label, mnemonics ? &mn : nullptr);
     if (mn && mnemonics) *mnemonics += mn;
-    if (m.count) {
+    if (m.items) {
+      // A non-null items pointer is a submenu even when it is empty. The
+      // `app` role is a plain container on Windows.
       HMENU sub = CreatePopupMenu();
-      fill_menu(sub, m.items, m.count, cmds, accels, next, nullptr);
+      fill_menu(sub, m.items, m.count, w, cmds, accels, next, nullptr);
       AppendMenuW(menu, flags | MF_POPUP, reinterpret_cast<UINT_PTR>(sub), text.c_str());
       continue;
     }
     UINT cmd = 0;
-    if (m.id && *m.id && next < 0xF000) {
-      cmd = next++;
-      cmds[cmd] = tureen_win_command{m.id, m.checked >= 0};
-      tureen_win_accel a;
-      std::string shown;
-      if (accels && m.accelerator && parse_accel(m.accelerator, a, shown)) {
-        a.command = cmd;
-        accels->push_back(a);
-        text += L"\t" + widen(shown);
+    const bool role = m.role && *m.role;
+    if (role && !win_role_supported(m.role)) flags |= MF_GRAYED;
+    if ((role && win_role_supported(m.role)) || (!role && m.id && *m.id)) {
+      if (next < 0xF000) {
+        cmd = next++;
+        cmds[cmd] = tureen_win_command{role ? std::string() : std::string(m.id), m.checked >= 0,
+                                       role ? std::string(m.role) : std::string()};
+        tureen_win_accel a;
+        std::string shown;
+        if (!role && accels && m.accelerator && parse_accel(m.accelerator, a, shown)) {
+          a.command = cmd;
+          accels->push_back(a);
+          text += L"\t" + widen(shown);
+        }
       }
     }
     AppendMenuW(menu, flags, cmd, text.c_str());
@@ -675,16 +709,40 @@ const wchar_t kTureenDropMessage[] = L"tureen-drop";
 // Files dropped on the page: the paths travel as File objects. The page can
 // also send File objects the user picked in an <input type=file>; they are
 // files the user chose too, and the core filters every path by fs:read.
+// Drag phases reach the host through the same channel with a position only:
+// the DOM hides file names until the drop.
 const wchar_t kTureenDropScript[] = LR"js((() => {
   "use strict";
   const wv = window.chrome && window.chrome.webview;
   if (!wv || typeof wv.postMessageWithAdditionalObjects !== "function" || window !== window.top) return;
   const post = wv.postMessageWithAdditionalObjects.bind(wv);
+  const send = (text) => {
+    const result = wv.postMessage(text);
+    if (result && typeof result.catch === "function") result.catch(() => {});
+  };
   const files = (e) => e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types, "Files") >= 0;
-  window.addEventListener("dragover", (e) => { if (files(e)) e.preventDefault(); });
+  const phase = (name, e) =>
+    send("tureen-drag:" + name + ":" + Math.round(e.clientX * devicePixelRatio) + ":" +
+         Math.round(e.clientY * devicePixelRatio));
+  let depth = 0;
+  window.addEventListener("dragenter", (e) => {
+    if (!files(e)) return;
+    e.preventDefault();
+    if (depth++ === 0) phase("enter", e);
+  });
+  window.addEventListener("dragover", (e) => {
+    if (!files(e)) return;
+    e.preventDefault();
+    phase("over", e);
+  });
+  window.addEventListener("dragleave", (e) => {
+    if (!files(e) || depth === 0) return;
+    if (--depth === 0) phase("leave", e);
+  });
   window.addEventListener("drop", (e) => {
     if (!files(e)) return;
     e.preventDefault();
+    depth = 0;
     if (e.dataTransfer.files.length) post("tureen-drop", e.dataTransfer.files);
   });
 })();)js";
@@ -717,6 +775,11 @@ void tureen_win_window_destroyed(tureen_window *w) {
 bool tureen_win_menu_command(tureen_window *w, UINT id) {
   auto it = w->commands.find(id);
   if (it == w->commands.end()) return false;
+  if (!it->second.role.empty()) {
+    std::string role = it->second.role;  // the handler may replace the menu
+    win_run_role(w, role);
+    return true;
+  }
   std::string picked = it->second.id;  // the handler may replace the menu
   if (it->second.check && w->menu) {
     UINT state = GetMenuState(w->menu, id, MF_BYCOMMAND);
@@ -773,6 +836,26 @@ void tureen_win_drop(tureen_window *w, ICoreWebView2WebMessageReceivedEventArgs 
   std::vector<const char *> ptrs;
   for (const auto &s : paths) ptrs.push_back(s.c_str());
   if (!ptrs.empty()) g_mcb.on_drop(g_mcb.ctx, w, ptrs.data(), ptrs.size());
+}
+
+// "tureen-drag:<phase>:<x>:<y>" from kTureenDropScript. The DOM reports no
+// file names before the drop, so the phases carry a position only.
+void tureen_win_drag(tureen_window *w, const std::string &message) {
+  if (!w->drop_enabled) return;
+  size_t a = message.find(':'), b = message.find(':', a + 1), c = message.find(':', b + 1);
+  if (a == std::string::npos || b == std::string::npos || c == std::string::npos) return;
+  std::string name = message.substr(a + 1, b - a - 1);
+  char *end = nullptr;
+  long x = std::strtol(message.c_str() + b + 1, &end, 10);
+  if (!end || *end != ':') return;
+  long y = std::strtol(end + 1, &end, 10);
+  if (!end || *end != '\0') return;
+  if (x < -100000 || x > 100000 || y < -100000 || y > 100000) return;
+  auto cb = name == "enter" ? g_mcb.on_drag_enter : name == "over" ? g_mcb.on_drag_over
+            : name == "leave" ? g_mcb.on_drag_leave
+                              : nullptr;
+  if (!cb) return;
+  cb(g_mcb.ctx, w, nullptr, 0, 1, static_cast<int>(x), static_cast<int>(y));
 }
 
 extern "C" {
@@ -1008,6 +1091,50 @@ tureen_status tureen_pal_open_uri(const char *uri) {
   return ShellExecuteExW(&sei) ? TUREEN_OK : TUREEN_ERROR;
 }
 
+tureen_status tureen_pal_open_path(const char *path) {
+  if (!path || !*path) return TUREEN_INVALID_ARGUMENT;
+  std::wstring target = widen(path);
+  if (PathIsUNCW(target.c_str()) || PathIsRelativeW(target.c_str())) return TUREEN_INVALID_ARGUMENT;
+  DWORD attrs = GetFileAttributesW(target.c_str());
+  if (attrs == INVALID_FILE_ATTRIBUTES) return TUREEN_ERROR;
+  // Same rule as a file URL through shell.open: documents and folders only.
+  if (!(attrs & FILE_ATTRIBUTE_DIRECTORY) && executable_type(target.c_str())) return TUREEN_INVALID_ARGUMENT;
+  SHELLEXECUTEINFOW sei{};
+  sei.cbSize = sizeof sei;
+  sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+  sei.lpVerb = L"open";
+  sei.lpFile = target.c_str();
+  sei.nShow = SW_SHOWNORMAL;
+  return ShellExecuteExW(&sei) ? TUREEN_OK : TUREEN_ERROR;
+}
+
+tureen_status tureen_pal_reveal_path(const char *path) {
+  if (!path || !*path) return TUREEN_INVALID_ARGUMENT;
+  std::wstring target = widen(path);
+  if (PathIsUNCW(target.c_str()) || PathIsRelativeW(target.c_str())) return TUREEN_INVALID_ARGUMENT;
+  if (GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES) return TUREEN_ERROR;
+  PIDLIST_ABSOLUTE pidl = nullptr;
+  SFGAOF attrs = 0;
+  if (FAILED(SHParseDisplayName(target.c_str(), nullptr, &pidl, 0, &attrs)) || !pidl) return TUREEN_ERROR;
+  HRESULT hr = SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
+  CoTaskMemFree(pidl);
+  return SUCCEEDED(hr) ? TUREEN_OK : TUREEN_ERROR;
+}
+
+tureen_status tureen_pal_accent_color(char *out, size_t len) {
+  if (!out || len < 8) return TUREEN_INVALID_ARGUMENT;
+  // UISettings reports the same value. This build has no C++/WinRT (the
+  // mingw toolchain), so read the DWM accent value it mirrors: 0xAABBGGRR.
+  DWORD value = 0, size = sizeof value, type = 0;
+  if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", L"AccentColor", RRF_RT_REG_DWORD, &type,
+                   &value, &size) != ERROR_SUCCESS)
+    return TUREEN_UNSUPPORTED;
+  int r = static_cast<int>(value & 0xFF), g = static_cast<int>((value >> 8) & 0xFF),
+      b = static_cast<int>((value >> 16) & 0xFF);
+  std::snprintf(out, len, "#%02X%02X%02X", r, g, b);
+  return TUREEN_OK;
+}
+
 // ---- notifications ----
 
 int tureen_pal_notification_state(void) { return g_aux && shell_tray_present() ? 1 : -1; }
@@ -1054,7 +1181,7 @@ tureen_status tureen_pal_window_set_menu(tureen_window *w, const tureen_menu_ite
   if (count) {
     bar = CreateMenu();
     UINT next = 1;
-    fill_menu(bar, items, count, w->commands, &w->accels, next, &w->mnemonics);
+    fill_menu(bar, items, count, w, w->commands, &w->accels, next, &w->mnemonics);
   }
   w->menu = bar;
   SetMenu(w->hwnd, bar);  // the client area changes: WM_SIZE resizes the WebView
@@ -1083,7 +1210,7 @@ tureen_status tureen_pal_window_popup_menu(tureen_window *w, const tureen_menu_i
   };
   auto *p = new Popup{w, CreatePopupMenu(), {}, done, ctx, {}, false};
   UINT next = 1;
-  fill_menu(p->menu, items, count, p->cmds, nullptr, next, nullptr);
+  fill_menu(p->menu, items, count, w, p->cmds, nullptr, next, nullptr);
   p->pending.attach(w, [p] {
     p->finish(TUREEN_ERROR, "");
     EndMenu();  // ends TrackPopupMenuEx if it runs
@@ -1094,7 +1221,9 @@ tureen_status tureen_pal_window_popup_menu(tureen_window *w, const tureen_menu_i
       GetCursorPos(&pt);
       UINT cmd = track_menu(p->menu, p->w->hwnd, pt.x, pt.y);
       auto it = p->cmds.find(cmd);
+      std::string role = it == p->cmds.end() ? std::string() : it->second.role;
       p->finish(TUREEN_OK, it == p->cmds.end() ? std::string() : it->second.id);
+      if (!role.empty()) win_run_role(p->w, role);  // after finish: close may fail the pending call
     }
     DestroyMenu(p->menu);
     delete p;

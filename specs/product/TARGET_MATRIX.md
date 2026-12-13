@@ -97,8 +97,8 @@ paths and release artifacts.
 
 | Target ↓ / Host → | Linux | macOS | Windows |
 |---|---|---|---|
-| macOS: package | Yes (`.app`, `.tar.gz`; `.dmg` via tooling to confirm) | Yes | Yes (`.app`, `.zip`) |
-| macOS: sign + notarize | Possible with third-party signers (rcodesign, REPORTED) + Apple notary API; to validate | Yes | Same as Linux |
+| macOS: package | Yes (zipped `.app`; `.dmg` needs `hdiutil` on a macOS host) | Yes (zipped `.app`, `.dmg`) | Yes (zipped `.app`; unsigned) |
+| macOS: sign + notarize | No (`--codesign`/`--notarize` need a macOS host; third-party signers are not integrated) | Yes with a Developer ID and a notary keychain profile; the tool contract is VERIFIED, real credentials **UNVERIFIED** | No |
 | macOS: run | No | Yes | No |
 | Windows: package | Yes (`.zip`, NSIS-style `.exe`; `.msi` tooling to confirm) | Yes | Yes |
 | Windows: sign | Yes with osslsigncode-style tools (REPORTED) + cloud HSM | Same | Yes |

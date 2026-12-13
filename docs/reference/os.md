@@ -9,7 +9,7 @@ Tier: **core**. Import: `import { os } from "@tureen/api"`.
 
 | Permission | Grants |
 |---|---|
-| `os:read` | Read the platform, architecture, OS version and locale. |
+| `os:read` | Read the platform, architecture, OS version, locale and accent color. |
 
 Grant them in a capability of `tureen.json`. `os:*` grants every permission of the module.
 
@@ -50,4 +50,21 @@ Result:
 
 ```ts
 boolean
+```
+
+### `os.accentColor`
+
+Return the system accent color as #RRGGBB, or null when the platform reports none. macOS reads the control accent color; Windows reads the current DWM accent value; Linux has no theme-independent source and returns null.
+
+- Permission: `os:read`
+- Platforms: linux, windows, macos
+- Since 0.6.0, experimental
+
+Result:
+
+```ts
+{
+  /** #RRGGBB, or null when the platform reports no accent color. */
+  accent: string | null;
+}
 ```

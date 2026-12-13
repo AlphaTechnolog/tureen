@@ -1,10 +1,12 @@
 // Core modules: app, window, event, path and os.
 #include "core_modules.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
 #include "ops.h"
+#include "tureen/pal_modules.h"
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -109,6 +111,12 @@ void register_core_modules(Runtime &rt, const AppInfo &app, const AppDirs &dirs)
   });
 
   // ---- window ----
+  // Window state (P5a) lives in $APPDATA/window-state.json. It is loaded
+  // before any window opens; the file is page-writable, so entries are
+  // validated and clamped when applied.
+  rt.configure_window_state(dirs.app_data, [](const char *level, const std::string &message) {
+    std::fprintf(stderr, "tureen: window state: %s: %s\n", level, message.c_str());
+  });
   rt.register_op("window.list", {}, [&rt](Request &r) {
     json::Value a = json::Value::array();
     for (const auto &w : rt.windows()) a.push(window_json(w));
@@ -137,7 +145,30 @@ void register_core_modules(Runtime &rt, const AppInfo &app, const AppDirs &dirs)
     if ((v = r.args.get("width"))) o.width = static_cast<int>(v->as_int().value_or(o.width));
     if ((v = r.args.get("height"))) o.height = static_cast<int>(v->as_int().value_or(o.height));
     if ((v = r.args.get("visible"))) o.visible = v->as_bool();
-    if (!rt.open_window(o)) {
+    if ((v = r.args.get("minWidth"))) o.min_width = static_cast<int>(v->as_int().value_or(o.min_width));
+    if ((v = r.args.get("minHeight"))) o.min_height = static_cast<int>(v->as_int().value_or(o.min_height));
+    if ((v = r.args.get("center"))) o.center = v->as_bool();
+    if ((v = r.args.get("backgroundColor"))) o.background_color = v->text();
+    if ((v = r.args.get("titleBarStyle"))) {
+      const std::string &t = v->text();
+      o.title_bar_style =
+          t == "hidden" ? TitleBarStyle::Hidden : t == "overlay" ? TitleBarStyle::Overlay : TitleBarStyle::Visible;
+    }
+    if ((v = r.args.get("hiddenTitle"))) o.hidden_title = v->as_bool();
+    if ((v = r.args.get("theme"))) {
+      const std::string &t = v->text();
+      o.theme = t == "light" ? WindowTheme::Light : t == "dark" ? WindowTheme::Dark : WindowTheme::System;
+    }
+    if ((v = r.args.get("state"))) o.state = v->as_bool();
+    if ((v = r.args.get("preventOverflow"))) o.prevent_overflow = v->as_bool();
+    tureen_status created = TUREEN_OK;
+    if (!rt.open_window(o, &created)) {
+      if (created == TUREEN_UNSUPPORTED) {
+        r.responder.respond(Result::error(
+            code::kUnsupported,
+            "the platform does not support the requested window chrome (titleBarStyle, hiddenTitle or theme)"));
+        return;
+      }
       r.responder.respond(Result::error(code::kInternal, "the window could not be created"));
       return;
     }
@@ -146,8 +177,37 @@ void register_core_modules(Runtime &rt, const AppInfo &app, const AppDirs &dirs)
   rt.register_op("window.close", {}, [&rt](Request &r) {
     auto id = target(rt, r);
     if (!id || !rt.window_info(*id)) return not_found(r);
+    const json::Value *f = r.args.get("force");
+    bool force = f && f->as_bool();
     r.responder.respond(Result::ok());  // reply first: closing the caller cancels its calls
-    rt.close_window(*id);
+    rt.request_close(*id, force);
+  });
+  rt.register_op("window.setCloseGuard", {}, [&rt](Request &r) {
+    auto id = target(rt, r);
+    if (!id || !rt.window_info(*id)) return not_found(r);
+    rt.set_close_guard(*id, r.args.get("enabled")->as_bool());
+    r.responder.respond(Result::ok());
+  });
+  rt.register_op("window.cancelClose", {}, [&rt](Request &r) {
+    auto id = target(rt, r);
+    if (!id || !rt.window_info(*id)) return not_found(r);
+    rt.cancel_close(*id);
+    r.responder.respond(Result::ok());
+  });
+  rt.register_op("window.startDragging", {}, [&rt](Request &r) {
+    auto id = target(rt, r);
+    if (!id || !rt.window_info(*id)) return not_found(r);
+    tureen_status status = rt.start_window_drag(*id);
+    if (status == TUREEN_UNSUPPORTED) {
+      r.responder.respond(Result::error(code::kUnsupported,
+                                        "the platform cannot start a window drag without a current mouse-down event"));
+      return;
+    }
+    if (status != TUREEN_OK) {
+      r.responder.respond(Result::error(code::kInternal, "the window drag could not start"));
+      return;
+    }
+    r.responder.respond(Result::ok());
   });
   rt.register_op("window.setTitle", {}, [&rt](Request &r) {
     auto id = target(rt, r);
@@ -181,8 +241,9 @@ void register_core_modules(Runtime &rt, const AppInfo &app, const AppDirs &dirs)
   // ---- event ----
   rt.register_op("event.emit", {}, [&rt](Request &r) {
     const std::string &name = r.args.get("name")->text();
-    for (const char *native : {"deeplink.open", "dragdrop.drop", "fs.change", "process.output", "process.exit",
-                               "menu.click", "notification.click", "tray.click", "tray.menu"}) {
+    for (const char *native : {"deeplink.open", "dragdrop.enter", "dragdrop.over", "dragdrop.leave", "dragdrop.drop",
+                               "fs.change", "process.output", "process.exit", "menu.click", "notification.click",
+                               "tray.click", "tray.menu", "window.close-requested"}) {
       if (name == native) return r.responder.respond(Result::error(code::kPermissionDenied, "native event"));
     }
     const json::Value *p = r.args.get("payload");
@@ -217,6 +278,7 @@ void register_core_modules(Runtime &rt, const AppInfo &app, const AppDirs &dirs)
   dir_op("path.homeDir", dirs.home);
   dir_op("path.tempDir", dirs.temp);
   dir_op("path.resourceDir", dirs.resource);
+  dir_op("path.executableDir", dirs.executable);
   dir_op("path.documentDir", dirs.document);
   dir_op("path.downloadDir", dirs.download);
 
@@ -233,6 +295,13 @@ void register_core_modules(Runtime &rt, const AppInfo &app, const AppDirs &dirs)
     const ops::OpSpec *s = ops::find(r.args.get("op")->text());
     bool yes = s && (s->platforms & ops::current_platform()) != 0;
     r.responder.respond(Result::ok(json::Value::boolean(yes)));
+  });
+  rt.register_op("os.accentColor", {}, [](Request &r) {
+    char hex[8] = {};
+    tureen_status s = tureen_pal_accent_color(hex, sizeof hex);
+    json::Value o = json::Value::object();
+    o.set("accent", s == TUREEN_OK ? json::Value::string(hex) : json::Value());
+    r.responder.respond(Result::ok(std::move(o)));
   });
 }
 

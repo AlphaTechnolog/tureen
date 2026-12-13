@@ -25,7 +25,8 @@ FORMATS = {
 
 def export(platform, source, dest):
     files = {"linux": ("dist.txt", "supply.txt", "tests-release.txt", "tests-modules.txt"),
-             "windows": ("tests-wine-msvc.txt",)}[platform]
+             "windows": ("tests-wine-msvc.txt",),
+             "macos": ("tests-release.txt", "tests-modules.txt")}[platform]
     dest.mkdir(parents=True, exist_ok=False)
     missing = []
     for name in files:

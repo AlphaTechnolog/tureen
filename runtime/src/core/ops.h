@@ -29,7 +29,10 @@ struct Schema {
   const Schema *items = nullptr;              // arrays
   const Field *fields = nullptr;              // objects: declared properties
   size_t field_count = 0;
+  const Schema *additional = nullptr;         // objects: schema for undeclared properties
+  uint32_t max_properties = 0;                // objects; 0 = no limit
   const char *description = nullptr;
+  bool nullable = false;                      // JSON null is accepted (and reported as | null in TypeScript)
 };
 
 struct Field {

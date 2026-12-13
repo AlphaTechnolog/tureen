@@ -22,12 +22,13 @@ Push a protected `v<version>` tag that matches the version in
 `runtime/CMakeLists.txt`. The [release workflow](../../.github/workflows/release.yml)
 then does the following:
 
-- builds and checks Linux and Windows deliverables;
+- builds and checks Linux, Windows and macOS deliverables;
 - rehearses the signing below with a throwaway key
   (`runtime/ci/test_release_candidate.sh`);
 - attests the verified deliverables;
-- uploads `unsigned-candidate-<sha>`, laid out by `runtime/ci/release_prepare.py`
-  and completed with the Windows CLI by `runtime/ci/release_add_windows.py`;
+- uploads `unsigned-candidate-<sha>`, laid out from the Linux and macOS
+  deliverables by `runtime/ci/release_prepare.py` and completed with the
+  Windows CLI by `runtime/ci/release_add_windows.py`;
 - uploads `packaging-draft-<sha>`: installers and package manifests rendered
   from the unsigned candidate by `packaging/render.py`, marked `DRAFT`.
 
@@ -35,8 +36,9 @@ The candidate contains:
 
 | Path | Content |
 |---|---|
-| `origin/v<version>/` | Runtime blobs and the `minimal` and `full` release manifests for `linux-x64` |
+| `origin/v<version>/` | Runtime blobs and the `minimal` and `full` release manifests for `linux-x64`, plus the `minimal` manifest for `macos-arm64` (or `macos-x64`) when the macOS job ran |
 | `assets/` | Linux CLI, runtimes, reference app archives, SBOMs and notices |
+| `assets/macos-<arch>/` | macOS CLI, runtime, the zipped `.app` and `.dmg`, SBOMs and notices |
 | `assets/windows-x64/` | Windows CLI (`tureen.exe`) from the cross-build and its SBOMs |
 | `SHA256SUMS` | SHA-256 of every file above |
 | `RELEASE_NOTES.md` | Draft notes taken from `CHANGELOG.md` |
@@ -70,16 +72,24 @@ Import the signed origin with the CLI from the same tag:
 TUREEN_HOME=$(mktemp -d) assets/tureen cache import origin
 ```
 
-Both profiles must import. A manifest that does not verify returns
-`E_SIGNATURE`. Edit `RELEASE_NOTES.md` as needed. Publishing the origin and
-the assets is outside this guide and requires a maintainer decision.
+Both Linux profiles and the macOS minimal manifest must import. A manifest
+that does not verify returns `E_SIGNATURE`. Edit `RELEASE_NOTES.md` as
+needed. Publishing the origin and the assets is outside this guide and
+requires a maintainer decision.
 
 The Windows deliverables come from a cross-build and have their own
 artifact (`verified-windows`); only the Windows CLI joins the candidate,
-and none of them is part of the runtime origin.
-No macOS or mobile release artifacts are produced. See
-[release checks](../../specs/security/RELEASE_CHECKS.md) for what the
-workflow verifies and what it does not.
+and none of it is part of the runtime origin.
+
+The macOS job uploads `verified-macos`: the CLI, the runtime, a zipped
+`.app`, a `.dmg`, SBOMs and notices. The candidate job adds a minimal macOS
+runtime manifest to the origin from those files. Artifacts are unsigned
+unless the repository secrets `MACOS_SIGN_IDENTITY` (a Developer ID
+Application identity already present in the runner keychain) and
+`MACOS_NOTARY_PROFILE` (a `notarytool store-credentials` profile) are set.
+Without them, code signing, notarization and Gatekeeper acceptance are
+**UNVERIFIED**. See [release checks](../../specs/security/RELEASE_CHECKS.md)
+for what the workflow verifies and what it does not.
 
 ## 5. Render the installers and package manifests
 

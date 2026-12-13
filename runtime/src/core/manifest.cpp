@@ -113,6 +113,69 @@ bool get_int(const json::Value &v, const std::string &where, int lo, int hi, int
   return true;
 }
 
+bool get_bool(const json::Value &v, const std::string &where, bool &out, std::string &error) {
+  if (!v.is_bool()) {
+    error = where + ": expected true or false";
+    return false;
+  }
+  out = v.as_bool();
+  return true;
+}
+
+bool get_color(const json::Value &v, const std::string &where, std::string &out, std::string &error) {
+  if (!v.is_string() || !ops::check_format("color", v.text())) {
+    error = where + ": expected a color such as #1e1e1e or #1e1e1eff";
+    return false;
+  }
+  out = v.text();
+  return true;
+}
+
+// LSMinimumSystemVersion: one or more dot-separated numbers ("13", "13.0").
+bool valid_system_version(std::string_view v) {
+  if (v.empty() || v.size() > 16 || v[0] < '0' || v[0] > '9') return false;
+  bool after_dot = false;
+  for (char c : v) {
+    if (c == '.') {
+      if (after_dot) return false;  // empty segment
+      after_dot = true;
+    } else if (c >= '0' && c <= '9') {
+      after_dot = false;
+    } else {
+      return false;
+    }
+  }
+  return !after_dot;
+}
+
+// A bundle entry: a project-relative file or directory, never "." (which
+// would copy the whole project, including the build directory).
+bool get_bundle_path(const json::Value &v, const std::string &where, std::string &out, std::string &error) {
+  if (!get_string(v, where, out, error, 512)) return false;
+  if (out == "." || !valid_project_path(out)) {
+    error = where + ": expected a file or directory inside the project";
+    return false;
+  }
+  return true;
+}
+
+bool get_bundle_list(const json::Value &v, const std::string &where, std::vector<std::string> &out, std::string &error) {
+  if (!v.is_array()) {
+    error = where + ": expected an array of paths";
+    return false;
+  }
+  if (v.items().size() > 256) {
+    error = where + ": at most 256 entries";
+    return false;
+  }
+  for (size_t i = 0; i < v.items().size(); i++) {
+    std::string p;
+    if (!get_bundle_path(v.items()[i], where + "[" + std::to_string(i) + "]", p, error)) return false;
+    out.push_back(std::move(p));
+  }
+  return true;
+}
+
 }  // namespace
 
 std::optional<Manifest> parse_manifest(std::string_view text, std::string &error) {
@@ -196,12 +259,48 @@ std::optional<Manifest> parse_manifest(std::string_view text, std::string &error
             if (!get_int(f.second, w, 100, 16384, s.width, error)) return std::nullopt;
           } else if (f.first == "height") {
             if (!get_int(f.second, w, 100, 16384, s.height, error)) return std::nullopt;
+          } else if (f.first == "minWidth") {
+            if (!get_int(f.second, w, 0, 16384, s.min_width, error)) return std::nullopt;
+          } else if (f.first == "minHeight") {
+            if (!get_int(f.second, w, 0, 16384, s.min_height, error)) return std::nullopt;
           } else if (f.first == "visible") {
-            if (!f.second.is_bool()) {
-              error = w + ": expected true or false";
+            if (!get_bool(f.second, w, s.visible, error)) return std::nullopt;
+          } else if (f.first == "center") {
+            if (!get_bool(f.second, w, s.center, error)) return std::nullopt;
+          } else if (f.first == "backgroundColor") {
+            if (!get_color(f.second, w, s.background_color, error)) return std::nullopt;
+          } else if (f.first == "titleBarStyle") {
+            if (!f.second.is_string()) {
+              error = w + ": expected \"visible\", \"hidden\" or \"overlay\"";
               return std::nullopt;
             }
-            s.visible = f.second.as_bool();
+            const std::string &t = f.second.text();
+            if (t == "visible") s.title_bar_style = TitleBarStyle::Visible;
+            else if (t == "hidden") s.title_bar_style = TitleBarStyle::Hidden;
+            else if (t == "overlay") s.title_bar_style = TitleBarStyle::Overlay;
+            else {
+              error = w + ": expected \"visible\", \"hidden\" or \"overlay\"";
+              return std::nullopt;
+            }
+          } else if (f.first == "hiddenTitle") {
+            if (!get_bool(f.second, w, s.hidden_title, error)) return std::nullopt;
+          } else if (f.first == "theme") {
+            if (!f.second.is_string()) {
+              error = w + ": expected \"system\", \"light\" or \"dark\"";
+              return std::nullopt;
+            }
+            const std::string &t = f.second.text();
+            if (t == "system") s.theme = WindowTheme::System;
+            else if (t == "light") s.theme = WindowTheme::Light;
+            else if (t == "dark") s.theme = WindowTheme::Dark;
+            else {
+              error = w + ": expected \"system\", \"light\" or \"dark\"";
+              return std::nullopt;
+            }
+          } else if (f.first == "state") {
+            if (!get_bool(f.second, w, s.state, error)) return std::nullopt;
+          } else if (f.first == "preventOverflow") {
+            if (!get_bool(f.second, w, s.prevent_overflow, error)) return std::nullopt;
           } else {
             error = w + ": unknown key";
             return std::nullopt;
@@ -291,12 +390,66 @@ std::optional<Manifest> parse_manifest(std::string_view text, std::string &error
         return std::nullopt;
       }
       m.modules = v;
-    } else if (k == "bundle" || k == "plugins") {
+    } else if (k == "bundle") {
+      if (!v.is_object()) {
+        error = "bundle: expected an object";
+        return std::nullopt;
+      }
+      for (const auto &f : v.fields()) {
+        std::string w = "bundle." + f.first;
+        if (f.first == "externalBin") {
+          if (!get_bundle_list(f.second, w, m.bundle.external_bin, error)) return std::nullopt;
+        } else if (f.first == "resources") {
+          if (!get_bundle_list(f.second, w, m.bundle.resources, error)) return std::nullopt;
+        } else if (f.first == "icon") {
+          if (!get_bundle_path(f.second, w, m.bundle.icon, error)) return std::nullopt;
+          if (m.bundle.icon.size() < 5 || m.bundle.icon.compare(m.bundle.icon.size() - 5, 5, ".icns") != 0) {
+            error = w + ": expected a .icns file";
+            return std::nullopt;
+          }
+        } else if (f.first == "copyright") {
+          if (!get_string(f.second, w, m.bundle.copyright, error, 512)) return std::nullopt;
+          for (char c : m.bundle.copyright)
+            if (c == '\r' || c == '\n' || c == '\0') {
+              error = w + ": must be a single line";
+              return std::nullopt;
+            }
+        } else if (f.first == "macos") {
+          if (!f.second.is_object()) {
+            error = w + ": expected an object";
+            return std::nullopt;
+          }
+          for (const auto &g : f.second.fields()) {
+            std::string wm = w + "." + g.first;
+            if (g.first == "minimumSystemVersion") {
+              if (!get_string(g.second, wm, m.bundle.macos.minimum_system_version, error, 16)) return std::nullopt;
+              if (!valid_system_version(m.bundle.macos.minimum_system_version)) {
+                error = wm + ": expected a version such as 13.0";
+                return std::nullopt;
+              }
+            } else if (g.first == "category") {
+              if (!get_string(g.second, wm, m.bundle.macos.category, error, 256)) return std::nullopt;
+              for (char c : m.bundle.macos.category)
+                if (static_cast<unsigned char>(c) < 0x20) {
+                  error = wm + ": expected a single line";
+                  return std::nullopt;
+                }
+            } else {
+              error = wm + ": unknown key";
+              return std::nullopt;
+            }
+          }
+        } else {
+          error = w + ": unknown key";
+          return std::nullopt;
+        }
+      }
+    } else if (k == "plugins") {
       if (!v.is_object()) {
         error = k + ": expected an object";
         return std::nullopt;
       }
-      if (k == "plugins") m.has_plugins = !v.fields().empty();
+      m.has_plugins = !v.fields().empty();
     } else {
       error = k + ": unknown key";
       return std::nullopt;

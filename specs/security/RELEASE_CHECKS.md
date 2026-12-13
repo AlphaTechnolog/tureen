@@ -14,18 +14,19 @@ digests. Consumers must verify the attestation against the expected
 repository, tag and workflow identity. Provenance is not a replacement for
 runtime manifest signatures. This workflow does not publish a release.
 
-The Linux job also uploads an unsigned candidate: a runtime origin for the
-`minimal` and `full` profiles, the deliverables, `SHA256SUMS`, draft notes
-and the list of files to sign. Before that, the supply stage signs the same
-layout with a throwaway key, imports it with a CLI that trusts only that
-key, and checks that a manifest altered after signing returns
-`E_SIGNATURE`. Maintainers sign the real candidate offline; see
-[releasing](../../docs/guides/releasing.md). A later job adds the Windows
-CLI to that candidate and renders draft installers and package manifests.
-The renderer refuses a signed `SHA256SUMS` that does not verify, and marks
-output from an unsigned candidate as a draft. The Linux `install` stage
-tests the installers against a candidate signed with the throwaway key;
-see [installing](../../docs/guides/installing.md).
+The Linux and macOS jobs upload verified deliverables. A candidate job lays
+out an unsigned candidate from them: a runtime origin for the Linux
+`minimal` and `full` profiles and the macOS `minimal` profile, the
+deliverables, `SHA256SUMS`, draft notes and the list of files to sign.
+Before that, the supply stage signs the same Linux layout with a throwaway
+key, imports it with a CLI that trusts only that key, and checks that a
+manifest altered after signing returns `E_SIGNATURE`. Maintainers sign the
+real candidate offline; see [releasing](../../docs/guides/releasing.md).
+The candidate job also adds the Windows CLI and renders draft installers
+and package manifests. The renderer refuses a signed `SHA256SUMS` that does
+not verify, and marks output from an unsigned candidate as a draft. The
+Linux `install` stage tests the installers against a candidate signed with
+the throwaway key; see [installing](../../docs/guides/installing.md).
 
 ## Evidence and limits
 
@@ -45,7 +46,13 @@ see [installing](../../docs/guides/installing.md).
 - The Windows cross-build checks release PE images and runs non-WebView
   tests in Wine. WebView inspection and process-tree behavior on native
   Windows need separate evidence. Cross-build results do not establish
-  them. No macOS artifacts are produced by this workflow.
+  them.
+- The macOS job builds and tests with Apple clang, stages a `.app` and a
+  `.dmg` from a throwaway origin, verifies the Mach-O runtime, and writes
+  SBOMs. The artifacts are unsigned unless `MACOS_SIGN_IDENTITY` and
+  `MACOS_NOTARY_PROFILE` are configured; real Developer ID signing,
+  notarization, stapling and Gatekeeper acceptance are **UNVERIFIED**
+  without them, and the workflow does not import a certificate.
 - For each selected image and reference app archive, the SBOM records a
   SHA-256 subject digest. Build-declared dependencies, system package
   versions, binary imports and module profile describe the native runtime.

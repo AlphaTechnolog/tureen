@@ -101,9 +101,9 @@ the text of your project.
 
 ## Doctor
 
-`tureen doctor` checks the project, the frontend toolchain, the dev runtime
-and the system WebView, the display, dev sessions, the global store and
-paired devices, and prints a table:
+`tureen doctor` checks the project, bundle paths, the frontend toolchain, the
+dev runtime and the system WebView, the display, dev sessions, the global
+store and paired devices, and prints a table:
 
 ```text
 tureen doctor (tureen 0.6.0)
@@ -126,6 +126,28 @@ pairing. The exit code is 0 when no check is an error, otherwise the exit
 code of the first error. `tureen doctor --json` returns the same checks
 (`id`, `status`, `message`, `fix`), `healthy`, the CLI version and a
 `summary` with the number of checks per status.
+
+## Build output
+
+`tureen build --json` prints one object. The fields scripts should read are:
+
+| Field | Meaning |
+|---|---|
+| `artifact` | Path of the final file (`tar.gz`, zip, installer, zipped `.app` or `.dmg`) |
+| `format` | The format actually written: `tar.gz`, `zip`, `deb`, `rpm`, `appimage`, `nsis`, `msi`, `app` or `dmg` |
+| `target` | The runtime target, such as `macos-arm64` |
+| `bytes`, `blake3` | Size and BLAKE3 digest of the final artifact |
+| `runtime` | Runtime version, profile, signed manifest hash and fetch details |
+| `assets` | Number and raw size of packed frontend files, and the pack size |
+| `bundle` | Declared `externalBin`, `resources` and `icon`, when the manifest has them |
+| `signed` | True when `--codesign` or `--sign-command` ran successfully |
+| `signing` | Present when a signing step ran: `codesign` identity, `binaries`, `nestedBundles`, `signCommand`, `notarized`, `profile`, `stapled` |
+| `timing` | `frontendMs`, `packageMs` and `totalMs` |
+
+A failed signing or notarization step returns `ok:false` with
+`E_SIGN_FAILED` (or `E_UNSUPPORTED` when the tool or platform is missing) and
+does not write the artifact. A non-macOS host returns `E_UNSUPPORTED` for
+`--format dmg`.
 
 ## Progress
 

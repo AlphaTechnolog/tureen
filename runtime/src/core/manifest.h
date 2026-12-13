@@ -1,10 +1,11 @@
 // tureen.json (specs/core/API_DESIGN.md#configuration): the parts the
 // runtime and `tureen permissions` read. JSONC comments are accepted.
 // Unknown keys in the sections parsed here are errors; sections owned by
-// later phases (bundle, plugins) must be objects and are kept for the tools
-// that own them.
+// later phases (plugins) must be objects and are kept for the tools that
+// own them.
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,10 +22,25 @@ struct AppInfo {
   std::string version = "0.0.0";
 };
 
+// Window chrome (P5a). The values match the strings in tureen.json and
+// runtime/ops/window.json.
+enum class TitleBarStyle : uint8_t { Visible = 0, Hidden = 1, Overlay = 2 };
+enum class WindowTheme : uint8_t { System = 0, Light = 1, Dark = 2 };
+
 struct WindowSpec {
   std::string label, title, url = "/index.html";
   int width = 800, height = 600;
+  int min_width = 0, min_height = 0;  // 0: no minimum beyond the platform
   bool visible = true;  // false: opened hidden at start; window.show shows it
+  // Tureen centers by default; Tauri does not. `center` applies only when a
+  // state file has no usable geometry for the label.
+  bool center = true;
+  std::string background_color;  // "#RRGGBB" or "#RRGGBBAA"; empty: platform default
+  TitleBarStyle title_bar_style = TitleBarStyle::Visible;
+  bool hidden_title = false;
+  WindowTheme theme = WindowTheme::System;
+  bool state = false;           // persist and restore geometry across restarts
+  bool prevent_overflow = true; // keep the window inside the visible screen
 };
 
 // "frontend" (Phase 4): where `tureen dev` gets the pages.
@@ -36,12 +52,30 @@ struct FrontendSpec {
   std::string build_command;        // run by `tureen build` before packing
 };
 
+// macOS keys of the bundle metadata written into Info.plist.
+struct BundleMacos {
+  std::string minimum_system_version = "11.0";  // LSMinimumSystemVersion
+  std::string category;                         // LSApplicationCategoryType
+};
+
+// "bundle": what `tureen build` stages into the app and the metadata it
+// writes (specs/core/API_DESIGN.md#configuration). Every path is relative to
+// the project root.
+struct BundleSpec {
+  std::vector<std::string> external_bin;  // executables, staged next to the app executable
+  std::vector<std::string> resources;     // files or directories
+  std::string icon;                       // .icns on macOS
+  std::string copyright;                  // NSHumanReadableCopyright
+  BundleMacos macos;
+};
+
 struct Manifest {
   AppInfo app;
   FrontendSpec frontend;
   std::vector<WindowSpec> windows;
   std::vector<policy::Capability> capabilities;
   std::optional<std::string> csp;
+  BundleSpec bundle;
   json::Value modules;  // "modules": checked by parse_module_config
   bool has_plugins = false;
 };

@@ -21,29 +21,29 @@ headers are right. Statuses:
 | `autostart` | not implemented | | No autostart module. |
 | `barcode-scanner`, `biometric`, `geolocation`, `haptics`, `nfc` | not implemented | | Mobile plugins; no module. |
 | `cli` | not implemented | | Parse arguments in a custom host. |
-| `clipboard-manager` | partial | `clipboard` | Text, HTML and PNG; `clear` is not implemented; Linux only. |
+| `clipboard-manager` | partial | `clipboard` | Text, HTML and PNG; `clear` is not implemented; Linux, macOS and Windows. |
 | `deep-link` | partial | `deeplink`, `modules.deeplink.schemes` | OS registration at run time is not implemented. |
-| `dialog` | partial | `dialog` | Linux only. Picked paths become session grants for `fs`. |
+| `dialog` | partial | `dialog` | Linux, macOS and Windows. Picked paths become session grants; the Tureen `dialog.open`/`save` operations accept `persist: true`. |
 | `fs` | partial | `fs` | Shim keeps `baseDir`, file handles and `watch`; needs fs scopes; no streams. |
 | `global-shortcut` | not implemented | | The shim sees keys only while the window has focus. |
-| `http` | partial | `http` | Shim returns a `Response`; URL scope required; no streaming; Linux only. |
+| `http` | partial | `http` | Shim returns a `Response`; URL scope required; no streaming; Linux, macOS and Windows. |
 | `localhost` | n.a. | | Assets are served from `tureen://app`. |
 | `log` | mapped | `log` | No configurable targets. |
-| `notification` | partial | `notification` | Linux only. |
-| `opener` | partial | `shell.open` | URLs only; paths and reveal are not implemented. |
-| `os` | partial | `os` | `hostname` is not implemented. |
-| `persisted-scope` | not implemented | | Dialog grants end with the window. |
+| `notification` | partial | `notification` | `notification.show` and `permissionState`; Linux, macOS and Windows. |
+| `opener` | partial | `shell.open` | URLs, existing files and folders, and `shell.reveal`; `openWith` is ignored. |
+| `os` | partial | `os` | `os.info`, `os.supports` and `os.accentColor`; `hostname` is not implemented. |
+| `persisted-scope` | partial | dialog grants | The Tureen `dialog.open`/`save` accept `persist: true` and `dragdrop.enable` accepts `grant: "persistent"`; automatic persistence of every fs scope change is not reproduced. |
 | `positioner` | not implemented | | No window positions. |
 | `process` | partial | `app.exit` | `relaunch` is not implemented. |
-| `shell` | partial | `process`, `shell.open` | Declared commands only; no shell strings, no sidecars; Linux and macOS. |
+| `shell` | partial | `process`, `shell.open` | Declared commands on Linux and macOS; `bundle.externalBin` and `modules.process.commands` cover sidecars; no shell strings. |
 | `single-instance` | partial | `modules.deeplink.singleInstance` | Forwards deep links on Linux only. |
 | `sql` | not implemented | | Use `store`, a process command or a native operation. |
 | `store` | mapped | `store` | Store name: file name without extension; Tauri data is not imported. |
 | `stronghold` | not implemented | | No secrets module. |
-| `updater` | partial | `updater` | Signed manifests with rollback; Linux only. |
+| `updater` | partial | `updater` | Signed manifests with rollback on Linux and macOS, and on Windows with a runtime that links OpenSSL. |
 | `upload` | not implemented | | No transfer module. |
 | `websocket` | partial | Browser `WebSocket` | Allow the server in `connect-src`. |
-| `window-state` | partial | `localStorage` | Size only. |
+| `window-state` | mapped | `window` | The migrator sets `"state": true`; the runtime restores position, size and maximized state natively. The shim's direct save/restore exports remain partial (size via localStorage). |
 | Community or app plugins | manual | | Port like app commands. |
 
 ## Frontend API
@@ -92,8 +92,8 @@ Shim: `tureen-shim/core.ts`.
 | `invoke` | mapped |  | Same call: dispatches app commands to tureen-shim/commands.ts (TypeScript ports) or to native operations named by --stubs; plugin:* commands reject. |
 | `Channel` | partial |  | Local object with onmessage; a native operation cannot write to it, use events. |
 | `isTauri` | mapped |  | Returns true inside a Tureen window. |
-| `convertFileSrc` | not-implemented |  | No asset protocol for local files: use loadFileSrc(path) from this module (fs.readFile into a blob: URL). |
-| `transformCallback` | not-implemented |  | Internal Tauri IPC helper with no equivalent. |
+| `convertFileSrc` | mapped |  | Returns assetUrl(path): tureen://app/__tureen/file (or the dev asset origin) with Range and an fs:read check. `loadFileSrc` is an alias inside a Tureen window. |
+| `transformCallback` | mapped |  | Delegates to `window.__TAURI_INTERNALS__.transformCallback`; callbacks are stored but only Tureen `listen` events reach the page. |
 | `addPluginListener` | not-implemented |  | Mobile plugin events are not implemented. |
 | `Resource` | partial |  | Local class; close() only forgets the id. |
 | `PluginListener` | partial |  | Local class; unregister() does nothing. |
@@ -243,7 +243,7 @@ Shim: `tureen-shim/window.ts`.
 | --- | --- | --- | --- |
 | `getCurrentWindow` | partial | `window:read` | Label from the page URL, confirmed by window.getInfo; see the Window rows. |
 | `getAllWindows` | partial | `window:read` | window.list. |
-| `Window` | partial | `window:read` | close, destroy, setTitle, setSize, setFocus, show, hide, isVisible, title, innerSize, scale factor, theme, focus, resize and drag-drop events work; other controls are logged no-ops. |
+| `Window` | partial | `window:read` | close, destroy, onCloseRequested, setTitle, setSize, setFocus, show, hide, isVisible, title, innerSize, scale factor, theme, focus, resize and drag-drop events work; other controls are logged no-ops. |
 | `currentMonitor` | partial |  | Built from window.screen; one monitor only. |
 | `primaryMonitor` | partial |  | Built from window.screen; one monitor only. |
 | `availableMonitors` | partial |  | Built from window.screen; one monitor only. |
@@ -257,7 +257,7 @@ Shim: `tureen-shim/window.ts`.
 | `Effect` | mapped |  | Enum; effects are not implemented. |
 | `EffectState` | mapped |  | Enum; effects are not implemented. |
 | `ProgressBarStatus` | mapped |  | Enum; progress bars are not implemented. |
-| `CloseRequestedEvent` | partial |  | Type; close requests are not reported to the page. |
+| `CloseRequestedEvent` | mapped |  | Type; onCloseRequested enables the runtime close guard. |
 | `Theme` | mapped |  | Type. |
 | `Monitor` | mapped |  | Type. |
 | `WindowOptions` | partial |  | Type; only url, title, width, height and visible apply. |
@@ -418,8 +418,8 @@ Shim: `tureen-shim/plugin-opener.ts`.
 | Export | Status | Permission | Notes |
 | --- | --- | --- | --- |
 | `openUrl` | mapped | `shell:open` | Same call; the URL must match capabilities[].scopes.shell. |
-| `openPath` | not-implemented |  | Opening files with the default application is not implemented. |
-| `revealItemInDir` | not-implemented |  | Revealing files in the file manager is not implemented. |
+| `openPath` | mapped | `shell:open` | Opens an existing file or folder in the `fs:read` scope; `openWith` is ignored because Tureen never launches a program. |
+| `revealItemInDir` | mapped | `shell:open` | One `shell.reveal` call per path; Linux opens the containing folder when the file manager implements no reveal interface. |
 
 ### `@tauri-apps/plugin-os`
 
@@ -467,7 +467,7 @@ Shim: `tureen-shim/plugin-shell.ts`.
 
 | Export | Status | Permission | Notes |
 | --- | --- | --- | --- |
-| `Command` | partial | `process:run` | Command.create(name, args).execute() and spawn() call process.run and process.spawn; name is a command declared in modules.process.commands (Linux and macOS). |
+| `Command` | partial | `process:run` | Command.create(name, args).execute() and spawn() call process.run and process.spawn; name is a command declared in modules.process.commands (Linux and macOS). Command.sidecar rejects: use the command name that migration declares. |
 | `Child` | partial | `process:spawn` | write and kill over process.write and process.kill. |
 | `open` | mapped | `shell:open` | shell.open for URLs allowed by capabilities[].scopes.shell. |
 | `EventEmitter` | mapped |  | Local class. |
@@ -501,7 +501,7 @@ Shim: `tureen-shim/plugin-updater.ts`.
 
 | Export | Status | Permission | Notes |
 | --- | --- | --- | --- |
-| `check` | partial | `updater:check` | Returns an Update or null; signed manifests from modules.updater (Linux only); headers, timeout and target are ignored. |
+| `check` | partial | `updater:check` | Returns an Update or null; signed manifests from modules.updater on Linux and macOS, and on Windows with a runtime that links OpenSSL; headers, timeout and target are ignored. |
 | `Update` | partial | `updater:install` | downloadAndInstall and install call updater.install; progress events are not reported. |
 | `DownloadEvent` | partial |  | Type; only Finished is sent. |
 
@@ -521,7 +521,7 @@ Shim: `tureen-shim/plugin-window-state.ts`.
 
 | Export | Status | Permission | Notes |
 | --- | --- | --- | --- |
-| `saveWindowState` | partial | `window:read` | Saves the size of the current window in localStorage; position and maximized state are not implemented. |
+| `saveWindowState` | partial | `window:read` | Saves the size of the current window in localStorage; use `"state": true` for native position, size and maximized restore. |
 | `restoreStateCurrent` | partial | `window:modify` | Restores the saved size of the current window. |
 | `restoreState` | partial | `window:modify` | Restores the saved size of a window by label. |
 | `filename` | mapped |  | Returns the localStorage key prefix. |
@@ -577,14 +577,32 @@ path or a design change.
 | `app.windows[]` `label`, `title`, `width`, `height` | `windows[]` |
 | `app.windows[].visible: false` | `windows[].visible: false`, except on the first window; `show()` and `hide()` need `window:modify` |
 | `app.windows[].url` | `/` for `index.html`; `/<route>/` for client routes, copied by `postbuild.mjs --route` |
-| Other window options (`decorations`, `transparent`, `resizable`, `minWidth`, `x`, ...) | Not implemented |
+| `app.windows[]` `minWidth`, `minHeight`, `center`, `backgroundColor`, `titleBarStyle`, `hiddenTitle`, `theme`, `preventOverflow` | Same keys; `titleBarStyle: "transparent"` becomes `"hidden"` |
+| Other window options (`decorations`, `transparent`, `resizable`, `x`, ...) | Not implemented |
 | `app.security.csp` (string) | `security.csp`; inline scripts are moved to files by `postbuild.mjs` |
 | `app.security.csp` null | Tureen default CSP (`script-src 'self'`) |
-| `app.security.assetProtocol` | Not implemented: `loadFileSrc` in the core shim |
+| `app.security.assetProtocol` | Built in: `assetUrl` and `convertFileSrc` serve local files with `fs:read`; the Tauri scope object is not copied |
 | `build.devUrl` with a root Vite config | `frontend.root: "."`, `frontend.devServer: "vite"` |
 | `build.devUrl` (loopback) without Vite | `frontend.devUrl` |
 | `build.frontendDist` | `frontend.dist` |
 | `build.beforeBuildCommand` | `frontend.buildCommand` followed by `node tureen-shim/postbuild.mjs <dist>` |
 | `plugins.deep-link.desktop.schemes` | `modules.deeplink.schemes` |
-| `bundle.*` | `tureen build` targets; icons and signing differ. See [packaging](../../../docs/guides/packaging.md). |
+| `bundle.externalBin` | `bundle.externalBin`, project-relative; `<name>-<target-triple>` variants are resolved when the declared path is absent |
+| `bundle.resources` | `bundle.resources`; files and directories keep their project-relative path; globs and target remaps are manual |
+| `bundle.icon` | `bundle.icon`: the first `.icns` entry; other formats are reported |
+| `bundle.copyright` | Same key |
+| `bundle.macOS.minimumSystemVersion`, `bundle.macOS.category` | `bundle.macos.minimumSystemVersion`, `bundle.macos.category` |
+| `bundle.targets`, `bundle.macOS.dmg`, signing settings | Manual: `tureen build --format app\|dmg`, `--codesign` and `--notarize` |
+| Other `bundle.*` keys | Manual or not implemented; see the migration report |
 | `plugins.*` | `modules.*` where a module has settings (`process`, `deeplink`, `updater`); otherwise none |
+
+### Sidecars and custom URI schemes
+
+| Tauri | Tureen |
+| --- | --- |
+| `bundle.externalBin: ["binaries/name"]` with `<name>-<target-triple>` files | `bundle.externalBin` lists the found target files, project-relative; Tureen stages each basename next to the executable |
+| `Command::new_sidecar("name")` | `bundle.externalBin` entry plus a `modules.process.commands` skeleton: `$EXEDIR/<staged basename>` candidates, the bare name as the `PATH` fallback, and `args: []`. Review args, env and cwd; a dynamic name is manual |
+| `Command.sidecar("name")` in the page | Rejects: call `Command.create("<command>", args)` with the declared command name |
+| `register_uri_scheme_protocol` that reads local files (`std::fs`, `File`, `tokio::fs`) | Built-in asset protocol: `assetUrl(path)` / `convertFileSrc`, `tureen://app/__tureen/file` with Range and `fs:read` |
+| Another `register_uri_scheme_protocol` | Manual: keep it in a custom host, or serve its files with `assetUrl` |
+| `app.emit(name, payload)` | `event.emit` from the page (the event shim); a Rust emit is manual (`rt.emit` in a custom host) |

@@ -37,9 +37,11 @@ struct Schema {
   std::vector<std::string> enums;
   bool has_min = false, has_max = false;
   int64_t min = 0, max = 0;
-  uint32_t max_length = 0, max_items = 0;
+  uint32_t max_length = 0, max_items = 0, max_properties = 0;
+  bool nullable = false;
   std::unique_ptr<Schema> items;
   std::vector<std::pair<std::string, std::unique_ptr<Schema>>> props;
+  std::unique_ptr<Schema> additional;
   std::set<std::string> required;
 };
 
@@ -93,7 +95,7 @@ const std::string &str(const Value &v, const char *key, const std::string &where
 std::unique_ptr<Schema> parse_schema(const Value &v, const std::string &where, bool in_params, bool allow_bytes = false) {
   if (!v.is_object()) fail(where, "expected a schema object");
   only_keys(v, where, {"type", "format", "description", "enum", "minimum", "maximum", "maxLength", "maxItems", "items",
-                       "properties", "required"});
+                       "properties", "additionalProperties", "maxProperties", "required", "nullable"});
   auto s = std::make_unique<Schema>();
   s->type = v.get("type") ? str(v, "type", where) : "any";
   static const std::set<std::string> kTypes = {"any", "null", "boolean", "integer", "number", "string", "object", "array"};
@@ -101,8 +103,14 @@ std::unique_ptr<Schema> parse_schema(const Value &v, const std::string &where, b
     fail(where + ".type", "unknown type \"" + s->type + "\" (bytes are only allowed as the whole result)");
   s->description = str(v, "description", where, false);
   s->format = str(v, "format", where, false);
+  if (const Value *n = v.get("nullable")) {
+    if (!n->is_bool()) fail(where + ".nullable", "expected a boolean");
+    s->nullable = n->as_bool();
+    if (s->type == "null" || s->type == "any") fail(where + ".nullable", "the type already accepts null");
+  }
   if (!s->format.empty()) {
-    static const std::set<std::string> kFormats = {"tureen-path", "url", "app-url", "window-label", "event-name"};
+    static const std::set<std::string> kFormats = {"tureen-path", "url", "app-url", "window-label", "event-name",
+                                                   "color"};
     if (s->type != "string" || !kFormats.count(s->format)) fail(where + ".format", "unknown format or not a string");
   }
   if (const Value *e = v.get("enum")) {
@@ -135,6 +143,15 @@ std::unique_ptr<Schema> parse_schema(const Value &v, const std::string &where, b
   if (const Value *it = v.get("items")) {
     if (s->type != "array") fail(where + ".items", "only for arrays");
     s->items = parse_schema(*it, where + ".items", in_params);
+  }
+  if (const Value *ap = v.get("additionalProperties")) {
+    if (s->type != "object" || !ap->is_object())
+      fail(where + ".additionalProperties", "only for objects and must be a schema");
+    s->additional = parse_schema(*ap, where + ".additionalProperties", in_params);
+  }
+  if (int_key("maxProperties", tmp)) {
+    if (s->type != "object" || tmp <= 0 || tmp > (1 << 20)) fail(where + ".maxProperties", "invalid");
+    s->max_properties = static_cast<uint32_t>(tmp);
   }
   if (const Value *p = v.get("properties")) {
     if (s->type != "object" || !p->is_object()) fail(where + ".properties", "only for objects");
@@ -255,8 +272,11 @@ Module parse_module(const fs::path &file) {
       x.name = str(e, "event", w);
       if (x.name.rfind(m.name + ".", 0) != 0 || x.name.size() == m.name.size() + 1)
         fail(w + ".event", "must start with \"" + m.name + ".\"");
+      // Event names match the runtime "event-name" format. Dashes are part of
+      // public names such as window.close-requested.
       for (char c : x.name.substr(m.name.size() + 1))
-        if (!std::isalnum(static_cast<unsigned char>(c))) fail(w + ".event", "expected module.name");
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '_' && c != '.' && c != ':')
+          fail(w + ".event", "expected module.name");
       for (const auto &other : m.events)
         if (other.name == x.name) fail(w + ".event", "duplicate");
       x.summary = str(e, "summary", w);
@@ -290,6 +310,22 @@ std::string c_string(const std::string &s) {
 std::string pascal(const std::string &s) {
   std::string o = s;
   if (!o.empty()) o[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(o[0])));
+  return o;
+}
+
+// Event names may contain '-' and '_' (window.close-requested); the generated
+// TypeScript name joins the words as PascalCase.
+std::string pascal_event(const std::string &s) {
+  std::string o;
+  bool upper = true;
+  for (char c : s) {
+    if (!std::isalnum(static_cast<unsigned char>(c))) {
+      upper = true;
+      continue;
+    }
+    o.push_back(upper ? static_cast<char>(std::toupper(static_cast<unsigned char>(c))) : c);
+    upper = false;
+  }
   return o;
 }
 
@@ -337,12 +373,15 @@ struct CppGen {
       for (size_t i = 0; i < s.enums.size(); i++) decl << (i ? ", " : "") << c_string(s.enums[i]);
       decl << "};\n";
     }
+    std::string additional = s.additional ? "&" + schema(*s.additional) : "nullptr";
     std::string name = "S" + std::to_string(next++);
     decl << "const Schema " << name << " = {Type::" << pascal(s.type) << ", "
          << (s.format.empty() ? "nullptr" : c_string(s.format)) << ", " << enums << ", " << s.enums.size() << ", "
          << (s.has_min ? "true" : "false") << ", " << (s.has_max ? "true" : "false") << ", " << s.min << ", " << s.max
          << ", " << s.max_length << ", " << s.max_items << ", " << items << ", " << fields << ", " << s.props.size()
-         << ", " << (s.description.empty() ? "nullptr" : c_string(s.description)) << "};\n";
+         << ", " << additional << ", " << s.max_properties << ", "
+         << (s.description.empty() ? "nullptr" : c_string(s.description)) << ", "
+         << (s.nullable ? "true" : "false") << "};\n";
     return name;
   }
 };
@@ -389,7 +428,9 @@ std::string gen_cpp(const std::vector<Module> &mods) {
 
 // ---- TypeScript ---------------------------------------------------------------------------------
 
-std::string ts_type(const Schema &s, int indent) {
+std::string ts_type(const Schema &s, int indent);
+
+std::string ts_type_base(const Schema &s, int indent) {
   if (s.type == "any") return "unknown";
   if (s.type == "bytes") return "Uint8Array";
   if (s.type == "null") return "null";
@@ -406,7 +447,10 @@ std::string ts_type(const Schema &s, int indent) {
     if (t.find(' ') != std::string::npos && t.front() != '{') t = "(" + t + ")";
     return t + "[]";
   }
-  if (s.props.empty()) return "Record<string, never>";
+  if (s.type == "object") {
+    if (s.props.empty() && s.additional) return "Record<string, " + ts_type(*s.additional, indent) + ">";
+    if (s.props.empty()) return "Record<string, never>";
+  }
   std::string pad(indent + 2, ' ');
   std::string o = "{\n";
   for (const auto &p : s.props) {
@@ -414,6 +458,12 @@ std::string ts_type(const Schema &s, int indent) {
     o += pad + p.first + (s.required.count(p.first) ? "" : "?") + ": " + ts_type(*p.second, indent + 2) + ";\n";
   }
   return o + std::string(indent, ' ') + "}";
+}
+
+std::string ts_type(const Schema &s, int indent) {
+  std::string t = ts_type_base(s, indent);
+  if (s.nullable) t += " | null";
+  return t;
 }
 
 // Imports only what the module uses, so strict type checks see no unused names.
@@ -439,7 +489,7 @@ std::string gen_ts(const Module &m) {
     o << "\n";
     if (has_params) o << "export interface " << P << "Params " << ts_type(*op.params, 0) << "\n\n";
     std::string result = ts_type(*op.result, 0);
-    if (op.result->type == "object" && !op.result->props.empty()) {
+    if (op.result->type == "object" && !op.result->props.empty() && !op.result->nullable) {
       o << "export interface " << P << "Result " << result << "\n\n";
       result = P + "Result";
     }
@@ -478,9 +528,9 @@ std::string gen_ts(const Module &m) {
     if (fn != op.name) o << "export { " << fn << " as " << op.name << " };\n";
   }
   for (const auto &e : m.events) {
-    std::string P = pascal(e.name.substr(m.name.size() + 1));
+    std::string P = pascal_event(e.name.substr(m.name.size() + 1));
     std::string t = ts_type(*e.payload, 0);
-    if (e.payload->type == "object" && !e.payload->props.empty()) {
+    if (e.payload->type == "object" && !e.payload->props.empty() && !e.payload->nullable) {
       o << "\nexport interface " << P << "Event " << t << "\n";
       t = P + "Event";
     }
@@ -503,7 +553,8 @@ std::string gen_ts_index(const std::vector<Module> &mods) {
 
 std::string md_type(const Schema &s) {
   // Table cells hold one line: nested object shapes are named, not expanded.
-  if (s.type == "object" && !s.props.empty()) return "object";
+  if (s.type == "object" && s.props.empty() && s.additional) return ts_type(s, 0);
+  if (s.type == "object") return "object";
   if (s.type == "array" && s.items) return md_type(*s.items) + "[]";
   return ts_type(s, 0);
 }
@@ -576,7 +627,16 @@ Value json_schema(const Schema &s) {
     o.set("description", Value::string("Raw bytes, returned on the byte channel"));
     return o;
   }
-  if (s.type != "any") o.set("type", Value::string(s.type));
+  if (s.type != "any") {
+    if (s.nullable) {
+      Value t = Value::array();
+      t.push(Value::string(s.type));
+      t.push(Value::string("null"));
+      o.set("type", std::move(t));
+    } else {
+      o.set("type", Value::string(s.type));
+    }
+  }
   if (!s.description.empty()) o.set("description", Value::string(s.description));
   if (!s.format.empty()) o.set("format", Value::string(s.format));
   if (!s.enums.empty()) {
@@ -599,7 +659,8 @@ Value json_schema(const Schema &s) {
         if (s.required.count(p.first)) r.push(Value::string(p.first));
       o.set("required", std::move(r));
     }
-    o.set("additionalProperties", Value::boolean(false));
+    o.set("additionalProperties", s.additional ? json_schema(*s.additional) : Value::boolean(false));
+    if (s.max_properties) o.set("maxProperties", Value::number(s.max_properties));
   }
   return o;
 }

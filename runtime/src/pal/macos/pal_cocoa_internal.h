@@ -23,12 +23,15 @@ struct tureen_window {
   bool closing = false;
   void (*initial_load)(int) = nullptr;  // update trial: first page load result
   int main_status = 0;                  // HTTP status of the last main-frame response
+  bool prevent_overflow = false;        // keep the frame inside the visible screen
+  bool fixing_frame = false;            // a clamp is in flight; ignore its move
   std::set<tureen_reply *> replies;
   std::set<tureen_scheme_request *> requests;
   // Pending dialogs and popups: called when the window goes, they finish
   // with an error and remove themselves.
   std::set<std::function<void()> *> pending;
   NSMenu *menu = nil;  // menu module: the menu bar while this window is key
+  NSMenu *services = nil;  // the Services submenu of this window's app menu
   bool drop_enabled = false;
 };
 
@@ -37,3 +40,7 @@ bool tureen_cocoa_known(tureen_window *w);
 void tureen_cocoa_window_closing(tureen_window *w);
 // The window became key: its menu bar becomes the application's main menu.
 void tureen_cocoa_window_key(tureen_window *w);
+// Test hook: suppress the NSWorkspace launch in shell.open and shell.reveal
+// so a test can check the path guards without leaving Finder windows. The
+// release runtime leaves this enabled.
+void tureen_cocoa_set_shell_open_enabled(int enabled);

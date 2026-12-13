@@ -8,19 +8,19 @@ Generated from the operation definitions in [`runtime/ops/`](../../runtime/ops/)
 | [`app`](app.md) | core | 2 | Information about the running app and its lifecycle. |
 | [`clipboard`](clipboard.md) | std | 6 | Read and write the system clipboard: plain text, HTML and PNG images. |
 | [`deeplink`](deeplink.md) | opt | 1 | Receive URLs with the schemes declared in modules.deeplink.schemes. The OS starts the app with the URL as an argument. With modules.deeplink.singleInstance (Linux), a later launch hands its URLs to the running instance and exits. Registering the scheme with the OS is part of packaging and is not implemented. |
-| [`dialog`](dialog.md) | std | 6 | Native file and message dialogs. Paths the user picks are added to the fs scope of the calling window until it closes (open: fs:read, save: fs:write); the window still needs the fs permission. Grants can be listed and revoked. |
-| [`dragdrop`](dragdrop.md) | std | 2 | File drop events. When files are dropped on a window, the runtime sends their paths to the page, but only the paths in the fs scope of that window for fs:read; the others are counted, not named. |
+| [`dialog`](dialog.md) | std | 6 | Native file and message dialogs. Paths the user picks are added to the fs scope of the calling window until it closes (open: fs:read; save: fs:read and fs:write, so the app can read back what it wrote); the window still needs the fs permission. With persist true, the grant survives restarts for a window created from tureen.json windows[]. Grants can be listed and revoked. |
+| [`dragdrop`](dragdrop.md) | std | 2 | File drag phases and drop events. While files are dragged over a window, the runtime sends the phases and their paths, but only the paths in the fs scope of that window for fs:read. On drop, paths outside the scope are counted, not named. With a grant mode, an allowed drop adds the grant before the drop event is emitted. |
 | [`event`](event.md) | core | 1 | Send events to other windows and to native listeners. Pages receive events with __tureen.on or the SDK's listen(). |
 | [`fs`](fs.md) | std | 13 | Read and write files and directories inside the paths granted by the fs scope. Paths are absolute; symlinks are resolved and the resolved path must be in scope too. |
 | [`http`](http.md) | opt | 1 | HTTP requests from native code for URLs in the http scope, without CORS. Redirects are followed only to URLs in scope. |
 | [`log`](log.md) | opt | 1 | Structured logs: JSON lines in the app log directory (rotated at 4 MiB) and on standard error. |
-| [`menu`](menu.md) | std | 2 | Window menu bars and context menus. Item clicks arrive as menu.click events in the window that owns the menu. |
+| [`menu`](menu.md) | std | 4 | Window menu bars and context menus. Item clicks arrive as menu.click events in the window that owns the menu. |
 | [`notification`](notification.md) | std | 2 | Show desktop notifications. |
-| [`os`](os.md) | core | 2 | Information about the operating system and the features the runtime supports on it. |
-| [`path`](path.md) | core | 9 | Resolve well-known directories. Returns paths only; it does not create, read or write files. |
-| [`process`](process.md) | opt | 4 | Run the programs declared in modules.process.commands of tureen.json with typed arguments. There is no shell; the environment is built explicitly. |
-| [`shell`](shell.md) | std | 1 | Open URLs and files with the user's default handler. Spawning programs belongs to the process module. |
+| [`os`](os.md) | core | 3 | Information about the operating system and the features the runtime supports on it. |
+| [`path`](path.md) | core | 10 | Resolve well-known directories. Returns paths only; it does not create, read or write files. |
+| [`process`](process.md) | opt | 6 | Run the programs declared in modules.process.commands of tureen.json with typed arguments, repeated groups and optional blocks. There is no shell; the environment is built explicitly. |
+| [`shell`](shell.md) | std | 2 | Open URLs, files and folders with the user's default handler, and reveal them in the file manager. Spawning programs belongs to the process module. |
 | [`store`](store.md) | opt | 5 | A persistent key-value store per app, saved as JSON in the app data directory. |
 | [`tray`](tray.md) | opt | 2 | A system tray icon with a tooltip and a menu (StatusNotifierItem on Linux, Shell_NotifyIcon on Windows). |
 | [`updater`](updater.md) | opt | 2 | Check for, download and install signed updates of a packaged app (modules.updater in tureen.json). Manifests are minisign-signed; files are checked by size and BLAKE3; the previous version is kept for rollback. |
-| [`window`](window.md) | core | 9 | Open, inspect and change app windows. Windows are addressed by label; operations without a label act on the calling window. |
+| [`window`](window.md) | core | 12 | Open, inspect and change app windows. Windows are addressed by label; operations without a label act on the calling window. |

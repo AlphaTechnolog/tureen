@@ -12,7 +12,7 @@ Tier: **core**. Import: `import { window } from "@tureen/api"`.
 | `window:read` | List windows and read their title, size and visibility. |
 | `window:create` | Open new windows on pages of the app. |
 | `window:close` | Close windows. |
-| `window:modify` | Change the title, size, focus and visibility of windows. |
+| `window:modify` | Move windows with the mouse, and change their title, size, focus or visibility. |
 
 Grant them in a capability of `tureen.json`. `window:*` grants every permission of the module.
 
@@ -80,7 +80,16 @@ Open a new window on a page of the app.
 | `title` | `string (≤ 1024 bytes)` | no |  |
 | `width` | `number (100–16384)` | no |  |
 | `height` | `number (100–16384)` | no |  |
+| `minWidth` | `number (0–16384)` | no | Content minimum width in logical pixels. 0: no minimum. Default 0. |
+| `minHeight` | `number (0–16384)` | no | Content minimum height in logical pixels. 0: no minimum. Default 0. |
 | `visible` | `boolean` | no | False opens the window hidden; window.show shows it. Default true. |
+| `center` | `boolean` | no | Center the window on its screen. Ignored when a saved window state restores a position. Default true. |
+| `backgroundColor` | `string (color)` | no | "#RRGGBB" or "#RRGGBBAA" behind the page. Default: the platform background. |
+| `titleBarStyle` | `"visible" \| "hidden" \| "overlay"` | no | macOS: hidden and overlay draw the content under a transparent title bar. GTK and Windows return E_UNSUPPORTED for hidden and overlay. Default visible. |
+| `hiddenTitle` | `boolean` | no | Hide the title text. macOS only; GTK and Windows return E_UNSUPPORTED. Default false. |
+| `theme` | `"system" \| "light" \| "dark"` | no | Window appearance. Default system. GTK approximates dark with the global application preference; Windows returns E_UNSUPPORTED for light and dark. |
+| `state` | `boolean` | no | Persist x, y, width, height and maximized under the label in $APPDATA/window-state.json and restore them at start. Default false. |
+| `preventOverflow` | `boolean` | no | Keep the window inside the visible screen. Default true. |
 
 Result:
 
@@ -90,12 +99,71 @@ null
 
 ### `window.close`
 
-Close a window.
+Close a window. With a close guard enabled, the runtime emits window.close-requested and keeps the window open unless force is true.
 
 - Permission: `window:close`
 - Scope: `window` (value) on parameter `label`, optional
 - Platforms: linux, windows, macos
 - Since 0.3.0, experimental
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `label` | `string (window-label)` | no | Target window. Default: the calling window. |
+| `force` | `boolean` | no | Close even when a close guard is enabled. Default false. |
+
+Result:
+
+```ts
+null
+```
+
+### `window.setCloseGuard`
+
+Ask the page before the window closes. With the guard on, the native close button, window.close without force, Cmd+W and app quit emit window.close-requested and keep the window open. The page answers by calling window.close with force true or window.cancelClose. Enabling a guard that is already on does nothing; disabling clears a pending request.
+
+- Permission: `window:close`
+- Scope: `window` (value) on parameter `label`, optional
+- Platforms: linux, windows, macos
+- Since 0.7.0, experimental
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `label` | `string (window-label)` | no | Target window. Default: the calling window. |
+| `enabled` | `boolean` | yes |  |
+
+Result:
+
+```ts
+null
+```
+
+### `window.cancelClose`
+
+Cancel a pending close request and keep the window open. Does nothing when no close request is pending.
+
+- Permission: `window:close`
+- Scope: `window` (value) on parameter `label`, optional
+- Platforms: linux, windows, macos
+- Since 0.7.0, experimental
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `label` | `string (window-label)` | no | Target window. Default: the calling window. |
+
+Result:
+
+```ts
+null
+```
+
+### `window.startDragging`
+
+Start moving a window with the mouse. Call it from a mousedown handler: where the platform needs the current mouse event, the operation returns E_UNSUPPORTED outside one. WKWebView reports no support for -webkit-app-region, so custom title bars call this or use data-tauri-drag-region.
+
+- Permission: `window:modify`
+- Scope: `window` (value) on parameter `label`, optional
+- Platforms: linux, windows, macos
+- Since 0.7.0, experimental
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -203,4 +271,16 @@ Result:
 
 ```ts
 null
+```
+
+## Events
+
+### `window.close-requested`
+
+The window was asked to close. Call window.close with force true to close it, or window.cancelClose to keep it open. A second request while one is pending emits no second event.
+
+Payload:
+
+```ts
+Record<string, never>
 ```

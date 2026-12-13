@@ -88,11 +88,12 @@ with tempfile.TemporaryDirectory() as tmp:
     assert frontend[("@tauri-apps/plugin-dialog", "open")]["status"] == "mapped"
     assert frontend[("@tauri-apps/plugin-dialog", "open")]["tureen"] == "tureen-shim/plugin-dialog.ts"
     native = {n["name"]: n["status"] for n in rep["native"]}
-    assert native["register_uri_scheme_protocol"] == "not-implemented" and native["manage"] == "manual"
+    assert native["register_uri_scheme_protocol"] == "manual" and native["manage"] == "manual"
     assert native["fs::read_to_string"] == "partial"
 
     gaps = {g["item"] for g in rep["gaps"]}
-    assert {"plugin sql", "plugin global-shortcut", "permission sql:default", "register_uri_scheme_protocol"} <= gaps, gaps
+    assert {"plugin sql", "plugin global-shortcut", "permission sql:default"} <= gaps, gaps
+    assert not any("uri_scheme" in item for item in gaps), gaps
     sections = ("commands", "invokes", "events", "plugins", "capabilities", "frontend", "native", "project")
     for key in sections:
         for row in rep[key]:

@@ -1,16 +1,20 @@
 // macOS PAL for the standard modules (include/tureen/pal_modules.h):
 //  - dialogs:       NSOpenPanel, NSSavePanel and NSAlert as window sheets
 //  - clipboard:     NSPasteboard (text, HTML, PNG; TIFF images are converted to PNG)
-//  - shell:         NSWorkspace openURL; file URLs never start programs
+//  - shell:         NSWorkspace openURL and activateFileViewerSelectingURLs;
+//                   file URLs and paths never start programs
+//  - appearance:    NSColor.controlAccentColor converted to sRGB
 //  - notifications: UNUserNotificationCenter, only in a bundled .app; unavailable otherwise
 //  - menus:         one NSMenu per window, installed as the main menu while the window is key
-//  - drops:         dragging overrides on the WebView (file URLs)
+//  - drops:         dragging overrides on the WebView (enter, over, leave, drop)
 //  - tray:          NSStatusItem
 //  - http:          NSURLSession (ephemeral: no cookies, cache or stored credentials), no automatic redirects
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <UserNotifications/UserNotifications.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -24,6 +28,7 @@
 namespace {
 
 tureen_pal_module_callbacks g_mcb{};
+bool g_shell_open_enabled = true;
 
 NSString *ns(const char *s) { return s ? ([NSString stringWithUTF8String:s] ?: @"") : @""; }
 
@@ -81,6 +86,17 @@ std::string file_path(NSURL *url) {
   NSURL *u = url.filePathURL;  // file reference URLs (file:///.file/id=...)
   const char *p = u.path.fileSystemRepresentation;
   return p ? std::string(p) : std::string();
+}
+
+// Physical pixels from the page area's top-left corner. NSDraggingInfo
+// reports the pointer in the window's base (bottom-left) coordinate system.
+void drag_point(NSView *view, NSPoint location, int *has_position, int *x, int *y) {
+  NSPoint p = [view convertPoint:location fromView:nil];
+  NSPoint b = [view convertPointToBacking:p];
+  NSRect bounds = [view convertRectToBacking:view.bounds];
+  *x = static_cast<int>(std::lround(b.x));
+  *y = static_cast<int>(std::lround(NSMaxY(bounds) - b.y));
+  *has_position = 1;
 }
 
 }  // namespace
@@ -202,11 +218,109 @@ NSString *menu_title(const char *label) {
   return ns(out.c_str());
 }
 
+// The role -> AppKit selector/target table. A nil target means the first
+// responder (the focused web view or text field); NSApp means the
+// application. `quit` and `close` deliberately use the standard terminate:
+// and performClose: paths so the P4b gate sees them.
+struct RoleAction {
+  SEL action = nil;
+  id target = nil;
+  NSString *key = @"";
+  NSEventModifierFlags mods = 0;
+};
+
+bool role_action(const char *role, RoleAction &out) {
+  std::string r = role ? role : "";
+  if (r == "about") {
+    out.action = @selector(orderFrontStandardAboutPanel:);
+    out.target = NSApp;
+  } else if (r == "hide") {
+    out.action = @selector(hide:);
+    out.target = NSApp;
+    out.key = @"h";
+    out.mods = NSEventModifierFlagCommand;
+  } else if (r == "hideOthers") {
+    out.action = @selector(hideOtherApplications:);
+    out.target = NSApp;
+    out.key = @"h";
+    out.mods = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+  } else if (r == "showAll") {
+    out.action = @selector(unhideAllApplications:);
+    out.target = NSApp;
+  } else if (r == "quit") {
+    out.action = @selector(terminate:);
+    out.target = NSApp;
+    out.key = @"q";
+    out.mods = NSEventModifierFlagCommand;
+  } else if (r == "close") {
+    out.action = @selector(performClose:);
+    out.key = @"w";
+    out.mods = NSEventModifierFlagCommand;
+  } else if (r == "minimize") {
+    out.action = @selector(performMiniaturize:);
+    out.key = @"m";
+    out.mods = NSEventModifierFlagCommand;
+  } else if (r == "zoom") {
+    out.action = @selector(performZoom:);
+  } else if (r == "fullscreen") {
+    out.action = @selector(toggleFullScreen:);
+    out.key = @"f";
+    out.mods = NSEventModifierFlagCommand | NSEventModifierFlagControl;
+  } else if (r == "undo") {
+    out.action = @selector(undo:);
+    out.key = @"z";
+    out.mods = NSEventModifierFlagCommand;
+  } else if (r == "redo") {
+    out.action = @selector(redo:);
+    out.key = @"Z";
+    out.mods = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+  } else if (r == "cut") {
+    out.action = @selector(cut:);
+    out.key = @"x";
+    out.mods = NSEventModifierFlagCommand;
+  } else if (r == "copy") {
+    out.action = @selector(copy:);
+    out.key = @"c";
+    out.mods = NSEventModifierFlagCommand;
+  } else if (r == "paste") {
+    out.action = @selector(paste:);
+    out.key = @"v";
+    out.mods = NSEventModifierFlagCommand;
+  } else if (r == "selectAll") {
+    out.action = @selector(selectAll:);
+    out.key = @"a";
+    out.mods = NSEventModifierFlagCommand;
+  } else {
+    return false;  // services (a submenu), app (a container) or unknown
+  }
+  return true;
+}
+
+// A menu can be the submenu of one item only, so every application menu gets
+// its own Services menu. The last one is the application's services menu.
+NSMenu *services_menu() {
+  NSMenu *menu = [NSMenu new];
+  NSApp.servicesMenu = menu;
+  return menu;
+}
+
+bool has_role(const tureen_menu_item *items, size_t count, const char *role) {
+  for (size_t i = 0; i < count; i++)
+    if (items[i].role && std::strcmp(items[i].role, role) == 0) return true;
+  return false;
+}
+
+void add_separator(NSMenu *menu) {
+  if (menu.numberOfItems > 0 && ![menu.itemArray.lastObject isSeparatorItem])
+    [menu addItem:[NSMenuItem separatorItem]];
+}
+
 void fill_menu(NSMenu *menu, const tureen_menu_item *items, size_t count, tureen_window *w, bool tray,
-               TureenPopup *popup) {
+               TureenPopup *popup, bool skip_app = false) {
   menu.autoenablesItems = NO;
   for (size_t i = 0; i < count; i++) {
     const tureen_menu_item &m = items[i];
+    if (skip_app && m.role && std::strcmp(m.role, "app") == 0) continue;
     if (m.label && std::strcmp(m.label, "-") == 0) {
       [menu addItem:[NSMenuItem separatorItem]];
       continue;
@@ -215,10 +329,27 @@ void fill_menu(NSMenu *menu, const tureen_menu_item *items, size_t count, tureen
     NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
     item.enabled = m.enabled ? YES : NO;
     if (m.checked >= 0) item.state = m.checked ? NSControlStateValueOn : NSControlStateValueOff;
-    if (m.count) {
+    NSString *key = @"";
+    NSEventModifierFlags mods = 0;
+    bool role_key = false;
+    if (m.items) {
+      // A non-null items pointer is a submenu even when it is empty.
       NSMenu *sub = [[NSMenu alloc] initWithTitle:title];
       fill_menu(sub, m.items, m.count, w, tray, popup);
       item.submenu = sub;
+    } else if (m.role && *m.role) {
+      if (std::strcmp(m.role, "services") == 0) {
+        item.submenu = services_menu();
+      } else {
+        RoleAction a;
+        if (role_action(m.role, a)) {
+          item.action = a.action;
+          item.target = a.target;
+          key = a.key;
+          mods = a.mods;
+          role_key = true;
+        }
+      }
     } else if (m.id && *m.id) {
       TureenMenuItem *t = [TureenMenuItem new];
       t.w = w;
@@ -229,46 +360,88 @@ void fill_menu(NSMenu *menu, const tureen_menu_item *items, size_t count, tureen
       item.action = @selector(pick:);
       item.representedObject = t;  // the target is weak
     }
-    NSString *key = nil;
-    NSEventModifierFlags mods = 0;
-    if (!tray && !popup && m.accelerator && key_equivalent(m.accelerator, &key, &mods)) {
-      item.keyEquivalent = key;
-      item.keyEquivalentModifierMask = mods;
+    if (!tray && !popup) {
+      if (role_key) {
+        item.keyEquivalent = key;
+        item.keyEquivalentModifierMask = mods;
+      } else if (!m.role && m.accelerator && key_equivalent(m.accelerator, &key, &mods)) {
+        item.keyEquivalent = key;
+        item.keyEquivalentModifierMask = mods;
+      }
     }
     [menu addItem:item];
   }
 }
 
 // The application menu: the first item of every main menu (macOS shows it
-// under the application name).
-NSMenuItem *app_menu_item() {
+// under the application name). A caller-provided `app` role merges its custom
+// items with the standard ones instead of adding a second application menu.
+NSMenuItem *app_menu_item(const tureen_menu_item *app_role, tureen_window *w, NSMenu *__strong *services_out) {
   NSString *name = NSProcessInfo.processInfo.processName;
-  NSMenu *app = [[NSMenu alloc] initWithTitle:name];
-  [app addItemWithTitle:[@"Hide " stringByAppendingString:name] action:@selector(hide:) keyEquivalent:@"h"];
-  NSMenuItem *others = [app addItemWithTitle:@"Hide Others" action:@selector(hideOtherApplications:)
-                               keyEquivalent:@"h"];
-  others.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
-  [app addItemWithTitle:@"Show All" action:@selector(unhideAllApplications:) keyEquivalent:@""];
-  [app addItem:[NSMenuItem separatorItem]];
-  // Closing every window ends the app the same way the close buttons do.
-  NSMenuItem *quit = [app addItemWithTitle:[@"Quit " stringByAppendingString:name]
-                                    action:@selector(tureenCloseAll:)
-                             keyEquivalent:@"q"];
-  quit.target = NSApp;
-  NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:name action:nil keyEquivalent:@""];
+  NSString *title = app_role && app_role->label && *app_role->label ? menu_title(app_role->label) : name;
+  const tureen_menu_item *custom = app_role ? app_role->items : nullptr;
+  size_t count = app_role ? app_role->count : 0;
+  NSMenu *app = [[NSMenu alloc] initWithTitle:title];
+  if (!has_role(custom, count, "about"))
+    [app addItemWithTitle:[@"About " stringByAppendingString:name]
+                   action:@selector(orderFrontStandardAboutPanel:)
+            keyEquivalent:@""];
+  if (count) {
+    add_separator(app);
+    fill_menu(app, custom, count, w, false, nullptr);
+  }
+  if (!has_role(custom, count, "services")) {
+    add_separator(app);
+    NSMenuItem *services = [[NSMenuItem alloc] initWithTitle:@"Services" action:nil keyEquivalent:@""];
+    services.submenu = services_menu();
+    [app addItem:services];
+  }
+  if (!has_role(custom, count, "hide") || !has_role(custom, count, "hideOthers") ||
+      !has_role(custom, count, "showAll")) {
+    add_separator(app);
+    if (!has_role(custom, count, "hide"))
+      [app addItemWithTitle:[@"Hide " stringByAppendingString:name] action:@selector(hide:) keyEquivalent:@"h"];
+    if (!has_role(custom, count, "hideOthers")) {
+      NSMenuItem *others = [app addItemWithTitle:@"Hide Others"
+                                          action:@selector(hideOtherApplications:)
+                                   keyEquivalent:@"h"];
+      others.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+    }
+    if (!has_role(custom, count, "showAll"))
+      [app addItemWithTitle:@"Show All" action:@selector(unhideAllApplications:) keyEquivalent:@""];
+  }
+  if (!has_role(custom, count, "close")) {
+    add_separator(app);
+    // Cmd+W and the close button both reach windowShouldClose: in the runtime.
+    NSMenuItem *close_item = [app addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
+    close_item.target = nil;
+  }
+  if (!has_role(custom, count, "quit")) {
+    add_separator(app);
+    // Quit is the platform terminate path: applicationShouldTerminate: asks
+    // the core, which cancels the quit if a guarded window refuses.
+    NSMenuItem *quit = [app addItemWithTitle:[@"Quit " stringByAppendingString:name]
+                                      action:@selector(terminate:)
+                               keyEquivalent:@"q"];
+    quit.target = NSApp;
+  }
+  NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
   item.submenu = app;
+  if (services_out) *services_out = NSApp.servicesMenu;  // the one just added
   return item;
 }
 
 NSMenu *g_base_menu = nil;
+NSMenu *g_base_services = nil;
 
 void install_menu(tureen_window *w) {
   if (!g_menus_used) return;
   if (!g_base_menu) {
     g_base_menu = [NSMenu new];
-    [g_base_menu addItem:app_menu_item()];
+    [g_base_menu addItem:app_menu_item(nullptr, nullptr, &g_base_services)];
   }
   NSApp.mainMenu = (w && w->menu) ? w->menu : g_base_menu;
+  NSApp.servicesMenu = (w && w->menu) ? w->services : g_base_services;
 }
 
 // ---- notifications ----
@@ -336,17 +509,6 @@ Http *http_for(NSURLSessionTask *task) {
   if (!g_mcb.on_menu) return;
   if (self.tray) g_mcb.on_menu(g_mcb.ctx, nullptr, self.ident.UTF8String ?: "");
   else if (tureen_cocoa_known(self.w)) g_mcb.on_menu(g_mcb.ctx, self.w, self.ident.UTF8String ?: "");
-}
-@end
-
-@interface NSApplication (Tureen)
-- (void)tureenCloseAll:(id)sender;
-@end
-
-@implementation NSApplication (Tureen)
-- (void)tureenCloseAll:(id)sender {
-  for (NSWindow *win in [self.windows copy])
-    if ([win.delegate conformsToProtocol:@protocol(WKNavigationDelegate)]) [win performClose:sender];
 }
 @end
 
@@ -520,22 +682,50 @@ void tureen_cocoa_window_key(tureen_window *w) { install_menu(w); }
 @implementation TureenWebView
 - (NSArray<NSURL *> *)tureenDroppedFiles:(id<NSDraggingInfo>)info {
   tureen_window *w = self.tureenWindow;
-  if (!tureen_cocoa_known(w) || !w->drop_enabled || !g_mcb.on_drop) return nil;
+  if (!tureen_cocoa_known(w) || !w->drop_enabled ||
+      (!g_mcb.on_drop && !g_mcb.on_drag_enter && !g_mcb.on_drag_over && !g_mcb.on_drag_leave))
+    return nil;
   NSArray<NSURL *> *urls = [info.draggingPasteboard readObjectsForClasses:@[ NSURL.class ]
                                                                   options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
   return urls.count ? urls : nil;
 }
+// phase: 0 enter, 1 over, 2 leave. Leave has no paths.
+- (void)tureenDragPhase:(int)phase info:(id<NSDraggingInfo>)info urls:(NSArray<NSURL *> *)urls {
+  void (*cb)(void *, tureen_window *, const char *const *, size_t, int, int, int) =
+      phase == 0 ? g_mcb.on_drag_enter : phase == 1 ? g_mcb.on_drag_over : g_mcb.on_drag_leave;
+  if (!cb) return;
+  std::vector<std::string> paths;
+  for (NSURL *u in urls) {
+    if (paths.size() >= 4096) break;
+    std::string p = file_path(u);
+    if (!p.empty()) paths.push_back(p);
+  }
+  std::vector<const char *> ptrs;
+  for (const auto &s : paths) ptrs.push_back(s.c_str());
+  int has_position = 0, x = 0, y = 0;
+  drag_point(self, info.draggingLocation, &has_position, &x, &y);
+  cb(g_mcb.ctx, self.tureenWindow, ptrs.data(), ptrs.size(), has_position, x, y);
+}
 // While drops are enabled, file drags go to the runtime, not to the page.
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info {
-  if ([self tureenDroppedFiles:info]) return NSDragOperationCopy;
+  NSArray<NSURL *> *urls = [self tureenDroppedFiles:info];
+  if (urls) {
+    [self tureenDragPhase:0 info:info urls:urls];
+    return NSDragOperationCopy;
+  }
   return [super draggingEntered:info];
 }
 - (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)info {
-  if ([self tureenDroppedFiles:info]) return NSDragOperationCopy;
+  NSArray<NSURL *> *urls = [self tureenDroppedFiles:info];
+  if (urls) {
+    [self tureenDragPhase:1 info:info urls:urls];
+    return NSDragOperationCopy;
+  }
   return [super draggingUpdated:info];
 }
 - (void)draggingExited:(id<NSDraggingInfo>)info {
-  if (![self tureenDroppedFiles:info]) [super draggingExited:info];
+  if (![self tureenDroppedFiles:info]) return [super draggingExited:info];
+  [self tureenDragPhase:2 info:info urls:nil];
 }
 - (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)info {
   if ([self tureenDroppedFiles:info]) return YES;
@@ -552,13 +742,15 @@ void tureen_cocoa_window_key(tureen_window *w) { install_menu(w); }
   }
   std::vector<const char *> ptrs;
   for (const auto &s : paths) ptrs.push_back(s.c_str());
-  if (!ptrs.empty()) g_mcb.on_drop(g_mcb.ctx, self.tureenWindow, ptrs.data(), ptrs.size());
+  if (!ptrs.empty() && g_mcb.on_drop) g_mcb.on_drop(g_mcb.ctx, self.tureenWindow, ptrs.data(), ptrs.size());
   return YES;
 }
 - (void)concludeDragOperation:(id<NSDraggingInfo>)info {
   if (![self tureenDroppedFiles:info]) [super concludeDragOperation:info];
 }
 @end
+
+void tureen_cocoa_set_shell_open_enabled(int enabled) { g_shell_open_enabled = enabled != 0; }
 
 extern "C" {
 
@@ -723,6 +915,44 @@ tureen_status tureen_pal_open_uri(const char *uri) {
   return [NSWorkspace.sharedWorkspace openURL:url] ? TUREEN_OK : TUREEN_ERROR;
 }
 
+tureen_status tureen_pal_open_path(const char *path) {
+  if (!path || !*path) return TUREEN_INVALID_ARGUMENT;
+  NSString *p = ns(path);
+  if (!p.isAbsolutePath) return TUREEN_INVALID_ARGUMENT;
+  // Same rule as a file URL through shell.open: documents and folders only.
+  if (launches_code(p)) return TUREEN_INVALID_ARGUMENT;
+  if (!g_shell_open_enabled) return TUREEN_OK;
+  return [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:p]] ? TUREEN_OK : TUREEN_ERROR;
+}
+
+tureen_status tureen_pal_reveal_path(const char *path) {
+  if (!path || !*path) return TUREEN_INVALID_ARGUMENT;
+  NSString *p = ns(path);
+  if (!p.isAbsolutePath || ![NSFileManager.defaultManager fileExistsAtPath:p]) return TUREEN_INVALID_ARGUMENT;
+  if (!g_shell_open_enabled) return TUREEN_OK;
+  [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:p] ]];
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_accent_color(char *out, size_t len) {
+  if (!out || len < 8) return TUREEN_INVALID_ARGUMENT;
+  if (@available(macOS 10.14, *)) {
+    NSColor *accent = NSColor.controlAccentColor;
+    NSColor *rgb = accent ? [accent colorUsingColorSpace:NSColorSpace.sRGBColorSpace] : nil;
+    if (!rgb) return TUREEN_UNSUPPORTED;
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    @try {
+      [rgb getRed:&r green:&g blue:&b alpha:&a];
+    } @catch (NSException *e) {
+      return TUREEN_UNSUPPORTED;
+    }
+    std::snprintf(out, len, "#%02X%02X%02X", static_cast<int>(std::lround(r * 255)),
+                  static_cast<int>(std::lround(g * 255)), static_cast<int>(std::lround(b * 255)));
+    return TUREEN_OK;
+  }
+  return TUREEN_UNSUPPORTED;
+}
+
 int tureen_pal_notification_state(void) {
   UNUserNotificationCenter *c = note_center();
   if (!c) return -1;
@@ -763,8 +993,14 @@ tureen_status tureen_pal_window_set_menu(tureen_window *w, const tureen_menu_ite
   } else {
     NSMenu *bar = [NSMenu new];
     bar.autoenablesItems = NO;
-    [bar addItem:app_menu_item()];
-    fill_menu(bar, items, count, w, false, nullptr);
+    const tureen_menu_item *app_role = nullptr;
+    for (size_t i = 0; i < count; i++)
+      if (items[i].role && std::strcmp(items[i].role, "app") == 0) {
+        app_role = &items[i];
+        break;
+      }
+    [bar addItem:app_menu_item(app_role, w, &w->services)];
+    fill_menu(bar, items, count, w, false, nullptr, true);
     w->menu = bar;
   }
   // The menu bar belongs to the key window; without one, to the last window

@@ -62,6 +62,7 @@ inline constexpr const char *kDenied = "permission-denied";           // explici
 inline constexpr const char *kScopeDenied = "scope-denied";           // a deny rule matched
 inline constexpr const char *kScopeNotAllowed = "scope-not-allowed";  // no allow rule matched
 inline constexpr const char *kBadScopeValue = "scope-value-invalid";  // e.g. relative path
+inline constexpr const char *kReservedPath = "reserved-path";         // runtime-private path
 inline constexpr const char *kUnsupportedPlatform = "unsupported-platform";
 }  // namespace reason
 

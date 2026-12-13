@@ -287,12 +287,22 @@ TEST(manifest_parse) {
     // comment
     "$schema": "https://example.invalid/schema.json",
     "app": { "id": "com.example.notes", "name": "Notes", "version": "1.2.0" },
-    "windows": [ { "label": "main", "title": "Notes /* not a comment */", "width": 900 } ],
+    "windows": [ { "label": "main", "title": "Notes /* not a comment */", "width": 900,
+                   "minWidth": 640, "minHeight": 480, "center": false,
+                   "backgroundColor": "#1e1e1eff", "titleBarStyle": "overlay",
+                   "hiddenTitle": true, "theme": "dark", "state": true,
+                   "preventOverflow": false } ],
     "capabilities": [ { "id": "main", "windows": ["main"], "permissions": ["window:read"] } ],
     "security": { "csp": "default-src 'self'" },
     "frontend": { "root": "web", "devServer": "none", "devUrl": "http://127.0.0.1:5173/", "dist": "web/out",
                   "buildCommand": "npm run build" },
-    "bundle": {}
+    "bundle": {
+      "externalBin": ["bin/ffmpeg", "bin/ffprobe"],
+      "resources": ["assets", "licenses/third-party.txt"],
+      "icon": "icons/icon.icns",
+      "copyright": "Copyright 2026 Example",
+      "macos": { "minimumSystemVersion": "13.0", "category": "public.app-category.video" }
+    }
   })", error);
   if (!m) std::fprintf(stderr, "manifest: %s\n", error.c_str());
   CHECK(m.has_value());
@@ -303,6 +313,15 @@ TEST(manifest_parse) {
     CHECK_EQ(m->windows[0].title, std::string("Notes /* not a comment */"));
     CHECK_EQ(m->windows[0].width, 900);
     CHECK(m->windows[0].visible);
+    CHECK_EQ(m->windows[0].min_width, 640);
+    CHECK_EQ(m->windows[0].min_height, 480);
+    CHECK(!m->windows[0].center);
+    CHECK_EQ(m->windows[0].background_color, std::string("#1e1e1eff"));
+    CHECK(m->windows[0].title_bar_style == TitleBarStyle::Overlay);
+    CHECK(m->windows[0].hidden_title);
+    CHECK(m->windows[0].theme == WindowTheme::Dark);
+    CHECK(m->windows[0].state);
+    CHECK(!m->windows[0].prevent_overflow);
     CHECK_EQ(m->capabilities.size(), size_t(1));
     CHECK(m->csp == std::optional<std::string>("default-src 'self'"));
     CHECK_EQ(m->frontend.root, std::string("web"));
@@ -310,6 +329,23 @@ TEST(manifest_parse) {
     CHECK_EQ(m->frontend.dev_url, std::string("http://127.0.0.1:5173/"));
     CHECK_EQ(m->frontend.dist, std::string("web/out"));
     CHECK_EQ(m->frontend.build_command, std::string("npm run build"));
+    CHECK_EQ(m->bundle.external_bin.size(), size_t(2));
+    CHECK_EQ(m->bundle.external_bin[0], std::string("bin/ffmpeg"));
+    CHECK_EQ(m->bundle.resources.size(), size_t(2));
+    CHECK_EQ(m->bundle.resources[1], std::string("licenses/third-party.txt"));
+    CHECK_EQ(m->bundle.icon, std::string("icons/icon.icns"));
+    CHECK_EQ(m->bundle.copyright, std::string("Copyright 2026 Example"));
+    CHECK_EQ(m->bundle.macos.minimum_system_version, std::string("13.0"));
+    CHECK_EQ(m->bundle.macos.category, std::string("public.app-category.video"));
+  }
+  // Bundle defaults: a bare object leaves the arrays empty and macOS at 11.0.
+  if (auto d = parse_manifest(R"({"bundle":{}})", error)) {
+    CHECK(d->bundle.external_bin.empty());
+    CHECK(d->bundle.resources.empty());
+    CHECK(d->bundle.icon.empty());
+    CHECK_EQ(d->bundle.macos.minimum_system_version, std::string("11.0"));
+  } else {
+    CHECK(false);
   }
   for (bool declared : {false, true}) {
     auto with_plugins = parse_manifest(declared ? R"({"plugins":{"custom":{}}})" : R"({"plugins":{}})", error);
@@ -327,6 +363,32 @@ TEST(manifest_parse) {
   bad(R"({"windows":[{"label":"a","url":"https://x.example/"}]})", "windows[0].url");
   bad(R"({"windows":[{"label":"a"},{"label":"a"}]})", "duplicate");
   bad(R"({"windows":[{"label":"a","visible":"no"}]})", "windows[0].visible: expected true or false");
+  bad(R"({"windows":[{"label":"a","minWidth":-1}]})", "windows[0].minWidth");
+  bad(R"({"windows":[{"label":"a","minHeight":20000}]})", "windows[0].minHeight");
+  bad(R"({"windows":[{"label":"a","center":"yes"}]})", "windows[0].center");
+  bad(R"({"windows":[{"label":"a","backgroundColor":"red"}]})", "backgroundColor");
+  bad(R"({"windows":[{"label":"a","backgroundColor":"#12345"}]})", "backgroundColor");
+  bad(R"({"windows":[{"label":"a","backgroundColor":"#gggggg"}]})", "backgroundColor");
+  bad(R"({"windows":[{"label":"a","titleBarStyle":"transparent"}]})", "windows[0].titleBarStyle");
+  bad(R"({"windows":[{"label":"a","hiddenTitle":1}]})", "windows[0].hiddenTitle");
+  bad(R"({"windows":[{"label":"a","theme":"sepia"}]})", "windows[0].theme");
+  bad(R"({"windows":[{"label":"a","state":"on"}]})", "windows[0].state");
+  bad(R"({"windows":[{"label":"a","preventOverflow":0}]})", "windows[0].preventOverflow");
+  bad(R"({"windows":[{"label":"a","shadow":true}]})", "windows[0].shadow: unknown key");
+  if (auto d = parse_manifest(R"({"windows":[{"label":"a"}]})", error)) {
+    const WindowSpec &w = d->windows.at(0);
+    CHECK_EQ(w.min_width, 0);
+    CHECK_EQ(w.min_height, 0);
+    CHECK(w.center);           // Tureen centers by default
+    CHECK(w.background_color.empty());
+    CHECK(w.title_bar_style == TitleBarStyle::Visible);
+    CHECK(!w.hidden_title);
+    CHECK(w.theme == WindowTheme::System);
+    CHECK(!w.state);
+    CHECK(w.prevent_overflow);
+  } else {
+    CHECK(false);
+  }
   bad(R"({"security":{"csp":"a\nb"}})", "single line");
   bad(R"({ /* open )", "unterminated comment");
   bad(R"({"frontend":{"root":"../x"}})", "frontend.root");
@@ -336,10 +398,25 @@ TEST(manifest_parse) {
   bad(R"({"frontend":{"dist":"../x"}})", "frontend.dist");
   bad(R"({"frontend":{"buildCommand":"a\nb"}})", "frontend.buildCommand");
   bad(R"({"frontend":{"output":"x"}})", "frontend.output: unknown key");
+  bad(R"({"bundle":[]})", "bundle: expected an object");
+  bad(R"({"bundle":{"targets":["app"]}})", "bundle.targets: unknown key");
+  bad(R"({"bundle":{"externalBin":"bin/ffmpeg"}})", "bundle.externalBin: expected an array");
+  bad(R"({"bundle":{"externalBin":["/usr/bin/ffmpeg"]}})", "bundle.externalBin[0]");
+  bad(R"({"bundle":{"externalBin":["../ffmpeg"]}})", "bundle.externalBin[0]");
+  bad(R"({"bundle":{"externalBin":[1]}})", "bundle.externalBin[0]");
+  bad(R"({"bundle":{"resources":["assets/../../x"]}})", "bundle.resources[0]");
+  bad(R"({"bundle":{"resources":["."]}})", "bundle.resources[0]");
+  bad(R"({"bundle":{"icon":"icons/icon.png"}})", "bundle.icon: expected a .icns file");
+  bad(R"({"bundle":{"icon":"/icons/icon.icns"}})", "bundle.icon");
+  bad(R"({"bundle":{"copyright":"a\nb"}})", "bundle.copyright: must be a single line");
+  bad(R"({"bundle":{"macos":[]}})", "bundle.macos: expected an object");
+  bad(R"({"bundle":{"macos":{"minimumSystemVersion":"13.x"}}})", "bundle.macos.minimumSystemVersion");
+  bad(R"({"bundle":{"macos":{"minimumSystemVersion":"13."}}})", "bundle.macos.minimumSystemVersion");
+  bad(R"({"bundle":{"macos":{"minimumSystemVersion":"13.0","deployment":"x"}}})", "bundle.macos.deployment: unknown key");
+  bad(R"({"bundle":{"macos":{"category":""}}})", "bundle.macos.category");
   CHECK(valid_project_path("web"));
   CHECK(valid_project_path("a/b"));
-  CHECK(valid_project_path("."));
-  CHECK(!valid_project_path("a/../b"));
+  CHECK(valid_project_path("."));  CHECK(!valid_project_path("a/../b"));
   CHECK(!valid_project_path("C:x"));
   CHECK(!valid_project_path("a//b"));
   CHECK(valid_dev_url("http://localhost:3000"));
@@ -351,6 +428,11 @@ TEST(manifest_parse) {
   CHECK(!valid_app_id("com..x"));
   CHECK(!valid_app_id("1com.x"));
   CHECK(!valid_app_id("com"));
+  CHECK(ops::check_format("color", "#1e1e1e"));
+  CHECK(ops::check_format("color", "#1E1E1EFF"));
+  CHECK(!ops::check_format("color", "#1e1e"));
+  CHECK(!ops::check_format("color", "1e1e1e"));
+  CHECK(!ops::check_format("color", "#1e1e1ex"));
 }
 
 TEST_MAIN

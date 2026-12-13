@@ -1,0 +1,162 @@
+P7a macOS build and distribution evidence
+=========================================
+
+Host: macOS 27.0.1 (build 26A434), arm64, Apple clang 21.0.0.
+Date: 2026-12-12.
+Worktree: tauri-parity-apis (P1-P6b committed; P7a working tree).
+
+$ cmake --build build -j 8
+[100%] Built target tureen
+
+$ ctest --test-dir build --output-on-failure
+100% tests passed out of 42
+Total Test time (real) = 45.10 sec
+
+The 42 tests include `cli_build_help` (new in P7a). The other 41 are the
+existing suite.
+
+$ ./build/test_modules
+ok   bundle_staging
+ok   macos_app_staging
+ok   macos_codesign_order
+ok   macos_notarize_tools
+ok   macos_signing_report
+ok   macos_dmg
+60 cases, 0 failed checks
+
+What the new cases verify
+-------------------------
+macos_app_staging:
+  - `app_layout` maps "Bundle/Test" to "Bundle-Test.app" and produces
+    Contents/MacOS/bundle-test and Contents/Resources/bundle-test.tpak.
+  - `stage_app` stages a fake runtime at Contents/MacOS/bundle-test with
+    mode 0755, externalBin at Contents/MacOS/ffmpeg with mode 0755, resources
+    under Contents/Resources, the .icns, and THIRD_PARTY_NOTICES.txt.
+  - Info.plist has CFBundleExecutable, CFBundleIdentifier,
+    CFBundleDisplayName, CFBundleIconFile (icon.icns),
+    LSMinimumSystemVersion (13.0), LSApplicationCategoryType
+    (public.app-category.video) and NSHumanReadableCopyright.
+  - A missing externalBin returns E_BUNDLE.
+
+macos_codesign_order:
+  - sign_targets finds 4 Mach-O files and 1 nested Helper.app, without
+    following a symbolic link.
+  - A fake `codesign` records 6 invocations. Every one contains
+    --force --options runtime --timestamp --sign "Developer ID Test"; none
+    contains --deep.
+  - Order: Helper.app/Contents/MacOS/helper (depth 5),
+    Contents/Frameworks/Helper.app, Contents/Frameworks/libx.dylib,
+    Contents/MacOS/app, Contents/MacOS/helper, then the app bundle last.
+  - A signer that exits 5 makes codesign_app return false with "exit 5";
+    the caller reports E_SIGN_FAILED and writes no artifact.
+
+macos_notarize_tools:
+  - `notarytool submit <artifact> --wait --keychain-profile <profile>` and
+    `stapler staple` plus `stapler validate` are invoked.
+  - Exit 0 with "status: Invalid" is rejected; a non-zero submission is
+    "notarization failed"; a missing xcrun reports "xcrun is not available".
+
+macos_dmg:
+  - `hdiutil create -volname "P7a Test" -srcfolder "P7a Test.app" -ov
+    -format UDZO p7a.dmg` produces a file with a koly trailer.
+  - `hdiutil verify` succeeds; attaching the image at a mount point exposes
+    "P7a Test.app/Contents/MacOS/p7a"; the image detaches.
+  - A missing source directory returns false; an output path without a
+    `.dmg` suffix is rejected.
+
+macos_signing_report:
+  - The `signing` JSON object reports codesign identity, binaries,
+    nestedBundles, notarized, profile and stapled, and omits signCommand.
+  - A `--sign-command` only report has signCommand and no codesign or
+    notarization fields.
+
+CLI error paths (exit codes and JSON)
+-------------------------------------
+$ ./build/tureen build --project <fixture> --target linux-x64 --format dmg --offline --json
+{"ok":false,"error":{"code":"E_UNSUPPORTED","message":"format dmg is not implemented for linux-x64",...},"exit":4}
+
+$ ./build/tureen build --project <fixture> --target linux-x64 --codesign DeveloperID --offline --json
+{"ok":false,"error":{"code":"E_UNSUPPORTED","message":"--codesign and --notarize sign a macOS .app",...},"exit":4}
+
+$ ./build/tureen build --project <fixture> --target macos-arm64 --notarize profile --offline --json
+{"ok":false,"error":{"code":"E_USAGE","message":"--notarize requires --codesign <identity>; notarization needs a hardened-runtime signature",...},"exit":2}
+
+$ ./build/tureen build --project <fixture> --target macos-arm64 --codesign X --sign-command true --offline --json
+{"ok":false,"error":{"code":"E_USAGE","message":"use either --codesign or --sign-command, not both",...},"exit":2}
+
+These are also asserted by `cli_store` (runtime/tests/cli/store.sh), which
+passes in `ctest`.
+
+End-to-end build path on this Mac (throwaway origin, fake signer tools)
+----------------------------------------------------------------------
+A second CLI was built with `-DTUREEN_TRUSTED_KEYS=<throwaway minisign key>`
+and never shipped. A local origin held the release `tureen-runtime`, its
+manifest was signed with minisign 0.12, and the CLI fetched it into a
+temporary store. The reference `modules` app was built with real `hdiutil`
+and fake `codesign`/`xcrun` scripts on PATH (they record argv and succeed).
+
+$ tureen build --project modules --target macos-arm64 --profile minimal \
+    --skip-frontend --offline --json --out out/app
+{"ok":true,"format":"app","artifact":".../tureen-modules-0.3.0-macos-arm64.zip",
+ "bytes":288104,"signed":false,...}
+(no `signing` field)
+
+$ tureen build ... --format dmg --out out/dmg
+{"ok":true,"format":"dmg","artifact":".../tureen-modules-0.3.0-macos-arm64.dmg",
+ "bytes":605403,...}
+$ hdiutil verify <artifact.dmg>
+hdiutil: verify: checksum of "...dmg" is VALID
+
+$ tureen build ... --codesign "Fake ID" --out out/sign
+{"ok":true,"signed":true,"signing":{"codesign":"Fake ID","binaries":1,...}}
+fake codesign log (2 calls):
+  --force --options runtime --timestamp --sign Fake ID .../Contents/MacOS/tureen-modules
+  --force --options runtime --timestamp --sign Fake ID .../Tureen modules.app
+
+$ tureen build ... --codesign "Fake ID" --notarize p7a-profile --out out/notarize
+{"ok":true,"signed":true,"signing":{"codesign":"Fake ID","binaries":1,
+ "notarized":true,"profile":"p7a-profile","stapled":true,...}}
+fake xcrun log (app):
+  notarytool submit .../.tureen-package-*/artifact --wait --keychain-profile p7a-profile
+  stapler staple .../Tureen modules.app
+  stapler validate .../Tureen modules.app
+
+$ tureen build ... --format dmg --codesign "Fake ID" --notarize p7a-profile
+{"ok":true,"format":"dmg","signing":{"notarized":true,"stapled":true,...}}
+fake xcrun log (dmg):
+  notarytool submit .../.tureen-package-*/artifact.dmg --wait --keychain-profile p7a-profile
+  stapler staple .../artifact.dmg
+  stapler validate .../artifact.dmg
+$ hdiutil verify <artifact.dmg>
+hdiutil: verify: checksum of "...dmg" is VALID
+
+Nested order through the full build path (externalBin + resources containing
+Helper.app, each with a Mach-O header):
+{"signing":{"codesign":"Fake ID","binaries":3,"nestedBundles":1,...}}
+fake codesign log:
+  .../Contents/Resources/resources/Helper.app/Contents/MacOS/helper
+  .../Contents/Resources/resources/Helper.app
+  .../Contents/MacOS/tool
+  .../Contents/MacOS/tureen-modules
+  .../Tureen modules.app
+
+Failure paths (no artifact directory is created or written):
+- fake codesign exits 5:
+  E_SIGN_FAILED, "codesign failed for Contents/MacOS/tureen-modules (exit 5)", exit 1
+- fake notarytool exits 1:
+  E_SIGN_FAILED, "notarization failed (exit 1)", exit 1
+- fake notarytool exits 0 with "status: Invalid":
+  E_SIGN_FAILED, "notarytool did not report \"status: Accepted\"...", exit 1
+
+UNVERIFIED on this machine
+--------------------------
+$ security find-identity -v -p codesigning
+     0 valid identities found
+
+- No Developer ID Application identity is installed, so a real
+  `codesign --timestamp` run, notarization through Apple's service,
+  stapling against a real ticket, `spctl`/Gatekeeper acceptance and a
+  Finder launch of a signed app are UNVERIFIED.
+- The end-to-end run above used a throwaway origin and fake signer tools;
+  it verifies the CLI flow, not Apple's services.
+- DMG reproducibility is UNVERIFIED: hdiutil reads no SOURCE_DATE_EPOCH.

@@ -14,7 +14,9 @@
 #include <unordered_map>
 #include <vector>
 
+#include "grant_store.h"
 #include "json.h"
+#include "manifest.h"
 #include "policy.h"
 #include "tureen/pal.h"
 
@@ -163,7 +165,19 @@ struct WindowOptions {
   std::string url = "tureen://app/index.html";
   bool devtools = false;
   bool visible = true;  // false: opened hidden, shown by set_window_visible or focus_window
+  // True only for windows created from tureen.json `windows[]`. Persisted
+  // grants (ADR 0013) apply to these windows, never to `window.create`.
+  bool from_manifest = false;
   void (*initial_load)(int ok) = nullptr;
+  // Window chrome (P5a). The manifest and window.create set these.
+  int min_width = 0, min_height = 0;  // content minimum; 0: no minimum
+  bool center = true;                 // ignored when a state entry restores a position
+  std::string background_color;       // "#RRGGBB" or "#RRGGBBAA"; empty: default
+  TitleBarStyle title_bar_style = TitleBarStyle::Visible;
+  bool hidden_title = false;
+  WindowTheme theme = WindowTheme::System;
+  bool prevent_overflow = true;  // keep the window inside the visible screen
+  bool state = false;            // persist and restore geometry under `label`
 };
 
 struct WindowInfo {
@@ -179,6 +193,15 @@ struct SessionGrant {
   uint64_t id = 0;
   std::string permission, scope, value;
   bool tree = false;  // also everything below `value`
+  int64_t added_at = 0;  // epoch milliseconds
+};
+
+// The outcome of Runtime::revoke_grant.
+struct GrantRevocation {
+  bool found = false;
+  bool persisted = false;
+  bool saved = true;  // false: the persisted store could not be rewritten
+  int error = 0;      // errno when saved is false
 };
 
 class TaskPool;
@@ -216,13 +239,27 @@ class Runtime {
 
   // ---- running ----
   tureen_status init();  // registers callbacks and the scheme
-  std::optional<uint64_t> open_window(const WindowOptions &opts);
-  void close_window(uint64_t window_id);
+  // `status` is set to the PAL result when the window cannot be created; a
+  // platform that does not support the requested chrome returns
+  // TUREEN_UNSUPPORTED.
+  std::optional<uint64_t> open_window(const WindowOptions &opts, tureen_status *status = nullptr);
+  void close_window(uint64_t window_id);  // force close: bypasses the close guard
+  // Close guard (ADR 0016). request_close closes the window when force is set
+  // or no guard applies; with a guard it emits window.close-requested once and
+  // keeps the window open, returning false. set_close_guard(false) also clears
+  // a pending request. cancel_close keeps the window open and cancels a quit
+  // that was waiting on it.
+  bool request_close(uint64_t window_id, bool force = false);
+  void set_close_guard(uint64_t window_id, bool enabled);
+  void cancel_close(uint64_t window_id);
   std::optional<uint64_t> window_by_label(std::string_view label) const;
   std::optional<WindowInfo> window_info(uint64_t window_id) const;
   std::vector<WindowInfo> windows() const;
   bool set_window_title(uint64_t window_id, const std::string &title);
   bool set_window_size(uint64_t window_id, int width, int height);
+  // Starts a drag with the current mouse-down. TUREEN_UNSUPPORTED when the
+  // platform has no current mouse event or the pointer button is not held.
+  tureen_status start_window_drag(uint64_t window_id);
   bool focus_window(uint64_t window_id);
   bool set_window_visible(uint64_t window_id, bool visible);
   int run();
@@ -261,6 +298,11 @@ class Runtime {
                                std::string_view value, bool subtree = false) const;
   // The usual E_PERMISSION_DENIED result for a failed check_scope.
   Result denied(const policy::Decision &d) const;
+  // Runtime-owned paths that the page must not read or write through a path
+  // scope: a value equal to or below one of them is denied with
+  // "reserved-path", even when an allow rule matches. Registered before the
+  // modules run, for files the runtime keeps outside the page's reach.
+  void add_private_path(std::string path);
   // Session grants: a scope value for one window and one permission, valid
   // until the window closes or the grant is revoked. They never grant a
   // permission the window lacks. Returns the grant id (0 if the window is gone).
@@ -268,6 +310,28 @@ class Runtime {
                              bool tree);
   bool revoke_session_grant(uint64_t window_id, uint64_t grant_id);
   std::vector<SessionGrant> session_grants(uint64_t window_id) const;
+
+  // ---- persistent grants (ADR 0013) ----
+  // Configures the app-global store at <app data>/.tureen/grants.json, makes
+  // the directory runtime-private and loads the file. Call before the first
+  // window is opened; a bad file is ignored and reported through `log`.
+  void configure_grant_store(std::string app_data_dir, std::string app_id,
+                             std::function<void(const char *level, const std::string &message)> log = {});
+  // Window state (P5a): loads <app data>/window-state.json. Call before the
+  // first window is opened. A malformed file or entry is ignored and reported
+  // through `log`; the file is page-writable, so the values are never trusted
+  // and every restored geometry is clamped to the visible screen.
+  void configure_window_state(std::string app_data_dir,
+                              std::function<void(const char *level, const std::string &message)> log = {});
+  // Adds a persisted fs:read or fs:write grant for a window created from
+  // tureen.json windows[]. Returns the stable grant id, or 0 when persistence
+  // is unavailable or the window may not own a persisted grant.
+  uint64_t add_persisted_grant(uint64_t window_id, std::string permission, std::string value, bool tree);
+  // Revokes a session grant, or a persisted grant of this manifest window.
+  // A persisted deletion is written before the policy changes.
+  GrantRevocation revoke_grant(uint64_t window_id, uint64_t grant_id);
+  // Persisted entries whose label is this manifest window's label.
+  std::vector<grants::Entry> persisted_grants(uint64_t window_id) const;
   // Called on the main thread after a window closed (its calls are gone).
   void on_window_closed(std::function<void(uint64_t window_id)> fn);
   // The PAL window of a window id and back (nullptr / 0 if gone).
@@ -288,8 +352,23 @@ class Runtime {
   bool handle_navigate(tureen_window *w, const char *url);
   void handle_close(tureen_window *w);
   void handle_document(tureen_window *w);
+  // Native close and quit requests: return nonzero to allow, zero to veto.
+  // handle_quit_request calls tureen_pal_quit when every guarded window
+  // allows, so a platform's Cmd+Q path never stops the loop directly.
+  int handle_close_request(tureen_window *w);
+  int handle_quit_request();
+  // The window moved or changed size: start or restart the debounced save.
+  void handle_window_geometry(tureen_window *w);
 
  private:
+  friend struct RuntimeImpl;
+  // Asks every guarded window; returns true when none vetoes. Emits at most
+  // one window.close-requested per window until it answers.
+  bool quit_gate();
+  // Window state: reads a window's geometry into the in-memory map and writes
+  // the file. save_all_window_states runs before a quit and on last close.
+  void save_window_state(uint64_t window_id);
+  void save_all_window_states();
   Limits limits_;
   std::unique_ptr<RuntimeImpl> impl_;
 };

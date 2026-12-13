@@ -34,6 +34,18 @@ def validate(doc, fmt, cache):
     jsonschema.Draft7Validator(json.loads(data), format_checker=checker).validate(doc)
 
 
+def imported(binary, platform):
+    text = subprocess.check_output(["objdump", "-p", binary], text=True)
+    if platform == "macos":
+        if "Mach header" not in text:
+            raise ValueError("expected a Mach-O artifact runtime")
+        # LLVM objdump prints the path after `name` for LC_LOAD_DYLIB.
+        return re.findall(r"^\s+name\s+(\S+)", text, re.M)
+    if not re.search(r"(file format elf|file format pei-)", text):
+        raise ValueError("expected ELF or PE artifact runtime")
+    return re.findall(r"^\s*(?:NEEDED|DLL Name:)\s+(\S+)", text, re.M)
+
+
 def generate(artifact, kind, platform, profile, version, binary):
     digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
     selectors = {kind, f"{platform}-{kind}"}
@@ -52,11 +64,8 @@ def generate(artifact, kind, platform, profile, version, binary):
             raise ValueError("missing dependency version: " + name)
         deps[name] = (v, spec.get("license"))
     # Include compiler/OS imports, not just libraries explicitly named by CMake.
-    imports = subprocess.check_output(["objdump", "-p", binary], text=True)
-    for name in re.findall(r"^\s*(?:NEEDED|DLL Name:)\s+(\S+)", imports, re.M):
+    for name in imported(binary, platform):
         deps.setdefault(name, (None, None))
-    if not re.search(r"(file format elf|file format pei-)", imports):
-        raise ValueError("expected ELF or PE artifact runtime")
     modules = []
     if kind != "cli":
         tiers = {"minimal": ["core"], "standard": ["core", "std"], "full": ["core", "std", "opt"]}[profile]
@@ -102,7 +111,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("artifact", type=Path)
     p.add_argument("--kind", choices=["app", "runtime", "cli"], required=True)
-    p.add_argument("--platform", choices=["linux", "windows"], required=True)
+    p.add_argument("--platform", choices=["linux", "windows", "macos"], required=True)
     p.add_argument("--version", required=True)
     p.add_argument("--profile", choices=["minimal", "standard", "full"], default="minimal")
     p.add_argument("--binary", type=Path, help="extracted executable for an archive")

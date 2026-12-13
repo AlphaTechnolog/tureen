@@ -185,6 +185,10 @@ int64_t tureen_pal_now_ns() {
 tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_window **out) {
   std::string prefix = std::string(development ? kDevOrigin : "tureen://app") + "/";
   if (opened || strncmp(d->url, prefix.c_str(), prefix.size())) return TUREEN_UNSUPPORTED;
+  // Desktop window chrome has no meaning for one full-screen activity.
+  if (d->title_bar_style != TUREEN_TITLE_BAR_VISIBLE || d->hidden_title || d->theme != TUREEN_THEME_SYSTEM ||
+      d->min_width > 0 || d->min_height > 0 || (d->background_color && *d->background_color))
+    return TUREEN_UNSUPPORTED;
   ui->CallVoidMethod(activity, ui->GetMethodID(cls, "open", "([B[B)V"), bytes(d->url), bytes({d->init_js,d->init_js_len}));
   if (ui->ExceptionCheck()) return TUREEN_ERROR;
   opened = true;
@@ -199,6 +203,21 @@ tureen_status tureen_pal_window_focus(tureen_window *) { return TUREEN_UNSUPPORT
 // One full-screen WebView: it cannot be hidden (window.show and window.hide
 // are desktop operations).
 tureen_status tureen_pal_window_set_visible(tureen_window *, int) { return TUREEN_UNSUPPORTED; }
+// Window chrome and state (P5a) are desktop features.
+tureen_status tureen_pal_window_get_position(tureen_window *, int *, int *) { return TUREEN_UNSUPPORTED; }
+tureen_status tureen_pal_window_set_position(tureen_window *, int, int) { return TUREEN_UNSUPPORTED; }
+// Window dragging (P5b) has no native title bar on Android.
+tureen_status tureen_pal_window_start_drag(tureen_window *) { return TUREEN_UNSUPPORTED; }
+tureen_status tureen_pal_window_set_maximized(tureen_window *, int) { return TUREEN_UNSUPPORTED; }
+tureen_status tureen_pal_window_get_maximized(tureen_window *, int *) { return TUREEN_UNSUPPORTED; }
+tureen_status tureen_pal_window_get_fullscreen(tureen_window *, int *) { return TUREEN_UNSUPPORTED; }
+tureen_status tureen_pal_window_get_decorations(tureen_window *, int *decorations) {
+  if (decorations) *decorations = 0;
+  return TUREEN_OK;
+}
+tureen_status tureen_pal_screen_work_area(int, int, int, int, int *, int *, int *, int *) {
+  return TUREEN_UNSUPPORTED;
+}
 tureen_status tureen_pal_window_snapshot(tureen_window *, tureen_snapshot_done, void *) { return TUREEN_UNSUPPORTED; }
 const char *tureen_pal_webview_version() { return "Android System WebView"; }
 tureen_status tureen_pal_webview_eval(tureen_window *, const char *, size_t) {
@@ -218,6 +237,7 @@ tureen_status tureen_pal_reply(tureen_reply *r, const uint8_t *s, size_t n) {
 }
 const char *tureen_pal_scheme_url(tureen_scheme_request *r) { return r->url.c_str(); }
 const char *tureen_pal_scheme_method(tureen_scheme_request *r) { return r->method.c_str(); }
+const char *tureen_pal_scheme_header(tureen_scheme_request *, const char *) { return nullptr; }
 tureen_status tureen_pal_scheme_body(tureen_scheme_request *, const uint8_t **, size_t *) { return TUREEN_UNSUPPORTED; }
 tureen_status tureen_pal_scheme_finish(tureen_scheme_request *r, int status, const char *mime, const char *headers,
                                        const uint8_t *data, size_t len) {

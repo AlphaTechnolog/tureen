@@ -6,7 +6,7 @@
     "window:read": "List windows and read their title, size and visibility.",
     "window:create": "Open new windows on pages of the app.",
     "window:close": "Close windows.",
-    "window:modify": "Change the title, size, focus and visibility of windows."
+    "window:modify": "Move windows with the mouse, and change their title, size, focus or visibility."
   },
   "ops": [
     {
@@ -69,7 +69,16 @@
           "title": { "type": "string", "maxLength": 1024 },
           "width": { "type": "integer", "minimum": 100, "maximum": 16384 },
           "height": { "type": "integer", "minimum": 100, "maximum": 16384 },
-          "visible": { "type": "boolean", "description": "False opens the window hidden; window.show shows it. Default true." }
+          "minWidth": { "type": "integer", "minimum": 0, "maximum": 16384, "description": "Content minimum width in logical pixels. 0: no minimum. Default 0." },
+          "minHeight": { "type": "integer", "minimum": 0, "maximum": 16384, "description": "Content minimum height in logical pixels. 0: no minimum. Default 0." },
+          "visible": { "type": "boolean", "description": "False opens the window hidden; window.show shows it. Default true." },
+          "center": { "type": "boolean", "description": "Center the window on its screen. Ignored when a saved window state restores a position. Default true." },
+          "backgroundColor": { "type": "string", "format": "color", "description": "\"#RRGGBB\" or \"#RRGGBBAA\" behind the page. Default: the platform background." },
+          "titleBarStyle": { "type": "string", "enum": ["visible", "hidden", "overlay"], "description": "macOS: hidden and overlay draw the content under a transparent title bar. GTK and Windows return E_UNSUPPORTED for hidden and overlay. Default visible." },
+          "hiddenTitle": { "type": "boolean", "description": "Hide the title text. macOS only; GTK and Windows return E_UNSUPPORTED. Default false." },
+          "theme": { "type": "string", "enum": ["system", "light", "dark"], "description": "Window appearance. Default system. GTK approximates dark with the global application preference; Windows returns E_UNSUPPORTED for light and dark." },
+          "state": { "type": "boolean", "description": "Persist x, y, width, height and maximized under the label in $APPDATA/window-state.json and restore them at start. Default false." },
+          "preventOverflow": { "type": "boolean", "description": "Keep the window inside the visible screen. Default true." }
         },
         "required": ["label"]
       },
@@ -82,7 +91,42 @@
     },
     {
       "op": "window.close",
-      "summary": "Close a window.",
+      "summary": "Close a window. With a close guard enabled, the runtime emits window.close-requested and keeps the window open unless force is true.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string", "format": "window-label", "description": "Target window. Default: the calling window." },
+          "force": { "type": "boolean", "description": "Close even when a close guard is enabled. Default false." }
+        }
+      },
+      "result": { "type": "null" },
+      "permission": "window:close",
+      "scope": { "name": "window", "kind": "value", "param": "label" },
+      "platforms": ["linux", "windows", "macos"],
+      "since": "0.3.0",
+      "stability": "experimental"
+    },
+    {
+      "op": "window.setCloseGuard",
+      "summary": "Ask the page before the window closes. With the guard on, the native close button, window.close without force, Cmd+W and app quit emit window.close-requested and keep the window open. The page answers by calling window.close with force true or window.cancelClose. Enabling a guard that is already on does nothing; disabling clears a pending request.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string", "format": "window-label", "description": "Target window. Default: the calling window." },
+          "enabled": { "type": "boolean" }
+        },
+        "required": ["enabled"]
+      },
+      "result": { "type": "null" },
+      "permission": "window:close",
+      "scope": { "name": "window", "kind": "value", "param": "label" },
+      "platforms": ["linux", "windows", "macos"],
+      "since": "0.7.0",
+      "stability": "experimental"
+    },
+    {
+      "op": "window.cancelClose",
+      "summary": "Cancel a pending close request and keep the window open. Does nothing when no close request is pending.",
       "params": {
         "type": "object",
         "properties": {
@@ -93,7 +137,23 @@
       "permission": "window:close",
       "scope": { "name": "window", "kind": "value", "param": "label" },
       "platforms": ["linux", "windows", "macos"],
-      "since": "0.3.0",
+      "since": "0.7.0",
+      "stability": "experimental"
+    },
+    {
+      "op": "window.startDragging",
+      "summary": "Start moving a window with the mouse. Call it from a mousedown handler: where the platform needs the current mouse event, the operation returns E_UNSUPPORTED outside one. WKWebView reports no support for -webkit-app-region, so custom title bars call this or use data-tauri-drag-region.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string", "format": "window-label", "description": "Target window. Default: the calling window." }
+        }
+      },
+      "result": { "type": "null" },
+      "permission": "window:modify",
+      "scope": { "name": "window", "kind": "value", "param": "label" },
+      "platforms": ["linux", "windows", "macos"],
+      "since": "0.7.0",
       "stability": "experimental"
     },
     {
@@ -180,6 +240,13 @@
       "platforms": ["linux", "windows", "macos"],
       "since": "0.6.0",
       "stability": "experimental"
+    }
+  ],
+  "events": [
+    {
+      "event": "window.close-requested",
+      "summary": "The window was asked to close. Call window.close with force true to close it, or window.cancelClose to keep it open. A second request while one is pending emits no second event.",
+      "payload": { "type": "object", "properties": {} }
     }
   ]
 }

@@ -9,7 +9,7 @@ Tier: **std**. Import: `import { menu } from "@tureen/api"`.
 
 | Permission | Grants |
 |---|---|
-| `menu:set` | Set or remove the menu bar of the calling window and show context menus. |
+| `menu:set` | Set or remove the menu bar of the calling window, show context menus and change menu items. |
 
 Grant them in a capability of `tureen.json`. `menu:*` grants every permission of the module.
 
@@ -25,6 +25,47 @@ Set the menu bar of the calling window; an empty array removes it. Top-level ite
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `items` | `object[]` | yes |  |
+
+Result:
+
+```ts
+null
+```
+
+### `menu.setItem`
+
+Change one item of the current window menu and rebuild the menu. Fields that are not given keep their value. A role item or a submenu parent is rejected.
+
+- Permission: `menu:set`
+- Platforms: linux, macos, windows
+- Since 0.7.0, experimental
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string (≤ 64 bytes)` | yes | The id of the item to change. |
+| `label` | `string (≤ 256 bytes)` | no | New text; "-" is not allowed. |
+| `enabled` | `boolean` | no |  |
+| `checked` | `boolean` | no | Only for items that were created as check items. |
+| `accelerator` | `string (≤ 32 bytes)` | no | New shortcut; an empty string removes it. |
+
+Result:
+
+```ts
+null
+```
+
+### `menu.setSubmenuItems`
+
+Replace the items of a submenu of the current window menu and rebuild the menu, keeping the other items. The app role is not allowed here.
+
+- Permission: `menu:set`
+- Platforms: linux, macos, windows
+- Since 0.7.0, experimental
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | `string (≤ 64 bytes)` | yes | The id of the submenu to fill. |
 | `items` | `object[]` | yes |  |
 
 Result:
@@ -55,7 +96,7 @@ string
 
 ### `menu.click`
 
-The user picked an item of the window menu.
+The user picked a custom item of the window menu. Role items do not emit this event.
 
 Payload:
 

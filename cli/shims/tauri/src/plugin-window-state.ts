@@ -1,5 +1,5 @@
 // @module @tauri-apps/plugin-window-state
-// @map saveWindowState partial window:read Saves the size of the current window in localStorage; position and maximized state are not implemented.
+// @map saveWindowState partial window:read Saves the size of the current window in localStorage; set "state": true in tureen.json for native position, size and maximized restore.
 // @map restoreStateCurrent partial window:modify Restores the saved size of the current window.
 // @map restoreState partial window:modify Restores the saved size of a window by label.
 // @map filename mapped - Returns the localStorage key prefix.

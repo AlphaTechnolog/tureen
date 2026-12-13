@@ -1,0 +1,56 @@
+P8 integration evidence
+=======================
+
+Host: macOS 27.0.1 (build 26A434), arm64, Apple clang 21.0.0.
+Date: 2026-12-12.
+Branch: feat/tauri-parity-apis (P0-P8).
+
+$ cmake --build build --target generate
+tureen-opgen: 19 modules, 81 operations
+git status --porcelain: clean
+
+$ cmake --build build -j 8
+[100%] Built target tureen
+
+$ ctest --test-dir build --output-on-failure
+100% tests passed out of 42
+Total Test time (real) = 50.19 sec
+
+$ (cd sdk/api && npx -p typescript@5.9.3 tsc -p . --noEmit)
+exit 0
+
+$ (cd cli/shims/tauri && npx -p typescript@5.9.3 tsc -p . --noEmit)
+exit 0
+
+$ node --test runtime/tests/bridge_tauri.mjs
+4 pass, 0 fail
+
+$ python3 scripts/check-links.py
+checked 145 files, 0 problem(s)
+
+$ npx markdownlint-cli2 "**/*.md"
+144 files, 0 issues
+
+$ scripts/check-public-content.sh
+public-content check passed (1257 files, 0 private terms)
+The check ran on a Linux host with bash 5.2.37. macOS /bin/bash is 3.2 and
+does not provide mapfile; the script is otherwise unchanged.
+
+Coverage
+--------
+
+The 42 CTest targets include the runtime, policy, module, PAL (Cocoa),
+asset, dev-asset, bridge, CLI, migration and process suites. The new
+P1-P7 scenarios are covered by test_modules, test_runtime, test_ops,
+test_pal_cocoa, bridge_tauri.mjs, cli_migrate and cli_migrate_port.
+
+Unverified
+----------
+
+- GTK and Windows PAL runtime behavior (code review and cross-build only;
+  not run on those hosts).
+- Real Developer ID signing, notarization, stapling and Gatekeeper
+  acceptance (no signing identity in this environment).
+- A real GUI drag of a custom title bar.
+- Migration against a real Tauri application; the fixtures are synthetic.
+- macOS x64 and cross-architecture packaging.

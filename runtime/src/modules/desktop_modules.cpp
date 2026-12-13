@@ -1,6 +1,7 @@
 // dialog, clipboard, shell, notification, menu, dragdrop, tray, deeplink and
 // http: modules that call the platform layer (include/tureen/pal_modules.h).
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <set>
 
@@ -47,22 +48,32 @@ bool bool_arg(const Request &r, const char *k) {
   return v && v->is_bool() && v->as_bool();
 }
 
-// ---- menus: JSON items -> tureen_menu_item trees that own their strings ----
+// ---- menus: JSON items -> a model that can be mutated, then to PAL trees ----
 
-struct MenuTree {
-  std::vector<std::unique_ptr<std::string>> strings;
-  std::vector<std::unique_ptr<std::vector<tureen_menu_item>>> levels;
-  std::vector<tureen_menu_item> *root = nullptr;
-  size_t total = 0;
+const std::set<std::string> &menu_roles() {
+  static const std::set<std::string> roles = {
+      "about", "services", "hide", "hideOthers", "showAll", "quit", "close", "minimize",
+      "zoom",  "fullscreen", "undo", "redo",    "cut",     "copy", "paste", "selectAll",
+      "app",
+  };
+  return roles;
+}
 
-  const char *keep(const std::string &s) {
-    strings.push_back(std::make_unique<std::string>(s));
-    return strings.back()->c_str();
-  }
+// One parsed menu item. The window menu keeps this per window so that
+// menu.setItem and menu.setSubmenuItems can change it and rebuild through the
+// PAL without losing the rest of the tree.
+struct MenuNode {
+  std::string id, label, accelerator, role;
+  bool enabled = true;
+  int checked = -1;  // -1: not a check item; 0 or 1: check item
+  bool submenu = false;  // the item had an `items` array (possibly empty)
+  std::vector<MenuNode> items;
 };
 
-bool build_menu(MenuTree &t, const json::Value &items, int depth, std::vector<tureen_menu_item> *&out,
-                std::string &error, std::set<std::string> *ids) {
+// `top_level` is true only for the items of the window menu bar: the `app`
+// role belongs there. `total` and `ids` are shared by the whole tree.
+bool parse_menu(const json::Value &items, int depth, bool top_level, std::vector<MenuNode> &out, size_t &total,
+                std::set<std::string> *ids, std::string &error) {
   if (!items.is_array()) {
     error = "items: expected an array";
     return false;
@@ -71,10 +82,9 @@ bool build_menu(MenuTree &t, const json::Value &items, int depth, std::vector<tu
     error = "items: at most 4 levels";
     return false;
   }
-  t.levels.push_back(std::make_unique<std::vector<tureen_menu_item>>());
-  out = t.levels.back().get();
+  int app_menus = 0;
   for (const auto &it : items.items()) {
-    if (++t.total > 512) {
+    if (++total > 512) {
       error = "items: at most 512 items in a menu";
       return false;
     }
@@ -82,47 +92,155 @@ bool build_menu(MenuTree &t, const json::Value &items, int depth, std::vector<tu
       error = "items: expected objects";
       return false;
     }
-    tureen_menu_item m{};
-    m.enabled = 1;
-    m.checked = -1;
-    std::string label;
+    MenuNode m;
+    bool checked_given = false;
     for (const auto &f : it.fields()) {
       const std::string &k = f.first;
       const json::Value &v = f.second;
       if (k == "label" && v.is_string() && v.text().size() <= 256) {
-        label = v.text();
-        m.label = t.keep(v.text());
+        m.label = v.text();
       } else if (k == "id" && v.is_string() && !v.text().empty() && v.text().size() <= 64) {
-        m.id = t.keep(v.text());
-        if (ids) ids->insert(v.text());
+        m.id = v.text();
+        if (ids && !ids->insert(m.id).second) {
+          error = "items: duplicate id \"" + m.id + "\"";
+          return false;
+        }
       } else if (k == "enabled" && v.is_bool()) {
         m.enabled = v.as_bool();
       } else if (k == "checked" && v.is_bool()) {
         m.checked = v.as_bool();
+        checked_given = true;
       } else if (k == "accelerator" && v.is_string() && v.text().size() <= 32) {
-        m.accelerator = t.keep(v.text());
+        m.accelerator = v.text();
+      } else if (k == "role" && v.is_string() && v.text().size() <= 32) {
+        m.role = v.text();
       } else if (k == "items") {
-        std::vector<tureen_menu_item> *sub = nullptr;
-        if (!build_menu(t, v, depth + 1, sub, error, ids)) return false;
-        m.items = sub->data();
-        m.count = sub->size();
+        if (!parse_menu(v, depth + 1, false, m.items, total, ids, error)) return false;
+        m.submenu = true;
       } else {
         error = "items: invalid property \"" + k + "\"";
         return false;
       }
     }
-    if (!m.label) {
+    if (m.label.empty()) {
       error = "items: every item needs a label";
       return false;
     }
-    for (char c : label)
+    for (char c : m.label)
       if (static_cast<unsigned char>(c) < 0x20) {
         error = "items: control characters in a label";
         return false;
       }
-    out->push_back(m);
+    if (m.label == "-") {
+      if (!m.id.empty() || !m.role.empty() || m.submenu || checked_given || !m.accelerator.empty()) {
+        error = "items: a separator cannot have an id, role, items, checked or accelerator";
+        return false;
+      }
+      out.push_back(std::move(m));
+      continue;
+    }
+    if (!m.role.empty()) {
+      if (!menu_roles().count(m.role)) {
+        error = "items: unknown role \"" + m.role + "\"";
+        return false;
+      }
+      if (!m.id.empty()) {
+        error = "items: a role item cannot have an id";
+        return false;
+      }
+      if (!m.accelerator.empty()) {
+        error = "items: a role item cannot have an accelerator";
+        return false;
+      }
+      if (checked_given) {
+        error = "items: a role item cannot be a check item";
+        return false;
+      }
+      if (m.role == "app") {
+        if (!top_level || depth != 1) {
+          error = "items: the app role is only valid as a top-level window menu item";
+          return false;
+        }
+        if (++app_menus > 1) {
+          error = "items: at most one app role item";
+          return false;
+        }
+        m.submenu = true;  // an app menu without custom items is still a menu
+      } else if (m.submenu) {
+        error = "items: a role item cannot have items";
+        return false;
+      }
+    }
+    out.push_back(std::move(m));
   }
   return true;
+}
+
+struct MenuTree {
+  std::vector<std::unique_ptr<std::string>> strings;
+  std::vector<std::unique_ptr<std::vector<tureen_menu_item>>> levels;
+
+  const char *keep(const std::string &s) {
+    strings.push_back(std::make_unique<std::string>(s));
+    return strings.back()->c_str();
+  }
+};
+
+void emit_menu(MenuTree &t, const std::vector<MenuNode> &nodes, std::vector<tureen_menu_item> *&out) {
+  static const tureen_menu_item kEmptySubmenu{};
+  t.levels.push_back(std::make_unique<std::vector<tureen_menu_item>>());
+  out = t.levels.back().get();
+  for (const MenuNode &n : nodes) {
+    tureen_menu_item m{};
+    m.label = t.keep(n.label);
+    if (!n.id.empty()) m.id = t.keep(n.id);
+    if (!n.accelerator.empty()) m.accelerator = t.keep(n.accelerator);
+    if (!n.role.empty()) m.role = t.keep(n.role);
+    m.enabled = n.enabled ? 1 : 0;
+    m.checked = n.checked;
+    if (n.submenu) {
+      std::vector<tureen_menu_item> *sub = nullptr;
+      emit_menu(t, n.items, sub);
+      m.items = sub->empty() ? &kEmptySubmenu : sub->data();
+      m.count = sub->size();
+    }
+    out->push_back(m);
+  }
+}
+
+// Builds one PAL tree from JSON (popups and tray menus, which are not kept).
+bool build_menu(MenuTree &t, const json::Value &items, std::vector<tureen_menu_item> *&out, std::string &error) {
+  std::vector<MenuNode> nodes;
+  size_t total = 0;
+  std::set<std::string> ids;
+  if (!parse_menu(items, 1, false, nodes, total, &ids, error)) return false;
+  emit_menu(t, nodes, out);
+  return true;
+}
+
+MenuNode *find_menu_node(std::vector<MenuNode> &nodes, const std::string &id, int *depth = nullptr, int here = 1) {
+  for (MenuNode &n : nodes) {
+    if (n.id == id) {
+      if (depth) *depth = here;
+      return &n;
+    }
+    if (MenuNode *found = find_menu_node(n.items, id, depth, here + 1)) return found;
+  }
+  return nullptr;
+}
+
+size_t count_menu_nodes(const std::vector<MenuNode> &nodes) {
+  size_t n = nodes.size();
+  for (const MenuNode &x : nodes) n += count_menu_nodes(x.items);
+  return n;
+}
+
+void collect_menu_ids(const std::vector<MenuNode> &nodes, const MenuNode *skip, std::set<std::string> &ids) {
+  for (const MenuNode &n : nodes) {
+    if (&n == skip) continue;
+    if (!n.id.empty()) ids.insert(n.id);
+    collect_menu_ids(n.items, skip, ids);
+  }
 }
 
 // ---- base64 for http responseType "base64" ----
@@ -218,9 +336,11 @@ struct Desktop {
   Runtime *rt = nullptr;
   StdContext *ctx = nullptr;
   std::set<uint64_t> drop_windows;
+  std::map<uint64_t, std::string> drop_grants;  // window -> none|session|persistent
+  std::map<uint64_t, std::pair<int, int>> drag_at;  // last known drag position
   std::map<uint64_t, uint64_t> notifications;  // notification id -> window id
   uint64_t tray_owner = 0;
-  std::set<std::string> menu_ids;  // ids of the current window menus (not checked; for debugging)
+  std::map<uint64_t, std::vector<MenuNode>> menus;  // window -> parsed menu bar
 
   ~Desktop() { tureen_pal_set_module_callbacks(nullptr); }
 };
@@ -231,12 +351,52 @@ json::Value id_payload(const char *id) {
   return p;
 }
 
+// The persisted store keeps portable paths; the API reports the platform's
+// form, like dialog results and drag/drop events, so both grant kinds agree.
+std::string native_path(const std::string &path) {
+#if defined(_WIN32)
+  return std::filesystem::u8path(path).make_preferred().u8string();
+#else
+  return path;
+#endif
+}
+
+// Drag phases and drops share one gate: the platform enabled drops for the
+// window and the window may receive dragdrop events.
+bool drag_allowed(Desktop *ds, uint64_t wid) {
+  return wid != 0 && ds->drop_windows.count(wid) != 0 &&
+         ds->rt->check_scope(wid, "dragdrop:receive", "dragdrop", "value", "").allowed;
+}
+
+// The paths of a drag the page may see: canonical and inside its fs:read
+// scope. Enter and over never add a grant; only a drop is consent.
+json::Value drag_paths(Desktop *ds, uint64_t wid, const char *const *paths, size_t count) {
+  json::Value list = json::Value::array();
+  for (size_t i = 0; i < count && i < 4096; i++) {
+    auto p = resolve_path(paths[i] ? paths[i] : "");
+    if (!p) continue;
+    if (ds->rt->check_scope(wid, "fs:read", "fs", "path", *p).allowed) list.push(json::Value::string(*p));
+  }
+  return list;
+}
+
+void put_position(const std::pair<int, int> &at, json::Value &payload) {
+  json::Value pos = json::Value::object();
+  pos.set("x", json::Value::number(at.first));
+  pos.set("y", json::Value::number(at.second));
+  payload.set("position", std::move(pos));
+}
+
 }  // namespace
 
 void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
   auto d = std::make_shared<Desktop>();
   d->rt = &rt;
   d->ctx = &ctx;
+  // Persisted grants (ADR 0013) are app-global and live in the same private
+  // directory as the program overrides. Load before any window exists.
+  rt.configure_grant_store(ctx.dirs.app_data, ctx.app.id,
+                           [&ctx](const char *level, const std::string &message) { app_log(ctx, level, message); });
   tureen_pal_module_callbacks cb{};
   cb.ctx = d.get();
   cb.on_menu = [](void *c, tureen_window *w, const char *id) {
@@ -264,24 +424,91 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
   cb.on_drop = [](void *c, tureen_window *w, const char *const *paths, size_t count) {
     auto *ds = static_cast<Desktop *>(c);
     uint64_t wid = ds->rt->window_id_of(w);
-    if (!wid || !ds->drop_windows.count(wid) ||
-        !ds->rt->check_scope(wid, "dragdrop:receive", "dragdrop", "value", "").allowed) return;
+    if (!drag_allowed(ds, wid)) return;
+    std::string grant = ds->drop_grants.count(wid) ? ds->drop_grants[wid] : "none";
+    auto add_grant = [&](const std::string &path, bool folder) {
+      if (grant == "session") {
+        ds->rt->add_session_grant(wid, "fs:read", "fs", path, folder);
+        return;
+      }
+      if (grant == "persistent" && ds->rt->add_persisted_grant(wid, "fs:read", path, folder)) return;
+      // A dynamic window or an unavailable store falls back to a session grant.
+      ds->rt->add_session_grant(wid, "fs:read", "fs", path, folder);
+    };
     json::Value list = json::Value::array();
     int64_t denied = 0;
     for (size_t i = 0; i < count && i < 4096; i++) {
-      std::string path = paths[i] ? paths[i] : "";
-      auto p = ds->rt->check_scope(wid, "fs:read", "fs", "path", path).allowed ? resolve_path(path) : std::nullopt;
-      if (p && ds->rt->check_scope(wid, "fs:read", "fs", "path", *p).allowed) list.push(json::Value::string(*p));
+      // A dropped path is resolved first: the grant, the scope check and the
+      // event all name the canonical path. A path without an allow rule can
+      // become a user grant; deny rules, a missing fs:read permission, a
+      // reserved path and an invalid path stay withheld and are never granted.
+      auto p = resolve_path(paths[i] ? paths[i] : "");
+      if (!p) {
+        denied++;
+        continue;
+      }
+      std::error_code ec;
+      bool folder = std::filesystem::is_directory(std::filesystem::u8path(*p), ec) && !ec;
+      policy::Decision decision = ds->rt->check_scope(wid, "fs:read", "fs", "path", *p);
+      bool deliver = decision.allowed;
+      if (grant != "none" && (deliver || decision.reason == policy::reason::kScopeNotAllowed)) {
+        // The user drop is consent: with a grant mode, add the grant before
+        // the event names the path, then require fs:read again.
+        add_grant(*p, folder);
+        deliver = ds->rt->check_scope(wid, "fs:read", "fs", "path", *p).allowed;
+      }
+      if (deliver) list.push(json::Value::string(*p));
       else denied++;
     }
     json::Value payload = json::Value::object();
     payload.set("paths", std::move(list));
     payload.set("denied", json::Value::number(denied));
+    auto at = ds->drag_at.find(wid);
+    if (at != ds->drag_at.end()) put_position(at->second, payload);
+    ds->drag_at.erase(wid);
     ds->rt->emit(wid, "dragdrop.drop", payload, true);
+  };
+  cb.on_drag_enter = [](void *c, tureen_window *w, const char *const *paths, size_t count, int has_position, int x,
+                        int y) {
+    auto *ds = static_cast<Desktop *>(c);
+    uint64_t wid = ds->rt->window_id_of(w);
+    if (!drag_allowed(ds, wid)) return;
+    if (has_position) ds->drag_at[wid] = {x, y};
+    json::Value payload = json::Value::object();
+    payload.set("paths", drag_paths(ds, wid, paths, count));
+    if (has_position) put_position({x, y}, payload);
+    ds->rt->emit(wid, "dragdrop.enter", payload, true);
+  };
+  cb.on_drag_over = [](void *c, tureen_window *w, const char *const *paths, size_t count, int has_position, int x,
+                       int y) {
+    auto *ds = static_cast<Desktop *>(c);
+    uint64_t wid = ds->rt->window_id_of(w);
+    if (!drag_allowed(ds, wid)) return;
+    if (has_position) ds->drag_at[wid] = {x, y};
+    json::Value payload = json::Value::object();
+    payload.set("paths", drag_paths(ds, wid, paths, count));
+    if (has_position) put_position({x, y}, payload);
+    ds->rt->emit(wid, "dragdrop.over", payload, true);
+  };
+  cb.on_drag_leave = [](void *c, tureen_window *w, const char *const *paths, size_t count, int has_position, int x,
+                        int y) {
+    auto *ds = static_cast<Desktop *>(c);
+    uint64_t wid = ds->rt->window_id_of(w);
+    if (!drag_allowed(ds, wid)) return;
+    json::Value payload = json::Value::object();
+    payload.set("paths", drag_paths(ds, wid, paths, count));
+    // Leave carries the last known position when the platform reports none.
+    if (has_position) put_position({x, y}, payload);
+    else if (ds->drag_at.count(wid)) put_position(ds->drag_at[wid], payload);
+    ds->drag_at.erase(wid);
+    ds->rt->emit(wid, "dragdrop.leave", payload, true);
   };
   tureen_pal_set_module_callbacks(&cb);
   rt.on_window_closed([d](uint64_t wid) {
+    d->menus.erase(wid);
     d->drop_windows.erase(wid);
+    d->drop_grants.erase(wid);
+    d->drag_at.erase(wid);
     for (auto it = d->notifications.begin(); it != d->notifications.end();)
       it = it->second == wid ? d->notifications.erase(it) : std::next(it);
     if (d->tray_owner == wid) {
@@ -315,6 +542,7 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
     Responder resp;
     uint64_t window;
     tureen_file_dialog_mode mode;
+    bool persist = false;
   };
   auto file_dialog = [&rt](Request &r, tureen_file_dialog_mode mode) {
     tureen_window *w = rt.native_window(r.window_id);
@@ -330,7 +558,7 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
     dd.default_name = name.empty() ? nullptr : name.c_str();
     dd.filters = fs.filters.data();
     dd.filter_count = fs.filters.size();
-    auto *call = new FileCall{&rt, r.responder, r.window_id, mode};
+    auto *call = new FileCall{&rt, r.responder, r.window_id, mode, bool_arg(r, "persist")};
     tureen_status s = tureen_pal_dialog_file(
         w, &dd,
         [](void *c, tureen_status st, const char *const *paths, size_t count) {
@@ -345,8 +573,27 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
             auto p = resolve_path(paths[i] ? paths[i] : "");
             if (!p) continue;
             // The pick widens the fs scope of this window only; deny rules
-            // and the missing fs permission still apply.
-            fc->rt->add_session_grant(fc->window, save ? "fs:write" : "fs:read", "fs", *p, folder);
+            // and the missing fs permission still apply. A save pick grants
+            // read and write: the app must be able to read back the file it
+            // just chose. With persist, the grant is stored for the next run;
+            // a window that cannot own a persisted grant gets a session grant
+            // instead. A repeated pick does not duplicate an existing grant.
+            auto has_session = [&](const char *permission) {
+              for (const auto &g : fc->rt->session_grants(fc->window))
+                if (g.scope == "fs" && g.permission == permission && g.value == *p && g.tree == folder) return true;
+              return false;
+            };
+            auto grant = [&](const char *permission) {
+              if (fc->persist && fc->rt->add_persisted_grant(fc->window, permission, *p, folder)) return;
+              if (has_session(permission)) return;
+              fc->rt->add_session_grant(fc->window, permission, "fs", *p, folder);
+            };
+            if (save) {
+              grant("fs:write");
+              grant("fs:read");
+            } else {
+              grant("fs:read");
+            }
             if (first.empty()) first = *p;
             list.push(json::Value::string(*p));
           }
@@ -393,20 +640,32 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
   rt.register_op("dialog.confirm", kInteractive, [message](Request &r) { message(r, true); });
   rt.register_op("dialog.listGrants", {}, [&rt](Request &r) {
     json::Value a = json::Value::array();
+    auto add = [&a](uint64_t id, const std::string &path, const std::string &access, bool tree, bool persisted,
+                    int64_t added_at) {
+      json::Value o = json::Value::object();
+      o.set("id", json::Value::number(static_cast<int64_t>(id)));
+      o.set("path", json::Value::string(path));
+      o.set("access", json::Value::string(access));
+      o.set("recursive", json::Value::boolean(tree));
+      o.set("persisted", json::Value::boolean(persisted));
+      o.set("addedAt", json::Value::number(added_at));
+      a.push(std::move(o));
+    };
     for (const auto &g : rt.session_grants(r.window_id)) {
       if (g.scope != "fs") continue;
-      json::Value o = json::Value::object();
-      o.set("id", json::Value::number(static_cast<int64_t>(g.id)));
-      o.set("path", json::Value::string(g.value));
-      o.set("access", json::Value::string(g.permission == "fs:write" ? "write" : "read"));
-      o.set("recursive", json::Value::boolean(g.tree));
-      a.push(std::move(o));
+      add(g.id, native_path(g.value), g.permission == "fs:write" ? "write" : "read", g.tree, false, g.added_at);
+    }
+    for (const auto &g : rt.persisted_grants(r.window_id)) {
+      if (g.scope != "fs") continue;
+      add(g.id, native_path(g.value), g.permission == "fs:write" ? "write" : "read", g.tree, true, g.added_at);
     }
     r.responder.respond(Result::ok(std::move(a)));
   });
   rt.register_op("dialog.revokeGrant", {}, [&rt](Request &r) {
     uint64_t id = static_cast<uint64_t>(r.args.get("id")->as_int().value_or(0));
-    r.responder.respond(Result::ok(json::Value::boolean(rt.revoke_session_grant(r.window_id, id))));
+    GrantRevocation rev = rt.revoke_grant(r.window_id, id);
+    if (rev.found && !rev.saved) return r.responder.respond(io_error("the grant store", rev.error));
+    r.responder.respond(Result::ok(json::Value::boolean(rev.found)));
   });
 
   // ---- clipboard ----
@@ -457,16 +716,39 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
   });
 
   // ---- shell ----
-  rt.register_op("shell.open", {}, [](Request &r) {
-    const std::string &url = r.args.get("url")->text();
+  // Opens a document or folder that already exists and is in the fs:read
+  // scope. Symlinks are resolved first. Programs and application bundles are
+  // refused by the PAL, which also never passes the path through a shell.
+  auto open_existing_path = [&rt](Request &r, const std::string &path, bool reveal) {
+    auto resolved = resolve_path(path);
+    if (!resolved)
+      return r.responder.respond(Result::error(code::kInvalidArgument, "path: expected an absolute path"));
+    std::error_code ec;
+    auto st = std::filesystem::status(std::filesystem::u8path(*resolved), ec);
+    if (ec || !(std::filesystem::is_regular_file(st) || std::filesystem::is_directory(st)))
+      return r.responder.respond(Result::error(code::kNotFound, "path: expected an existing file or folder"));
+    if (!allow_path(rt, r, "fs:read", *resolved)) return;
+    tureen_status s = reveal ? tureen_pal_reveal_path(resolved->c_str()) : tureen_pal_open_path(resolved->c_str());
+    r.responder.respond(s == TUREEN_OK ? Result::ok() : failed(s, reveal ? "revealing the path" : "opening the path"));
+  };
+  rt.register_op("shell.open", {}, [open_existing_path](Request &r) {
+    const json::Value *url = r.args.get("url");
+    const json::Value *path = r.args.get("path");
+    if ((url != nullptr) == (path != nullptr))
+      return r.responder.respond(Result::error(code::kInvalidArgument, "pass exactly one of url and path"));
+    if (path) return open_existing_path(r, path->text(), false);
+    const std::string &text = url->text();
     static const char *kSchemes[] = {"http://", "https://", "mailto:", "file://"};
     bool ok = false;
-    for (const char *s : kSchemes) ok = ok || url.rfind(s, 0) == 0;
-    if (!ok || !scoped_url(url))
+    for (const char *s : kSchemes) ok = ok || text.rfind(s, 0) == 0;
+    if (!ok || !scoped_url(text))
       return r.responder.respond(
           Result::error(code::kInvalidArgument, "url: only http, https, mailto and file URLs are opened"));
-    tureen_status s = tureen_pal_open_uri(url.c_str());
+    tureen_status s = tureen_pal_open_uri(text.c_str());
     r.responder.respond(s == TUREEN_OK ? Result::ok() : failed(s, "opening the URL"));
+  });
+  rt.register_op("shell.reveal", {}, [open_existing_path](Request &r) {
+    open_existing_path(r, r.args.get("path")->text(), true);
   });
 
   // ---- notification ----
@@ -485,16 +767,106 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
   });
 
   // ---- menu ----
-  rt.register_op("menu.setWindowMenu", {}, [&rt](Request &r) {
+  auto rebuild_menu = [&rt](uint64_t wid, const std::vector<MenuNode> &model) {
+    tureen_window *w = rt.native_window(wid);
+    if (!w) return TUREEN_INVALID_ARGUMENT;
+    MenuTree t;
+    std::vector<tureen_menu_item> *items = nullptr;
+    emit_menu(t, model, items);
+    return tureen_pal_window_set_menu(w, items ? items->data() : nullptr, items ? items->size() : 0);
+  };
+  rt.register_op("menu.setWindowMenu", {}, [&rt, d, rebuild_menu](Request &r) {
     tureen_window *w = rt.native_window(r.window_id);
     if (!w) return r.responder.respond(Result::error(code::kNotFound, "the window is gone"));
-    MenuTree t;
+    std::vector<MenuNode> model;
+    size_t total = 0;
+    std::set<std::string> ids;
     std::string error;
-    std::vector<tureen_menu_item> *items = nullptr;
-    if (!build_menu(t, *r.args.get("items"), 1, items, error, nullptr))
+    if (!parse_menu(*r.args.get("items"), 1, true, model, total, &ids, error))
       return r.responder.respond(Result::error(code::kInvalidArgument, error));
-    tureen_status s = tureen_pal_window_set_menu(w, items->data(), items->size());
-    r.responder.respond(s == TUREEN_OK ? Result::ok() : failed(s, "window menus"));
+    tureen_status s = rebuild_menu(r.window_id, model);
+    if (s != TUREEN_OK) return r.responder.respond(failed(s, "window menus"));
+    d->menus[r.window_id] = std::move(model);
+    r.responder.respond(Result::ok());
+  });
+  rt.register_op("menu.setItem", {}, [&rt, d, rebuild_menu](Request &r) {
+    tureen_window *w = rt.native_window(r.window_id);
+    if (!w) return r.responder.respond(Result::error(code::kNotFound, "the window is gone"));
+    const json::Value *idv = r.args.get("id");
+    if (!idv || !idv->is_string() || idv->text().empty() || idv->text().size() > 64)
+      return r.responder.respond(Result::error(code::kInvalidArgument, "id: expected 1-64 characters"));
+    auto it = d->menus.find(r.window_id);
+    if (it == d->menus.end())
+      return r.responder.respond(Result::error(code::kNotFound, "no window menu is set"));
+    MenuNode *node = find_menu_node(it->second, idv->text());
+    if (!node)
+      return r.responder.respond(Result::error(code::kNotFound, "no menu item with id \"" + idv->text() + "\""));
+    if (!node->role.empty())
+      return r.responder.respond(Result::error(code::kInvalidArgument, "a role item cannot be changed by id"));
+    if (node->submenu)
+      return r.responder.respond(
+          Result::error(code::kInvalidArgument, "a submenu parent cannot be changed by menu.setItem; use menu.setSubmenuItems"));
+    MenuNode old = *node;
+    MenuNode updated = old;
+    for (const auto &f : r.args.fields()) {
+      const std::string &k = f.first;
+      const json::Value &v = f.second;
+      if (k == "id") continue;
+      if (k == "label" && v.is_string() && v.text().size() <= 256 && v.text() != "-") {
+        for (char c : v.text())
+          if (static_cast<unsigned char>(c) < 0x20)
+            return r.responder.respond(Result::error(code::kInvalidArgument, "label: control characters"));
+        updated.label = v.text();
+      } else if (k == "enabled" && v.is_bool()) {
+        updated.enabled = v.as_bool();
+      } else if (k == "checked" && v.is_bool() && node->checked >= 0) {
+        updated.checked = v.as_bool();
+      } else if (k == "accelerator" && v.is_string() && v.text().size() <= 32) {
+        updated.accelerator = v.text();
+      } else {
+        return r.responder.respond(Result::error(code::kInvalidArgument, "invalid field \"" + k + "\""));
+      }
+    }
+    *node = std::move(updated);
+    tureen_status s = rebuild_menu(r.window_id, it->second);
+    if (s != TUREEN_OK) {
+      *node = std::move(old);
+      r.responder.respond(failed(s, "window menus"));
+      return;
+    }
+    r.responder.respond(Result::ok());
+  });
+  rt.register_op("menu.setSubmenuItems", {}, [&rt, d, rebuild_menu](Request &r) {
+    tureen_window *w = rt.native_window(r.window_id);
+    if (!w) return r.responder.respond(Result::error(code::kNotFound, "the window is gone"));
+    const json::Value *idv = r.args.get("id");
+    if (!idv || !idv->is_string() || idv->text().empty() || idv->text().size() > 64)
+      return r.responder.respond(Result::error(code::kInvalidArgument, "id: expected 1-64 characters"));
+    auto it = d->menus.find(r.window_id);
+    if (it == d->menus.end())
+      return r.responder.respond(Result::error(code::kNotFound, "no window menu is set"));
+    int depth = 0;
+    MenuNode *node = find_menu_node(it->second, idv->text(), &depth);
+    if (!node)
+      return r.responder.respond(Result::error(code::kNotFound, "no menu item with id \"" + idv->text() + "\""));
+    if (!node->submenu)
+      return r.responder.respond(Result::error(code::kInvalidArgument, "the item is not a submenu"));
+    std::vector<MenuNode> replacement;
+    size_t total = count_menu_nodes(it->second) - count_menu_nodes(node->items);
+    std::set<std::string> ids;
+    collect_menu_ids(it->second, node, ids);
+    if (!node->id.empty()) ids.insert(node->id);
+    std::string error;
+    if (!parse_menu(*r.args.get("items"), depth + 1, false, replacement, total, &ids, error))
+      return r.responder.respond(Result::error(code::kInvalidArgument, error));
+    std::vector<MenuNode> old = std::move(node->items);
+    node->items = std::move(replacement);
+    tureen_status s = rebuild_menu(r.window_id, it->second);
+    if (s != TUREEN_OK) {
+      node->items = std::move(old);
+      return r.responder.respond(failed(s, "window menus"));
+    }
+    r.responder.respond(Result::ok());
   });
   rt.register_op("menu.popup", kInteractive, [&rt](Request &r) {
     tureen_window *w = rt.native_window(r.window_id);
@@ -502,7 +874,7 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
     auto t = std::make_unique<MenuTree>();
     std::string error;
     std::vector<tureen_menu_item> *items = nullptr;
-    if (!build_menu(*t, *r.args.get("items"), 1, items, error, nullptr))
+    if (!build_menu(*t, *r.args.get("items"), items, error))
       return r.responder.respond(Result::error(code::kInvalidArgument, error));
     struct Call {
       Responder resp;
@@ -529,8 +901,16 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
     if (!w) return r.responder.respond(Result::error(code::kNotFound, "the window is gone"));
     tureen_status s = tureen_pal_window_set_drop(w, on);
     if (s != TUREEN_OK) return r.responder.respond(failed(s, "file drops"));
-    if (on) d->drop_windows.insert(r.window_id);
-    else d->drop_windows.erase(r.window_id);
+    if (on) {
+      d->drop_windows.insert(r.window_id);
+      d->drag_at.erase(r.window_id);
+      std::string grant = str_arg(r, "grant", "none");
+      d->drop_grants[r.window_id] = grant == "session" || grant == "persistent" ? grant : "none";
+    } else {
+      d->drop_windows.erase(r.window_id);
+      d->drop_grants.erase(r.window_id);
+      d->drag_at.erase(r.window_id);
+    }
     r.responder.respond(Result::ok());
   };
   rt.register_op("dragdrop.enable", {}, [set_drop](Request &r) { set_drop(r, true); });
@@ -549,7 +929,7 @@ void register_desktop(Runtime &rt, StdContext &ctx, Profile profile) {
     std::vector<tureen_menu_item> *items = nullptr;
     json::Value none = json::Value::array();
     const json::Value *it = r.args.get("items");
-    if (!build_menu(t, it ? *it : none, 1, items, error, nullptr))
+    if (!build_menu(t, it ? *it : none, items, error))
       return r.responder.respond(Result::error(code::kInvalidArgument, error));
     std::string tooltip = str_arg(r, "tooltip");
     tureen_status s = tureen_pal_tray_set(tooltip.c_str(),

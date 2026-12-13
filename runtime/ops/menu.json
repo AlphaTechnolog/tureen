@@ -3,7 +3,7 @@
   "summary": "Window menu bars and context menus. Item clicks arrive as menu.click events in the window that owns the menu.",
   "tier": "std",
   "permissions": {
-    "menu:set": "Set or remove the menu bar of the calling window and show context menus."
+    "menu:set": "Set or remove the menu bar of the calling window, show context menus and change menu items."
   },
   "ops": [
     {
@@ -40,6 +40,29 @@
                   "maxLength": 32,
                   "description": "Shortcut shown in the menu, such as \"Ctrl+S\" (window menus only)."
                 },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "about",
+                    "services",
+                    "hide",
+                    "hideOthers",
+                    "showAll",
+                    "quit",
+                    "close",
+                    "minimize",
+                    "zoom",
+                    "fullscreen",
+                    "undo",
+                    "redo",
+                    "cut",
+                    "copy",
+                    "paste",
+                    "selectAll",
+                    "app"
+                  ],
+                  "description": "Native role. The platform maps it to its standard action; the item has no id and emits no menu.click. app is only valid at the top level and merges its items with the standard application menu."
+                },
                 "items": {
                   "type": "array",
                   "items": {},
@@ -68,6 +91,143 @@
         "windows"
       ],
       "since": "0.6.0",
+      "stability": "experimental"
+    },
+    {
+      "op": "menu.setItem",
+      "summary": "Change one item of the current window menu and rebuild the menu. Fields that are not given keep their value. A role item or a submenu parent is rejected.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "The id of the item to change."
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "New text; \"-\" is not allowed."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "checked": {
+            "type": "boolean",
+            "description": "Only for items that were created as check items."
+          },
+          "accelerator": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "New shortcut; an empty string removes it."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "result": {
+        "type": "null"
+      },
+      "permission": "menu:set",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "since": "0.7.0",
+      "stability": "experimental"
+    },
+    {
+      "op": "menu.setSubmenuItems",
+      "summary": "Replace the items of a submenu of the current window menu and rebuild the menu, keeping the other items. The app role is not allowed here.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "The id of the submenu to fill."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "description": "Returned in menu.click events. Items without an id are labels for submenus."
+                },
+                "label": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "description": "Text; \"-\" for a separator."
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Default true."
+                },
+                "checked": {
+                  "type": "boolean",
+                  "description": "Shows a check mark when set."
+                },
+                "accelerator": {
+                  "type": "string",
+                  "maxLength": 32,
+                  "description": "Shortcut shown in the menu, such as \"Ctrl+S\"."
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "about",
+                    "services",
+                    "hide",
+                    "hideOthers",
+                    "showAll",
+                    "quit",
+                    "close",
+                    "minimize",
+                    "zoom",
+                    "fullscreen",
+                    "undo",
+                    "redo",
+                    "cut",
+                    "copy",
+                    "paste",
+                    "selectAll"
+                  ],
+                  "description": "Native role. The platform maps it to its standard action; the item has no id and emits no menu.click."
+                },
+                "items": {
+                  "type": "array",
+                  "items": {},
+                  "maxItems": 64,
+                  "description": "Submenu items, same shape, at most 4 levels."
+                }
+              },
+              "required": [
+                "label"
+              ]
+            },
+            "maxItems": 64
+          }
+        },
+        "required": [
+          "id",
+          "items"
+        ]
+      },
+      "result": {
+        "type": "null"
+      },
+      "permission": "menu:set",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "since": "0.7.0",
       "stability": "experimental"
     },
     {
@@ -104,6 +264,28 @@
                   "maxLength": 32,
                   "description": "Shortcut shown in the menu, such as \"Ctrl+S\" (window menus only)."
                 },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "about",
+                    "services",
+                    "hide",
+                    "hideOthers",
+                    "showAll",
+                    "quit",
+                    "close",
+                    "minimize",
+                    "zoom",
+                    "fullscreen",
+                    "undo",
+                    "redo",
+                    "cut",
+                    "copy",
+                    "paste",
+                    "selectAll"
+                  ],
+                  "description": "Native role. The platform maps it to its standard action; the item has no id and emits no menu.click."
+                },
                 "items": {
                   "type": "array",
                   "items": {},
@@ -138,7 +320,7 @@
   "events": [
     {
       "event": "menu.click",
-      "summary": "The user picked an item of the window menu.",
+      "summary": "The user picked a custom item of the window menu. Role items do not emit this event.",
       "payload": {
         "type": "object",
         "properties": {

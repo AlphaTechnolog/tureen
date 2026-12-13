@@ -59,8 +59,8 @@ Differences from Tauri, intended as improvements (to be validated):
 2. **Deny wins.** When capabilities overlap, an explicit deny anywhere beats an
    allow anywhere, and `tureen doctor` warns about overlapping grants.
 3. **User-granted scopes are revocable.** Paths the user picked in a dialog are
-   added to a session scope by default; persisting them is explicit and
-   listable/revocable via the API.
+   added to a session scope by default; persisting them is explicit, and both
+   kinds are listable and revocable via the API.
 
 ### Enforcement point
 
@@ -102,12 +102,12 @@ maintainer security review that this document requires.
 | Scopes | Kinds `path`, `url` and `value`. Allow rules count only from capabilities that grant the permission; deny rules count from every applicable capability. A scope marked `required` denies unless an allow rule matches. |
 | Missing scope value | Window operations without `label` act on the calling window, so the scope is checked against the caller's label. Other optional scope parameters that are absent are not checked. |
 | Paths | Lexical normalization only: separators, `.` and repeated separators; relative paths and `..` segments are denied (`scope-value-invalid`). Matching is case-insensitive on Windows and macOS. Symlink resolution belongs to modules that touch the file system; Phase 3 has none. |
-| Scope variables | `$APPDATA`, `$APPCONFIG`, `$APPCACHE`, `$APPLOG`, `$HOME`, `$TEMP`, `$RESOURCE`, `$DOCUMENT`, `$DOWNLOAD`. A variable's value is compared as literal text, so glob characters in a user's path do not widen a rule. An unknown or unresolved variable matches nothing. |
+| Scope variables | `$APPDATA`, `$APPCONFIG`, `$APPCACHE`, `$APPLOG`, `$HOME`, `$TEMP`, `$RESOURCE`, `$EXEDIR`, `$DOCUMENT`, `$DOWNLOAD`. A variable's value is compared as literal text, so glob characters in a user's path do not widen a rule. An unknown or unresolved variable matches nothing. |
 | Explanations | Errors carry `details` with `reason` and `permission`. Dev mode (`TUREEN_DEV=1`) adds the capability, the matching rule, the checked value and the full trace. `tureen permissions explain` prints the same decision without running the app. |
 
 Stable reasons: `allowed`, `no-op-permission`, `no-capability`,
 `permission-denied`, `scope-denied`, `scope-not-allowed`,
-`scope-value-invalid`, `unsupported-platform`; the CLI adds
+`scope-value-invalid`, `reserved-path`, `unsupported-platform`; the CLI adds
 `invalid-arguments`.
 
 `tureen doctor` (Phase 4) warns when two capabilities grant the same
@@ -128,12 +128,14 @@ has **not** had the maintainer security review that this document requires.
 
 | Area | Implementation |
 |---|---|
-| Session grants (rule 3) | A path picked in `dialog.open` or `dialog.save` becomes a grant for the calling window only: `fs:read` for open, `fs:write` for save, the folder and everything below it for a folder pick. Grants live in memory, end when the window closes, and are listed and revoked with `dialog.listGrants` and `dialog.revokeGrant`. Persisting them is **not implemented**. Deny rules in `tureen.json` still win over a grant. |
+| Grants (rule 3) | A path picked in `dialog.open` or `dialog.save` becomes a grant for the calling window only: `fs:read` for open, and both `fs:write` and `fs:read` for save (the app must be able to read back what it wrote), the folder and everything below it for a folder pick. A repeated pick reuses the grant for the same path and kind instead of adding a duplicate. Session grants live in memory, end when the window closes, and are listed and revoked with `dialog.listGrants` and `dialog.revokeGrant`. With `persist: true` the pick is also stored in the app-global `$APPDATA/.tureen/grants.json` (directory `0700`, file `0600`, atomic replace) under the manifest window label; the store is capped at 1024 entries and 1 MiB and a malformed, oversized, duplicate or unknown-shape file is ignored with a log line. Persisted entries apply only to windows created from `tureen.json` `windows[]` with that label, never to `window.create`, and only while the window's static capabilities grant the matching permission. A dynamic window or an unavailable store falls back to a session grant and logs it. Both kinds become session-style allow rules: they never grant a permission by themselves, and deny rules in `tureen.json` still win. Symlinks are resolved again at use time, so a swapped target does not match. `dialog.listGrants` reports `persisted` and `addedAt`; a save pick appears twice for the same path, once read and once write. `dialog.revokeGrant` writes the deletion before the policy changes. **VERIFIED** by [`test_modules`](../../runtime/tests/test_modules.cpp) (restart, revoke, label and capability binding, symlink swap, deny wins, file guards and drop grants). Windows file modes are **UNVERIFIED**. |
 | File system | The runtime checks the path lexically; the module then resolves symlinks and checks the resolved path again. On POSIX the final open uses `O_NOFOLLOW`, so a symlink swapped in after the check is not followed. A parent directory swapped between check and use is **not** caught: the window is narrowed, not closed. `fs.watch` checks its grant again before each event and stops when the grant is revoked. |
-| Drag and drop | Dropped paths are resolved and delivered only if `fs:read` allows them; the event reports how many were withheld. A drop does not create a grant. |
-| Process | No shell. Only commands declared in `modules.process.commands` run. Each argument is a literal or a variable checked against an enum, a regex (whole match) or the `fs` scope after symlink resolution. The child gets only the declared environment plus the names in `inheritEnv`. POSIX only. |
+| Local-file assets | `tureen://app/__tureen/file?path=...` requires `fs:read` for the calling window, checks the requested path and the resolved path, refuses directories and non-regular files, and never falls through to packed assets. POSIX opens walk the canonical path with `O_NOFOLLOW` on every component and check the final handle with `fstat`. GET and HEAD only; Range handling is in [API_DESIGN](../core/API_DESIGN.md#asset-protocol), and one response body is capped at 16 MiB. A file over 16 MiB without a satisfiable range returns 416. The route adds no authority beyond `fs.readFile`: no new permission. In `tureen dev`, `tureen-dev-runtime` also starts a loopback listener for media when `TUREEN_DEV_URL` is set: requests must carry a random per-session token in the path, the same `fs:read` and symlink checks apply, CORS allows only the configured dev origin, and a wrong or missing token gets 403. The listener is dev-only; production and `tureen build` open no socket. |
+| Drag and drop | A dropped path is resolved and delivered only if `fs:read` allows it; the event reports how many were withheld. With `grant: "session"` or `"persistent"`, a path whose only obstacle is a missing allow rule becomes a user grant before the event is emitted; a path denied by a deny rule, a missing `fs:read` permission, a reserved path or an invalid path stays withheld and is never granted. A dynamic window gets a session grant when persistence is unavailable. **VERIFIED** by [`drop_grants`](../../runtime/tests/test_modules.cpp). |
+| Close and quit | The close guard is opt-in per window (`window.setCloseGuard`, `window:close`, window scope; the target defaults to the calling window). With the guard on, the native close button, Cmd+W, `window.close` without `force` and app quit emit `window.close-requested` to that window and keep it open. The page answers with `window.close({force:true})` or `window.cancelClose()`; a second request while one is pending is coalesced and there is no timeout. The gate is a lifecycle control, not a security boundary: any page that can receive events can leave its own window open, and force quit remains available. A quit asks every guarded window and is cancelled while any remains guarded; it destroys no window. Only a window granted `window:close` with the target in its `window` scope can enable, cancel or force-close. **VERIFIED** by [`test_modules`](../../runtime/tests/test_modules.cpp) and [`test_pal_cocoa`](../../runtime/tests/test_pal_cocoa.mm) on macOS; GTK and Windows close handlers are **UNVERIFIED** in this phase. |
+| Process | No shell. Only commands declared in `modules.process.commands` run. A command's `program` is a candidate list: an absolute path, a path under `$EXEDIR`, `$RESOURCE` or `$APPDATA`, or a bare name resolved in `PATH`; only those three variables expand for programs. The runtime uses the first existing, executable regular file and logs skipped candidates. A command with `allowOverride` may be pointed at another absolute, regular, executable file through `process.setProgramOverride` (`process:configure`); the runtime follows symlinks, stores the canonical path, and keeps the override app-global in `<app data>/.tureen/program-overrides.json` (directory `0700`, file `0600`). That directory is a registered private path: `fs` and the asset routes deny it with `reserved-path` even when `$APPDATA/**` is allowed. Setting or clearing an override writes an `info` audit record with the command and path. The override file is capped at 256 entries and 1 MiB; malformed, oversized, duplicate-key or unknown-shape content is ignored with a log line, and a missing or non-executable override at use time falls back to the manifest candidates. Each argument is a literal or a variable checked against an enum, a regex (whole match) or the `fs` scope after symlink resolution. The child gets only the declared environment plus the names in `inheritEnv`. POSIX only. **VERIFIED** on macOS by [`test_modules`](../../runtime/tests/test_modules.cpp); Linux is covered by the same POSIX code but was not run in this phase (**UNVERIFIED**). |
 | HTTP | `http:fetch` needs a `url` scope rule. Redirects are not followed by the platform; each `Location` is checked against the scope before the next request, up to `maxRedirects` (default 5). Hop-by-hop and framing headers (`Host`, `Content-Length`, `Connection` and others) are refused. Responses are capped by `maxBytes` (default 16 MiB) and `timeoutMs`. No cookie jar is attached. |
-| Shell | `shell.open` passes only `http`, `https`, `mailto` and `file` URLs that match the `shell` scope to the default handler. |
+| Shell | `shell.open` passes only `http`, `https`, `mailto` and `file` URLs that match the `shell` scope to the default handler. `shell.open` also accepts exactly one `path` instead of `url`, and `shell.reveal` accepts a `path`: both resolve symlinks, require an existing absolute regular file or folder, and require `fs:read` for the resolved path. macOS and Windows refuse programs, application bundles and executable file types; GTK refuses executable-bit files and `.desktop` entries. No path is passed through a shell. **VERIFIED** for the path checks and refusals by [`test_modules`](../../runtime/tests/test_modules.cpp) against the fake PAL and by [`test_pal_cocoa`](../../runtime/tests/test_pal_cocoa.mm) on macOS; GTK and Windows are **UNVERIFIED** (not built or run on those platforms in this phase). |
 | Deep links | Schemes come from `modules.deeplink.schemes`; `http`, `https`, `file`, `tureen`, `javascript`, `data`, `about` and `blob` are refused. URLs arrive as untrusted strings. With `singleInstance` (Linux), the first instance owns the app id as a D-Bus name on the user's session bus and accepts up to 16 URLs from later launches; it delivers only URLs with a declared scheme, without control characters, and only to windows granted `deeplink:read`. Any process of the same user can send URLs this way, as it could by starting the app. Registering schemes with the OS is **not implemented**. |
 | Updater | The manifest must carry a minisign signature from a key in `modules.updater.pubkeys`, name the app id and target, and have a newer version (no downgrades). Every file is checked by size and BLAKE3 before it is staged. Install keeps the previous files and restores them if a step fails. Signature checks use OpenSSL Ed25519 through the CLI's minisign code; no cryptographic primitive is implemented. Endpoints must be `https`, except loopback for tests. |
 
@@ -143,6 +145,16 @@ has **not** had the maintainer security review that this document requires.
   `default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`
   plus the IPC/asset scheme sources. Developers can extend it; `tureen doctor`
   flags `unsafe-eval` and wildcard sources.
+- The local-file route is on the app scheme, so `media-src 'self' blob:` and
+  `img-src 'self' data: blob:` cover it. An app that replaces the CSP must
+  keep `'self'` for those directives. On macOS 27 a dev page on
+  `http://127.0.0.1` loads `tureen://` media with `Range` (**VERIFIED** in
+  [test_pal_cocoa](../../runtime/tests/test_pal_cocoa.mm)); GTK and WebView2
+  are **UNVERIFIED**, so the dev runtime also offers a loopback fallback.
+  Production pages are same-origin. The fallback is authorized by a random
+  per-session token in the URL path plus the same `fs:read` check. The token
+  reaches the dev page because the page already has the app's authority; the
+  runtime never logs it. A local process without the token gets 403.
 - Navigation: top-level navigation outside the app origin is blocked unless
   allowed by `security.navigation.allow`; blocked external links open in the
   default browser only if `shell:open` is granted.
@@ -159,12 +171,38 @@ has **not** had the maintainer security review that this document requires.
 - Operations use handle-relative opens where the OS supports them
   (`openat`-style) to narrow time-of-check/time-of-use races.
 - Symlink traversal out of a scope is denied.
+- Runtime-private paths are denied to every path scope with reason
+  `reserved-path`, even when an allow rule matches. Modules resolve
+  symlinks before the check; the private path is registered from the
+  canonical app data location. The whole `$APPDATA/.tureen` directory is
+  private: a page with `$APPDATA/**` cannot read or write the program
+  override file or `grants.json` through `fs`, process path arguments
+  cannot name them, and the asset route cannot serve them. **VERIFIED** by
+  [`private_paths_deny_scopes`](../../runtime/tests/test_runtime.cpp),
+  [`process_program_override_private_path`](../../runtime/tests/test_modules.cpp)
+  and [`grants_private_path`](../../runtime/tests/test_modules.cpp).
 
 ## Process execution
 
 - No generic shell. `process.spawn` accepts only executables declared in the
   manifest, each with a typed argument schema (fixed args, enum args,
   validated path args, regex-validated strings).
+- A `program` candidate list does not widen the command: every candidate is
+  app-authored, only `$EXEDIR`, `$RESOURCE` and `$APPDATA` expand, and a bare
+  name is resolved in `PATH`. The first existing executable wins; a missing
+  or non-executable candidate is skipped and logged.
+- A user program override only changes the program of a command that opts in
+  with `allowOverride`, never its arguments. The path must be absolute, a
+  regular file and executable; the runtime follows symlinks and stores the
+  canonical path. The app asks the user for the binary; the user's pick is
+  the consent. The page needs `process:configure` (not in the default
+  capability) and cannot supply a program path to `process.run` or
+  `process.spawn`.
+- The override store is opened with `O_NOFOLLOW`, tightened to `0600` in a
+  `0700` directory, read with a 1 MiB cap and written atomically (temporary
+  file, `fsync`, rename). The page's fs scope cannot reach it; see
+  [Paths](#paths). An invalid entry at use time is ignored and the manifest
+  candidates run.
 - Environment is constructed explicitly; the parent environment is not
   inherited unless declared.
 - Sidecars follow the same rule.

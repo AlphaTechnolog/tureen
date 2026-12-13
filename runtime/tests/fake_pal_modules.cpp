@@ -1,4 +1,5 @@
 // Fake standard-module services: scripted answers, recorded calls.
+#include <cstring>
 #include <deque>
 #include <map>
 #include <memory>
@@ -18,10 +19,11 @@ struct DialogCopy {
 DialogCopy g_last;
 std::map<int, std::string> g_clip;
 std::vector<std::string> g_uris;
+std::optional<std::string> g_accent;
 int g_note_state = 1;
 std::vector<std::string> g_notes;
 uint64_t g_next_note = 1;
-std::map<tureen_window *, size_t> g_menus;
+std::map<tureen_window *, std::vector<fake::MenuItemView>> g_menus;
 std::map<tureen_window *, bool> g_drop;
 bool g_tray = false;
 std::string g_tray_tip;
@@ -60,6 +62,7 @@ void reset_modules() {
   g_last = {};
   g_clip.clear();
   g_uris.clear();
+  g_accent.reset();
   g_note_state = 1;
   g_notes.clear();
   g_next_note = 1;
@@ -78,12 +81,32 @@ std::string last_dialog_title() { return g_dialog_title; }
 std::string clipboard(tureen_clip_kind k) { return g_clip[k]; }
 void set_clipboard(tureen_clip_kind k, std::string d) { g_clip[k] = std::move(d); }
 std::vector<std::string> opened_uris() { return g_uris; }
+void set_accent(std::optional<std::string> accent) { g_accent = std::move(accent); }
 void set_notification_state(int s) { g_note_state = s; }
 std::vector<std::string> notifications() { return g_notes; }
 void click_notification(uint64_t id) {
   if (g_mcb.on_notification_click) g_mcb.on_notification_click(g_mcb.ctx, id);
 }
-size_t menu_size(tureen_window *w) { return g_menus.count(w) ? g_menus[w] : 0; }
+namespace {
+void copy_menu_items(const tureen_menu_item *items, size_t count, std::vector<fake::MenuItemView> &out) {
+  for (size_t i = 0; i < count; i++) {
+    fake::MenuItemView v;
+    v.id = items[i].id ? items[i].id : "";
+    v.label = items[i].label ? items[i].label : "";
+    v.accelerator = items[i].accelerator ? items[i].accelerator : "";
+    v.role = items[i].role ? items[i].role : "";
+    v.enabled = items[i].enabled != 0;
+    v.checked = items[i].checked;
+    v.submenu = items[i].items != nullptr;
+    if (v.submenu) copy_menu_items(items[i].items, items[i].count, v.items);
+    out.push_back(std::move(v));
+  }
+}
+}  // namespace
+std::vector<fake::MenuItemView> menu_tree(tureen_window *w) {
+  return g_menus.count(w) ? g_menus[w] : std::vector<fake::MenuItemView>{};
+}
+size_t menu_size(tureen_window *w) { return g_menus.count(w) ? g_menus[w].size() : 0; }
 void click_menu(tureen_window *w, const std::string &id) {
   if (g_mcb.on_menu) g_mcb.on_menu(g_mcb.ctx, w, id.c_str());
 }
@@ -94,6 +117,28 @@ void drop(tureen_window *w, const std::vector<std::string> &paths) {
   for (const auto &s : paths) p.push_back(s.c_str());
   g_mcb.on_drop(g_mcb.ctx, w, p.data(), p.size());
 }
+
+namespace {
+void drag_phase(tureen_window *w, int phase, const std::vector<std::string> &paths, fake::DragPosition at) {
+  if (!drop_enabled(w)) return;
+  auto cb = phase == 0   ? g_mcb.on_drag_enter
+            : phase == 1 ? g_mcb.on_drag_over
+                         : g_mcb.on_drag_leave;
+  if (!cb) return;
+  std::vector<const char *> p;
+  for (const auto &s : paths) p.push_back(s.c_str());
+  cb(g_mcb.ctx, w, p.data(), p.size(), at.valid ? 1 : 0, at.x, at.y);
+}
+}  // namespace
+
+void drag_enter(tureen_window *w, const std::vector<std::string> &paths, fake::DragPosition at) {
+  drag_phase(w, 0, paths, at);
+}
+void drag_over(tureen_window *w, const std::vector<std::string> &paths, fake::DragPosition at) {
+  drag_phase(w, 1, paths, at);
+}
+void drag_leave(tureen_window *w, fake::DragPosition at) { drag_phase(w, 2, {}, at); }
+
 bool tray_visible() { return g_tray; }
 std::string tray_tooltip() { return g_tray_tip; }
 void click_tray() {
@@ -186,6 +231,26 @@ tureen_status tureen_pal_open_uri(const char *uri) {
   return TUREEN_OK;
 }
 
+tureen_status tureen_pal_open_path(const char *path) {
+  if (!path) return TUREEN_INVALID_ARGUMENT;
+  g_uris.emplace_back(path);
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_reveal_path(const char *path) {
+  if (!path) return TUREEN_INVALID_ARGUMENT;
+  g_uris.emplace_back(std::string("reveal:") + path);
+  return TUREEN_OK;
+}
+
+tureen_status tureen_pal_accent_color(char *out, size_t len) {
+  if (!out || len < 8) return TUREEN_INVALID_ARGUMENT;
+  if (!g_accent) return TUREEN_UNSUPPORTED;
+  if (g_accent->size() != 7 || (*g_accent)[0] != '#') return TUREEN_ERROR;
+  std::memcpy(out, g_accent->c_str(), 8);
+  return TUREEN_OK;
+}
+
 int tureen_pal_notification_state(void) { return g_note_state; }
 
 tureen_status tureen_pal_notification_show(const char *title, const char *body, uint64_t *id) {
@@ -198,7 +263,9 @@ tureen_status tureen_pal_notification_show(const char *title, const char *body, 
 
 tureen_status tureen_pal_window_set_menu(tureen_window *w, const tureen_menu_item *items, size_t count) {
   if (!w || (!items && count)) return TUREEN_INVALID_ARGUMENT;
-  g_menus[w] = count;
+  std::vector<fake::MenuItemView> tree;
+  fake::copy_menu_items(items, count, tree);
+  g_menus[w] = std::move(tree);
   return TUREEN_OK;
 }
 

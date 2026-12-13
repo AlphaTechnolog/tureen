@@ -27,6 +27,12 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "@tauri-apps/plugin-dialog" in preview["markdown"]
     manifest = preview["manifest"]
     assert manifest["windows"][0]["url"] == "/editor.html"
+    first = manifest["windows"][0]
+    assert first["minWidth"] == 600 and first["minHeight"] == 400, first
+    assert first["center"] is True and first["preventOverflow"] is False, first
+    assert first["backgroundColor"] == "#1e1e1e", first
+    assert first["titleBarStyle"] == "overlay" and first["hiddenTitle"] is True, first
+    assert first["theme"] == "dark", first
     assert manifest["frontend"]["dist"] == "dist"
     scope = manifest["capabilities"][0]["scopes"]
     assert scope == {"window": {"allow": ["editor"]}, "shell": {"allow": ["https://example.org/docs"]}}
@@ -70,11 +76,20 @@ with tempfile.TemporaryDirectory() as tmp:
     odd = pathlib.Path(shutil.copytree(fixtures / "tauri", root / "odd"))
     conf = odd / "src-tauri/tauri.conf.json"
     data = json.loads(conf.read_text())
-    data["app"]["windows"] = [{"label": "main window", "title": "", "width": 50, "height": 650.5}]
+    data["app"]["windows"] = [
+        {"label": "main window", "title": "", "width": 50, "height": 650.5,
+         "minWidth": -1, "minHeight": "tall", "center": "yes", "backgroundColor": "red",
+         "titleBarStyle": "diagonal", "hiddenTitle": 1, "theme": "sepia", "preventOverflow": "no"},
+        {"label": "transparent", "titleBarStyle": "transparent"},
+    ]
     conf.write_text(json.dumps(data))
     odd_result = run("tauri", odd)
     assert odd_result["manifest"]["windows"][0] == {"label": "main", "url": "/"}, odd_result["manifest"]["windows"]
-    for item in ["window.title", "window.width", "window.height", "window.label: main window"]:
+    assert odd_result["manifest"]["windows"][1]["titleBarStyle"] == "hidden"
+    for item in ["window.title", "window.width", "window.height", "window.label: main window",
+                 "window.minWidth", "window.minHeight", "window.center", "window.backgroundColor",
+                 "window.titleBarStyle", "window.hiddenTitle", "window.theme", "window.preventOverflow",
+                 "window.titleBarStyle: transparent"]:
         assert item in odd_result["markdown"], item
     # A Vite + SvelteKit project: aliases instead of rewritten imports,
     # client-side routes, inline scripts and --check.
@@ -141,6 +156,104 @@ with tempfile.TemporaryDirectory() as tmp:
     (kit / "vite.config.ts").write_text(files["vite.config.ts"])
     code, checked = check(kit)
     assert code == 1 and checked["pending"][0]["item"] == "Vite aliases", checked
+
+    # P7b: bundle metadata, a literal sidecar, a local URI-scheme handler and
+    # the plugin rows that P4a-P6b made stale.
+    bundle = pathlib.Path(shutil.copytree(fixtures / "tauri-bundle", root / "bundle"))
+    preview = run("tauri", bundle)
+    manifest = preview["manifest"]
+    first = manifest["windows"][0]
+    assert first["titleBarStyle"] == "overlay" and first["theme"] == "dark", first
+    assert first["state"] is True, first
+    assert manifest["bundle"] == {
+        "externalBin": [
+            "src-tauri/binaries/notes-helper",
+            "src-tauri/binaries/video-tools-aarch64-apple-darwin",
+            "src-tauri/binaries/video-tools-x86_64-apple-darwin",
+            "src-tauri/binaries/ffmpeg-aarch64-apple-darwin",
+            "src-tauri/binaries/ffmpeg-x86_64-apple-darwin",
+            "src-tauri/binaries/ffprobe-aarch64-apple-darwin",
+        ],
+        "resources": ["src-tauri/resources", "src-tauri/licenses/third-party.txt"],
+        "icon": "src-tauri/icons/icon.icns",
+        "copyright": "Copyright 2026 Example",
+        "macos": {"minimumSystemVersion": "13.0", "category": "public.app-category.productivity"},
+    }, manifest["bundle"]
+    commands = manifest["modules"]["process"]["commands"]
+    assert commands["video-tools"] == {
+        "program": ["$EXEDIR/video-tools-aarch64-apple-darwin",
+                    "$EXEDIR/video-tools-x86_64-apple-darwin", "video-tools"],
+        "args": [],
+    }, manifest["modules"]
+    # The sidecar config and resolve_tool names produce commands with the
+    # staged basenames first, a PATH fallback last and an override hook.
+    assert commands["ffmpeg"]["program"][:2] == [
+        "$EXEDIR/ffmpeg-aarch64-apple-darwin", "$EXEDIR/ffmpeg-x86_64-apple-darwin"], commands["ffmpeg"]
+    assert commands["ffprobe"]["program"][0] == "$EXEDIR/ffprobe-aarch64-apple-darwin", commands["ffprobe"]
+    for tool in ("ffmpeg", "ffprobe"):
+        assert commands[tool]["allowOverride"] is True and commands[tool]["args"] == [], commands[tool]
+        assert commands[tool]["program"][-1] == tool, commands[tool]
+    sidecars = [r for r in preview["native"] if r["item"] == "Command::new_sidecar"]
+    assert sorted(r["status"] for r in sidecars) == ["manual", "partial"], sidecars
+    sidecar = next(r for r in sidecars if r["status"] == "partial")
+    assert sidecar["tureen"] == "bundle.externalBin, process" and "review its args, env and cwd" in sidecar["note"], sidecar
+    uris = [r for r in preview["native"] if r["item"] == "register_uri_scheme_protocol"]
+    assert sorted(r["status"] for r in uris) == ["manual", "partial"], uris
+    local = next(r for r in uris if r["status"] == "partial")
+    assert local["tureen"] == "tureen://app/__tureen/file" and "assetUrl" in local["note"], local
+    assert "rpc" in next(r for r in uris if r["status"] == "manual")["note"]
+    plugins = {r["name"]: r for r in preview["plugins"]}
+    assert plugins["opener"]["tureen"] == "shell.open" and plugins["opener"]["status"] == "partial"
+    assert plugins["persisted-scope"]["status"] == "partial" and "persist" in plugins["persisted-scope"]["note"]
+    assert plugins["window-state"]["status"] == "mapped" and '"state": true' in plugins["window-state"]["note"]
+    assert "bundle.externalBin" in plugins["shell"]["note"]
+    for name in ("clipboard-manager", "dialog", "fs", "http", "notification", "opener", "os",
+                 "persisted-scope", "process", "shell", "updater"):
+        assert plugins[name]["status"] == "partial", (name, plugins[name])
+    for name in ("clipboard-manager", "dialog", "http", "notification", "updater"):
+        assert "Linux only" not in plugins[name]["note"], plugins[name]
+    assert "accentColor" in plugins["os"]["note"]
+    merged = [r for r in preview["project"] if r["file"] == "src-tauri/tauri.sidecar.conf.json"]
+    merge_row = next((r for r in merged if r["item"] == "sidecar config"), None)
+    assert merge_row and merge_row["status"] == "mapped" and "externalBin" in merge_row["note"], merged
+    assert merged and all(r["status"] != "manual" for r in merged), merged
+    assert not any(r["item"] in ("window.titleBarStyle", "window.theme") and r["status"] == "manual"
+                   for r in preview["project"]), preview["project"]
+    assert not any(r["status"] == "manual" for r in preview["plugins"] if r["name"] == "window-state")
+    gaps = {g["item"] for g in preview["gaps"]}
+    assert "Command::new_sidecar" not in gaps and "register_uri_scheme_protocol" not in gaps, gaps
+    assert "sidecar video-tools" in preview["markdown"]
+    project_rows = {(r["item"], r["status"]) for r in preview["project"]}
+    assert ("bundle.externalBin: binaries/video-tools", "partial") in project_rows, project_rows
+    assert ("bundle.icon", "partial") in project_rows, project_rows
+    assert ("bundle.targets", "partial") in project_rows, project_rows
+    assert ("bundle.macOS.dmg", "manual") in project_rows, project_rows
+    for stale in ("Sidecars are not implemented", "Custom URI schemes are not implemented",
+                  "persistent grants are not implemented",
+                  "opening paths and revealing files are not implemented",
+                  "position and maximized state are not implemented",
+                  "Text, HTML and PNG; Linux only"):
+        assert stale not in preview["markdown"], stale
+    written = run("tauri", bundle, "--write")
+    saved = json.loads((bundle / "tureen.json").read_text())
+    assert saved == written["manifest"] and saved["bundle"] == manifest["bundle"]
+    assert saved["modules"]["process"]["commands"]["video-tools"]["program"][-1] == "video-tools"
+    assert not (bundle / "pwned-before-build").exists() and not (bundle / "pwned-script").exists()
+    odd_bundle = pathlib.Path(shutil.copytree(fixtures / "tauri-bundle", root / "bundle-odd"))
+    (odd_bundle / "src-tauri/tauri.sidecar.conf.json").unlink()
+    conf = odd_bundle / "src-tauri/tauri.conf.json"
+    data = json.loads(conf.read_text())
+    data["bundle"] = {"externalBin": ["/usr/local/bin/helper", "../../outside/helper"],
+                      "resources": ["../../outside", "resources/*"], "icon": "icons/icon.png"}
+    conf.write_text(json.dumps(data))
+    odd_result = run("tauri", odd_bundle)
+    odd_bins = odd_result["manifest"].get("bundle", {}).get("externalBin", [])
+    assert odd_bins and all(x.startswith("src-tauri/binaries/video-tools-") for x in odd_bins), odd_bins
+    assert "resources" not in odd_result["manifest"].get("bundle", {}), odd_result["manifest"].get("bundle")
+    odd_rows = {r["item"]: r["status"] for r in odd_result["project"]}
+    for item in ("bundle.externalBin: /usr/local/bin/helper", "bundle.externalBin: ../../outside/helper",
+                 "bundle.resources: ../../outside", "bundle.resources: resources/*", "bundle.icon"):
+        assert odd_rows.get(item) == "manual", (item, odd_rows)
 
     electron = pathlib.Path(shutil.copytree(fixtures / "electron", root / "electron"))
     result = run("electron", electron, "--write")

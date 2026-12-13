@@ -97,3 +97,44 @@ export function stream(id: number): ReadableStream<Uint8Array> {
 export function isPermissionDenied(e: unknown): e is TureenError & { details?: PermissionDetails } {
   return typeof e === "object" && e !== null && (e as { code?: unknown }).code === "E_PERMISSION_DENIED";
 }
+
+const FILE_ROUTE = "/__tureen/file?path=";
+
+interface DevAssetGlobals {
+  __TUREEN_DEV_ASSET_ORIGIN?: unknown;
+  __TUREEN_DEV_ASSET_TOKEN?: unknown;
+}
+
+/**
+ * Returns the URL that makes the WebView serve a local file with Range
+ * support (specs/core/API_DESIGN.md#asset-protocol).
+ *
+ * In a dev page served from `TUREEN_DEV_URL`, `tureen-dev-runtime` injects
+ * the loopback asset origin and a per-session token; the URL is then
+ * `http://127.0.0.1:<port>/<token>/__tureen/file?path=...`. Release pages
+ * use the app origin and no token.
+ *
+ * The helper only formats the URL. The scheme handler or the dev listener
+ * checks `fs:read` for the path and its resolved target; a path outside the
+ * scopes fails with 403. On Windows the app origin is
+ * `https://tureen.localhost`.
+ */
+export function assetUrl(path: string): string {
+  if (typeof path !== "string" || path.length === 0) throw new TypeError("assetUrl: path must be a non-empty string");
+  const g = globalThis as DevAssetGlobals & {
+    location?: { protocol?: string; host?: string; hostname?: string };
+  };
+  const devOrigin = g.__TUREEN_DEV_ASSET_ORIGIN;
+  const devToken = g.__TUREEN_DEV_ASSET_TOKEN;
+  if (typeof devOrigin === "string" && devOrigin.length > 0 && typeof devToken === "string" && devToken.length > 0) {
+    const base = devOrigin.endsWith("/") ? devOrigin.replace(/\/+$/, "") : devOrigin;
+    return `${base}/${devToken}${FILE_ROUTE}${encodeURIComponent(path)}`;
+  }
+  let origin = "tureen://app";
+  const loc = g.location;
+  if (loc) {
+    if (loc.protocol === "https:" && loc.hostname === "tureen.localhost") origin = "https://tureen.localhost";
+    else if (loc.protocol === "tureen:" && loc.host) origin = `tureen://${loc.host}`;
+  }
+  return `${origin}${FILE_ROUTE}${encodeURIComponent(path)}`;
+}

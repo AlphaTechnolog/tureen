@@ -21,17 +21,31 @@ namespace tureen {
 // "modules" in tureen.json: settings of the modules that need them.
 struct ModuleConfig {
   struct Arg {
-    enum class Kind { Literal, Enum, Regex, Path } kind = Kind::Literal;
+    enum class Kind { Literal, Enum, Regex, Path, Group, Block } kind = Kind::Literal;
     std::string value;                // literal text, or the regex
     std::vector<std::string> values;  // enum
     bool write = false;               // path: needs fs:write instead of fs:read
+    // Group and Block: the caller supplies rows of values for the variable
+    // items of `item`; literals come from the template.
+    std::string name;
+    std::vector<Arg> item;
+    size_t max = 128;       // group: rows allowed
+    size_t min = 0;         // group: rows required
+    bool required = false;  // block
   };
   struct Command {
-    std::string program;  // absolute path or a name looked up in PATH
+    // Candidates in order: an absolute path, a path under $EXEDIR, $RESOURCE
+    // or $APPDATA, or a bare name looked up in PATH. The first existing,
+    // executable regular file wins.
+    std::vector<std::string> programs;
+    bool allow_override = false;  // process.setProgramOverride may replace the program
     std::vector<Arg> args;
     std::map<std::string, std::string> env;
     std::vector<std::string> inherit_env;  // names copied from the runtime's environment
     std::string cwd;                       // empty: the app data directory
+    // Block names of which a call provides at most one (for example
+    // "crf" and "bitrate").
+    std::vector<std::string> exclusive;
   };
   std::map<std::string, Command> commands;  // modules.process.commands
   std::vector<std::string> deeplink_schemes;
@@ -85,6 +99,10 @@ std::optional<std::string> resolve_path(const std::string &p);
 // if denied.
 bool allow_path(Runtime &rt, Request &r, const char *permission, const std::string &resolved);
 Result io_error(const std::string &what, int err);
+
+// Appends one JSON record to the app log (the file log.write uses) and to
+// stderr. Runtime-internal audit lines; `fields` must not contain secrets.
+void app_log(const StdContext &ctx, const char *level, const std::string &message, json::Value fields = json::Value());
 
 void register_fs(Runtime &rt, StdContext &ctx);
 void register_store(Runtime &rt, StdContext &ctx);

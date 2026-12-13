@@ -1,1 +1,25 @@
-{"identifier":"org.example.notes","productName":"Notes","version":"1.0.0","build":{"frontendDist":"../dist"},"app":{"windows":[{"label":"editor","title":"Notes","width":900,"url":"editor.html"}]}}
+{
+  "identifier": "org.example.notes",
+  "productName": "Notes",
+  "version": "1.0.0",
+  "build": { "frontendDist": "../dist" },
+  "app": {
+    "windows": [
+      {
+        "label": "editor",
+        "title": "Notes",
+        "width": 900,
+        "height": 640,
+        "minWidth": 600,
+        "minHeight": 400,
+        "center": true,
+        "backgroundColor": "#1e1e1e",
+        "titleBarStyle": "overlay",
+        "hiddenTitle": true,
+        "theme": "dark",
+        "preventOverflow": false,
+        "url": "editor.html"
+      }
+    ]
+  }
+}

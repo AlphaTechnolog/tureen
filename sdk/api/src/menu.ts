@@ -17,6 +17,8 @@ export interface SetWindowMenuParams {
     checked?: boolean;
     /** Shortcut shown in the menu, such as "Ctrl+S" (window menus only). */
     accelerator?: string;
+    /** Native role. The platform maps it to its standard action; the item has no id and emits no menu.click. app is only valid at the top level and merges its items with the standard application menu. */
+    role?: "about" | "services" | "hide" | "hideOthers" | "showAll" | "quit" | "close" | "minimize" | "zoom" | "fullscreen" | "undo" | "redo" | "cut" | "copy" | "paste" | "selectAll" | "app";
     /** Submenu items, same shape, at most 4 levels. */
     items?: unknown[];
   }[];
@@ -32,6 +34,59 @@ export function setWindowMenu(params: SetWindowMenuParams, options?: CallOptions
   return invoke<null>("menu.setWindowMenu", params, options);
 }
 
+export interface SetItemParams {
+  /** The id of the item to change. */
+  id: string;
+  /** New text; "-" is not allowed. */
+  label?: string;
+  enabled?: boolean;
+  /** Only for items that were created as check items. */
+  checked?: boolean;
+  /** New shortcut; an empty string removes it. */
+  accelerator?: string;
+}
+
+/**
+ * Change one item of the current window menu and rebuild the menu. Fields that are not given keep their value. A role item or a submenu parent is rejected.
+ *
+ * Permission: `menu:set`.
+ * @since 0.7.0 (experimental)
+ */
+export function setItem(params: SetItemParams, options?: CallOptions): Promise<null> {
+  return invoke<null>("menu.setItem", params, options);
+}
+
+export interface SetSubmenuItemsParams {
+  /** The id of the submenu to fill. */
+  id: string;
+  items: {
+    /** Returned in menu.click events. Items without an id are labels for submenus. */
+    id?: string;
+    /** Text; "-" for a separator. */
+    label: string;
+    /** Default true. */
+    enabled?: boolean;
+    /** Shows a check mark when set. */
+    checked?: boolean;
+    /** Shortcut shown in the menu, such as "Ctrl+S". */
+    accelerator?: string;
+    /** Native role. The platform maps it to its standard action; the item has no id and emits no menu.click. */
+    role?: "about" | "services" | "hide" | "hideOthers" | "showAll" | "quit" | "close" | "minimize" | "zoom" | "fullscreen" | "undo" | "redo" | "cut" | "copy" | "paste" | "selectAll";
+    /** Submenu items, same shape, at most 4 levels. */
+    items?: unknown[];
+  }[];
+}
+
+/**
+ * Replace the items of a submenu of the current window menu and rebuild the menu, keeping the other items. The app role is not allowed here.
+ *
+ * Permission: `menu:set`.
+ * @since 0.7.0 (experimental)
+ */
+export function setSubmenuItems(params: SetSubmenuItemsParams, options?: CallOptions): Promise<null> {
+  return invoke<null>("menu.setSubmenuItems", params, options);
+}
+
 export interface PopupParams {
   items: {
     /** Returned in menu.click events. Items without an id are labels for submenus. */
@@ -44,6 +99,8 @@ export interface PopupParams {
     checked?: boolean;
     /** Shortcut shown in the menu, such as "Ctrl+S" (window menus only). */
     accelerator?: string;
+    /** Native role. The platform maps it to its standard action; the item has no id and emits no menu.click. */
+    role?: "about" | "services" | "hide" | "hideOthers" | "showAll" | "quit" | "close" | "minimize" | "zoom" | "fullscreen" | "undo" | "redo" | "cut" | "copy" | "paste" | "selectAll";
     /** Submenu items, same shape, at most 4 levels. */
     items?: unknown[];
   }[];
@@ -64,7 +121,7 @@ export interface ClickEvent {
 }
 
 /**
- * The user picked an item of the window menu.
+ * The user picked a custom item of the window menu. Role items do not emit this event.
  *
  * Event `menu.click`. Returns a function that removes the listener.
  */

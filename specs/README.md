@@ -44,7 +44,7 @@ Evidence vocabulary used throughout: **VERIFIED**, **REPORTED**,
 | | [AUTOMATION_LANDSCAPE](research/AUTOMATION_LANDSCAPE.md) | MCP, automation tools, inspection, platform constraints |
 | | [LICENSING](research/LICENSING.md) | Dependency licenses and reuse constraints |
 | | [RESEARCH_SOURCES](research/RESEARCH_SOURCES.md) | All cited sources |
-| Decisions | [decisions/](decisions/) | ADRs 0001–0007 |
+| Decisions | [decisions/](decisions/) | ADRs 0001–0016 |
 
 ## Requested topics and where they live
 

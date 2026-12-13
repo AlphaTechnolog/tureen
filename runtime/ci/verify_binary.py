@@ -7,6 +7,8 @@ from pathlib import Path
 MARKERS = ("tureen_dev_bridge_js", "__tureen_dev", "TUREEN_DEV_SOCKET", "TUREEN_DEV_TOKEN",
            "TUREEN_DEV_URL", "tureen_dev_eval", "tools/list", "dev.install", "dev.eval",
            "dev.call", "BEGIN PRIVATE KEY", "BEGIN OPENSSH PRIVATE KEY", "BEGIN EC PRIVATE KEY")
+MACHO = (b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
+         b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca", b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca")
 
 
 def scan_graph(build):
@@ -27,8 +29,8 @@ def check_commands(commands):
 
 def scan(path):
     data = Path(path).read_bytes()
-    if not data.startswith((b"\x7fELF", b"MZ")):
-        raise ValueError(f"{Path(path).name}: expected ELF or PE")
+    if not data.startswith((b"\x7fELF", b"MZ") + MACHO):
+        raise ValueError(f"{Path(path).name}: expected ELF, PE or Mach-O")
     hits = [s for s in MARKERS if any(s.encode(enc) in data for enc in ("ascii", "utf-16-le"))]
     if re.search(rb"\x00(?:listen|accept4?)(?:@[^\x00]*)?\x00", data):
         hits.append("listener symbol")

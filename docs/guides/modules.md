@@ -46,15 +46,22 @@ const stop = fs.onChange((e) => console.log(e.watch, e.changes));
 ## dialog
 
 Permissions `dialog:open`, `dialog:save`, `dialog:message`,
-`dialog:grants`. A path the user picks is readable (open) or writable
-(save) by this window until the window closes or the grant is revoked,
-even outside the `fs` scope.
+`dialog:grants`. A path the user picks is readable (open) or readable and
+writable (save) by this window until the window closes or the grant is
+revoked, even outside the `fs` scope. Add `persist: true` to keep the grant
+across restarts; persisted picks are stored per manifest window label in
+`$APPDATA/.tureen/grants.json` and still need the window's `fs:read`
+permission (open) or `fs:read` and `fs:write` (save). `listGrants` reports
+`persisted` and `addedAt`; a save pick appears twice for the same path, once
+with access `read` and once with access `write`. Repeated picks do not add
+duplicate grants.
 
 ```ts
 import { dialog, fs } from "@tureen/api";
 
-const [picked] = await dialog.open({ filters: [{ name: "Text", extensions: ["txt"] }] });
-if (picked) console.log(await fs.readTextFile({ path: picked }));
+// A project reopens its media without asking again.
+const [picked] = await dialog.open({ filters: [{ name: "Video", extensions: ["mp4"] }], persist: true });
+if (picked) console.log(await fs.stat({ path: picked }));
 
 if (await dialog.confirm({ message: "Delete all items?" })) {
   /* ... */
@@ -62,6 +69,32 @@ if (await dialog.confirm({ message: "Delete all items?" })) {
 
 for (const g of await dialog.listGrants()) await dialog.revokeGrant({ id: g.id });
 ```
+
+## window
+
+Permissions `window:read`, `window:modify`, `window:create`, `window:close`;
+scope `window` (labels). Without a label, an operation targets the calling
+window. The close guard asks the page before the native close button,
+Cmd+W, `window.close` and app quit close the window:
+
+```ts
+import { window as win } from "@tureen/api";
+
+await win.setCloseGuard({ enabled: true });
+const off = win.onCloseRequested(async () => {
+  if (await save()) {
+    await win.close({ force: true });  // the page allowed the close
+  } else {
+    await win.cancelClose();  // keep the window open
+  }
+});
+```
+
+`window.close` defaults to `force: false`, so it asks the guard too. A
+second request while one is pending emits no second event and does not
+time out. A quit asks every guarded window and is cancelled if one stays
+open. The Tauri shim's `destroy()` force-closes; `close()` keeps Tauri
+semantics.
 
 ## clipboard
 
@@ -77,7 +110,11 @@ const png = await clipboard.readImage(); // PNG bytes
 
 ## shell
 
-Permission `shell:open`; scope `shell` (URLs).
+Permission `shell:open`; scope `shell` (URLs). `shell.open` takes exactly
+one of `url` or `path`. A `path` must exist, be absolute, resolve to a
+regular file or folder, and pass `fs:read`; programs and application
+bundles are refused. `shell.reveal` shows an existing path in the file
+manager under the same checks.
 
 ```jsonc
 "scopes": { "shell": { "allow": ["https://example.org/**"] } }
@@ -87,6 +124,19 @@ Permission `shell:open`; scope `shell` (URLs).
 import { shell } from "@tureen/api";
 
 await shell.open({ url: "https://example.org/help" });
+await shell.open({ path: "/data/notes/readme.pdf" });
+await shell.reveal({ path: "/data/exports/clip.mp4" });
+```
+
+## os
+
+Permission `os:read`.
+
+```ts
+import { os } from "@tureen/api";
+
+const info = await os.info();
+const { accent } = await os.accentColor(); // "#RRGGBB" when the platform reports one; null on Linux
 ```
 
 ## notification
@@ -119,14 +169,24 @@ const choice = await menu.popup({ items: [{ id: "copy", label: "Copy" }] }); // 
 
 ## dragdrop
 
-Permission `dragdrop:receive`. Dropped paths outside what `fs:read` allows
-are withheld and counted in `denied`.
+Permission `dragdrop:receive`. A file drag emits `dragdrop.enter`, zero or
+more `dragdrop.over`, and then `dragdrop.drop` or `dragdrop.leave`. Each
+payload has `paths` and, when the platform reports it, `position`
+(`{x, y}` physical pixels from the page's top-left corner). Enter, over
+and leave never add a grant. Dropped paths outside what `fs:read` allows
+are withheld and counted in `denied`; `grant: "session"` or `"persistent"`
+turns a delivered drop into a user grant before `dragdrop.drop` is sent;
+deny rules, a missing `fs:read` permission and reserved paths are never
+granted. GTK and Windows report no paths before the drop.
 
 ```ts
 import { dragdrop } from "@tureen/api";
 
-await dragdrop.enable();
-dragdrop.onDrop((e) => console.log(e.paths, e.denied));
+await dragdrop.enable({ grant: "session" });
+dragdrop.onEnter((e) => console.log("enter", e.position));
+dragdrop.onOver((e) => console.log("over", e.position));
+dragdrop.onLeave((e) => console.log("leave", e.position));
+dragdrop.onDrop((e) => console.log(e.paths, e.denied, e.position));
 ```
 
 ## tray
@@ -146,20 +206,43 @@ tray.onMenu((e) => console.log("tray menu", e.id));
 
 Permissions `process:run`, `process:spawn`; scope `process` (command
 names). Commands and their argument rules are declared in `modules`; the
-page passes only the variable arguments.
+page passes only the variable arguments. A command that opts in with
+`allowOverride` also uses `process:configure` for the override operations.
+The override path must be in the calling window's `fs:read` scope; a dialog
+pick creates that grant, so point the override at a path the user selected.
+
+`program` is one candidate or an array of up to 16. A candidate is an
+absolute path, a path under `$EXEDIR`, `$RESOURCE` or `$APPDATA`, or a bare
+name resolved in `PATH`. The first existing, executable regular file wins,
+so a build uses the bundled copy and `tureen dev` falls back to `PATH`. Only
+those three variables expand for programs. Add `process:configure` to the
+capability only when the page needs the override operations.
 
 ```jsonc
 "modules": { "process": { "commands": {
-  "uname": { "program": "uname", "args": [{ "enum": ["-s", "-m"] }] }
+  "uname": { "program": ["$EXEDIR/uname", "uname"], "args": [{ "enum": ["-s", "-m"] }] },
+  "ffmpeg": {
+    "program": ["$EXEDIR/ffmpeg", "$RESOURCE/bin/ffmpeg", "ffmpeg"],
+    "allowOverride": true,
+    "args": ["-hide_banner", { "path": "read" }]
+  }
 } } },
-"scopes": { "process": { "allow": ["uname"] } }
+"scopes": { "process": { "allow": ["uname", "ffmpeg"] } }
 ```
 
 ```ts
-import { process } from "@tureen/api";
+import { dialog, process } from "@tureen/api";
 
 const r = await process.run({ command: "uname", args: ["-s"], timeoutMs: 5000 });
 console.log(r.code, r.stdout);
+
+// A command with allowOverride may use a binary the user picked. The path
+// must be absolute and executable; the runtime follows symlinks and stores
+// the canonical path in a runtime-private file ($APPDATA/.tureen, mode 0600)
+// that the page cannot read or write through fs.
+const [picked] = await dialog.open({ filters: [{ name: "Executable", extensions: ["*"] }] });
+if (picked) await process.setProgramOverride({ command: "ffmpeg", path: picked });
+await process.clearProgramOverride({ command: "ffmpeg" });
 ```
 
 ## http

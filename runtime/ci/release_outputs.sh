@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Collect only the deliverables whose verification passed. Never copy the dist test-key CLI.
 set -euo pipefail
+shopt -s nullglob
 here=$(cd "$(dirname "$0")" && pwd)
 platform=$1
 work=${WORK:?missing verified build directory}
@@ -8,7 +9,7 @@ out=${RELEASE_OUT:?missing release output directory}/$platform
 mkdir -p "$out"
 [[ -z "$(ls -A "$out")" ]] || { echo "expected empty release output" >&2; exit 1; }
 write_bom() {
-  /usr/bin/python3 "$here/release_sbom.py" "$1" --kind "$2" --platform "$platform" --version "$3" \
+  python3 "$here/release_sbom.py" "$1" --kind "$2" --platform "$platform" --version "$3" \
     --profile "$4" --binary "$5" --schemas "$work/schemas"
 }
 if [[ $platform == linux ]]; then
@@ -57,6 +58,27 @@ elif [[ $platform == windows ]]; then
     write_bom "$file" "$kind" "$version" minimal "$file"
   done
   "$here/windows_package.sh" "$out" "$version"
+elif [[ $platform == macos ]]; then
+  target=$(cat "$work/macos/target.txt")
+  [[ $target == macos-arm64 || $target == macos-x64 ]]
+  version=$("$work/release/tureen" version --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
+  strip -x -o "$out/tureen" "$work/release/tureen"
+  write_bom "$out/tureen" cli "$version" minimal "$out/tureen"
+  runtime="$out/tureen-runtime"
+  cp "$work/release/tureen-runtime" "$runtime"
+  python3 "$here/verify_binary.py" "$runtime"
+  write_bom "$runtime" runtime "$version" minimal "$runtime"
+  app_version=$(cat "$work/macos/version.txt")
+  zips=("$work/macos/app/"*.zip)
+  dmgs=("$work/macos/dmg/"*.dmg)
+  [[ ${#zips[@]} == 1 && -f ${zips[0]} ]]
+  [[ ${#dmgs[@]} == 1 && -f ${dmgs[0]} ]]
+  cp "${zips[0]}" "$out/$(basename "${zips[0]}")"
+  cp "${dmgs[0]}" "$out/$(basename "${dmgs[0]}")"
+  for artifact in "$out"/*.zip "$out"/*.dmg; do
+    write_bom "$artifact" app "$app_version" minimal "$runtime"
+  done
+  cp "$work/macos/target.txt" "$out/target.txt"
 else
   exit 2
 fi

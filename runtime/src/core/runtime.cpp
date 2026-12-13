@@ -4,11 +4,24 @@
 #include "runtime.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <mutex>
 #include <thread>
+
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+#include "asset_file.h"
+#include "window_state.h"
 
 namespace tureen {
 
@@ -118,7 +131,17 @@ struct WindowState {
   uint64_t id = 0;
   tureen_window *pal = nullptr;
   std::string label, title;
+  bool from_manifest = false;  // created from tureen.json windows[]
   bool visible = true;
+  bool close_guard = false;    // ask the page before closing (ADR 0016)
+  bool close_pending = false;  // one window.close-requested is unanswered
+  // Window state (P5a): persist geometry under the label. `normal` keeps the
+  // last non-maximized geometry so saving a maximized window does not turn
+  // the restored size into the full-screen size.
+  bool persist_state = false;
+  winstate::Entry normal;
+  bool normal_valid = false;
+  uint64_t state_timer = 0;
   std::unordered_map<int64_t, std::shared_ptr<CallState>> calls;
   std::map<uint64_t, std::shared_ptr<StreamState>> streams;
   std::map<std::string, EventRate> rates;
@@ -129,7 +152,7 @@ struct OpEntry {
   Handler handler;
 };
 
-enum class TimerKind : uint8_t { CallTimeout, StreamIdle, EventFlush };
+enum class TimerKind : uint8_t { CallTimeout, StreamIdle, EventFlush, WindowState };
 
 struct TimerArg {
   RuntimeImpl *im;
@@ -269,6 +292,22 @@ struct RuntimeImpl {
   std::vector<std::function<void(uint64_t)>> window_closed;
   std::map<uint64_t, std::vector<SessionGrant>> grants;  // by window id
   uint64_t next_grant = 1;
+  std::vector<std::string> private_paths;  // normalized; scope checks deny these
+  // Persistent grants (ADR 0013): app-global, keyed by app id in the file and
+  // by manifest window label for application. `grants_usable` means the
+  // private directory exists and can be written, not that the file is valid.
+  std::vector<grants::Entry> persisted;
+  std::string grant_dir;
+  std::string grant_app;
+  bool grants_configured = false;
+  bool grants_usable = false;
+  std::function<void(const char *level, const std::string &message)> grant_log;
+  // Window state (P5a): $APPDATA/window-state.json, page-writable.
+  bool window_state_configured = false;
+  bool window_state_usable = false;
+  std::string window_state_dir;
+  std::map<std::string, winstate::Entry> window_states;
+  std::function<void(const char *level, const std::string &message)> window_state_log;
   std::string csp = Runtime::default_csp();
   std::string bridge;
   std::string init_extra;  // dev bridge, appended to the page bridge
@@ -278,6 +317,8 @@ struct RuntimeImpl {
   std::unordered_map<tureen_window *, uint64_t> by_pal;
   uint64_t next_window = 1;
   uint64_t next_stream = 1;
+  // A quit that a guarded window vetoed; resume it after a later close.
+  std::optional<int> pending_quit_code;
   Stats stats;
   std::map<uint64_t, std::unique_ptr<TimerArg>> timers;  // args of pending timers
   std::unique_ptr<TaskPool> pool;
@@ -296,8 +337,12 @@ struct RuntimeImpl {
     return ok;
   }
 
-  // Session grants live in the policy as capabilities marked `session`,
-  // one per grant, bound to the window label.
+  // Session and persisted grants live in the policy as capabilities marked
+  // `session`: they never grant a permission by themselves, only allow rules
+  // for a permission that a static capability grants. Persisted entries apply
+  // only to windows created from tureen.json windows[] with the same label,
+  // and only when the static policy grants the entry's permission. Deny rules
+  // still win.
   void rebuild_session_caps() {
     auto &caps = policy.capabilities;
     caps.erase(std::remove_if(caps.begin(), caps.end(), [](const policy::Capability &c) { return c.session; }),
@@ -317,6 +362,35 @@ struct RuntimeImpl {
         caps.push_back(std::move(c));
       }
     }
+    if (persisted.empty()) return;
+    // Two decisions per window label are enough: one per permission.
+    std::map<std::pair<std::string, std::string>, bool> granted;
+    for (const auto &g : persisted) {
+      for (const auto &kv : windows) {
+        WindowState *w = kv.second.get();
+        if (!w->from_manifest || w->label != g.label) continue;
+        auto key = std::make_pair(g.label, g.permission);
+        auto it = granted.find(key);
+        if (it == granted.end()) {
+          policy::Request req;
+          req.window = w->label;
+          req.origin = "tureen://app";
+          req.platform = ops::platform_name(ops::current_platform());
+          req.permission = g.permission;
+          it = granted.emplace(key, policy::decide(policy, req).allowed).first;
+        }
+        if (!it->second) continue;
+        policy::Capability c;
+        c.id = "persisted-grant-" + std::to_string(g.id);
+        c.description = "persisted user grant";
+        c.session = true;
+        c.windows = {w->label};
+        c.permissions = {g.permission};
+        auto &rules = c.scopes[g.scope];
+        (g.tree ? rules.trees : rules.exact).push_back(g.value);
+        caps.push_back(std::move(c));
+      }
+    }
   }
 
   WindowState *window(uint64_t id) {
@@ -326,6 +400,17 @@ struct RuntimeImpl {
   WindowState *window(tureen_window *w) {
     auto it = by_pal.find(w);
     return it == by_pal.end() ? nullptr : window(it->second);
+  }
+
+  // Returns true when the window may close now. A guarded window gets one
+  // lossless window.close-requested and stays open until it answers.
+  bool close_gate(WindowState &w) {
+    if (!w.close_guard) return true;
+    if (!w.close_pending) {
+      w.close_pending = true;
+      rt->emit(w.id, "window.close-requested", json::Value::object(), true);
+    }
+    return false;
   }
 
   // ---- timers ----
@@ -386,6 +471,11 @@ struct RuntimeImpl {
           r.count = 1;
           post_event(*w, t.name, p);
         }
+        return;
+      }
+      case TimerKind::WindowState: {
+        w->state_timer = 0;
+        rt->save_window_state(w->id);
         return;
       }
     }
@@ -853,6 +943,75 @@ struct RuntimeImpl {
     tureen_pal_scheme_finish(req, 200, mime.c_str(), headers.c_str(),
                              reinterpret_cast<const uint8_t *>(f->data.data()), f->data.size());
   }
+
+  // Serves one local file from GET or HEAD. Authorization is the window's
+  // fs:read scope for both the requested and the resolved path; the file is
+  // opened handle-relative with O_NOFOLLOW after resolution.
+  void scheme_file(WindowState &w, tureen_scheme_request *req, const std::string &query) {
+    const char *method = tureen_pal_scheme_method(req);
+    if (!method || (std::strcmp(method, "GET") != 0 && std::strcmp(method, "HEAD") != 0)) {
+      tureen_pal_scheme_fail(req, 405, "GET and HEAD only");
+      return;
+    }
+    auto raw = query_param(query, "path");
+    if (!raw || raw->empty() || raw->find('\0') != std::string::npos) {
+      tureen_pal_scheme_fail(req, 400, "missing or invalid path");
+      return;
+    }
+    policy::Decision d = rt->check_scope(w.id, "fs:read", "fs", "path", *raw);
+    if (!d.allowed) {
+      stats.denied++;
+      tureen_pal_scheme_fail(req, 403, "E_PERMISSION_DENIED");
+      return;
+    }
+    auto canonical = asset::canonical_path(*raw);
+    if (!canonical) {
+      tureen_pal_scheme_fail(req, 404, "not found");
+      return;
+    }
+    if (*canonical != *raw) {
+      d = rt->check_scope(w.id, "fs:read", "fs", "path", *canonical);
+      if (!d.allowed) {
+        stats.denied++;
+        tureen_pal_scheme_fail(req, 403, "E_PERMISSION_DENIED");
+        return;
+      }
+    }
+    asset::LocalFile file;
+    int err = file.open(*canonical);
+    if (err) {
+      int status = asset::open_status(err);
+      tureen_pal_scheme_fail(req, status, status == 403 ? "E_PERMISSION_DENIED" : "not found");
+      return;
+    }
+    const uint64_t size = file.size();
+    const bool head = std::strcmp(method, "HEAD") == 0;
+    const char *range_header = tureen_pal_scheme_header(req, "Range");
+    const asset::Plan plan =
+        asset::plan(size, range_header ? std::string_view(range_header) : std::string_view());
+
+    std::string headers = "Accept-Ranges: bytes\nCache-Control: no-store\nX-Content-Type-Options: nosniff\n";
+    // A dev page is on http://127.0.0.1, cross-origin to tureen://app. Let
+    // its no-cors image loads through without weakening production.
+    headers += dev_mode && !dev_origin.empty() ? "Cross-Origin-Resource-Policy: cross-origin\n"
+                                               : "Cross-Origin-Resource-Policy: same-origin\n";
+    const std::string mime = mime_for_path(*canonical);
+    const std::string slice = asset::slice_headers(plan, size);
+    auto send = [&](int status, const std::string &body) {
+      tureen_pal_scheme_finish(req, status, mime.c_str(), (headers + slice).c_str(),
+                               reinterpret_cast<const uint8_t *>(body.data()), body.size());
+    };
+    if (plan.status == 416 || head) {
+      send(plan.status, "");
+      return;
+    }
+    std::string body;
+    if (!file.read(plan.start, static_cast<size_t>(plan.length), body)) {
+      tureen_pal_scheme_fail(req, 500, "read failed");
+      return;
+    }
+    send(plan.status, body);
+  }
 };
 
 // ---- Responder -------------------------------------------------------------------------
@@ -879,7 +1038,7 @@ Runtime::Runtime(Limits limits) : limits_(limits), impl_(std::make_unique<Runtim
   impl_->lim = limits_;
   impl_->bridge.assign(reinterpret_cast<const char *>(tureen_bridge_js), tureen_bridge_js_len);
   impl_->authorize = [](uint64_t, std::string_view) { return true; };
-  impl_->last_window_closed = [this] { quit(0); };
+  impl_->last_window_closed = [this] { quit(impl_->pending_quit_code.value_or(0)); };
   impl_->pool = std::make_unique<TaskPool>(limits_.pool_threads, limits_.pool_queue);
 }
 
@@ -921,6 +1080,13 @@ void Runtime::on_last_window_closed(std::function<void()> fn) { impl_->last_wind
 
 void Runtime::on_window_closed(std::function<void(uint64_t)> fn) { impl_->window_closed.push_back(std::move(fn)); }
 
+void Runtime::add_private_path(std::string path) {
+  auto normalized = policy::normalize_scope_path(path);
+  if (!normalized) return;
+  auto &paths = impl_->private_paths;
+  if (std::find(paths.begin(), paths.end(), *normalized) == paths.end()) paths.push_back(std::move(*normalized));
+}
+
 policy::Decision Runtime::check_scope(uint64_t window_id, std::string_view permission, const char *scope,
                                       const char *kind, std::string_view value, bool subtree) const {
   WindowState *w = impl_->window(window_id);
@@ -930,6 +1096,37 @@ policy::Decision Runtime::check_scope(uint64_t window_id, std::string_view permi
     d.reason = policy::reason::kNoCapability;
     d.trace.push_back("denied: the window is gone");
     return d;
+  }
+  // Runtime-private state is outside every page's reach, even when an allow
+  // rule would match it. Compare the normalized value lexically; modules
+  // resolve symlinks before they call here.
+  if (std::strcmp(kind, "path") == 0 && !impl_->private_paths.empty()) {
+    auto normalized = policy::normalize_scope_path(value);
+    if (normalized) {
+      bool ci = impl_->policy.case_insensitive_paths;
+      auto fold = [ci](char c) {
+        return ci ? static_cast<char>(std::tolower(static_cast<unsigned char>(c))) : c;
+      };
+      for (const auto &base : impl_->private_paths) {
+        auto under = [&](const std::string &path, const std::string &parent) {
+          if (parent == "/") return true;
+          if (path.size() < parent.size()) return false;
+          for (size_t i = 0; i < parent.size(); i++)
+            if (fold(path[i]) != fold(parent[i])) return false;
+          return path.size() == parent.size() || path[parent.size()] == '/';
+        };
+        // A value inside the private tree is denied. A subtree check on an
+        // ancestor (for example fs.remove of $APPDATA recursively) is denied
+        // too: it would remove or replace the runtime's own state.
+        if (!under(*normalized, base) && !(subtree && under(base, *normalized))) continue;
+        policy::Decision d;
+        d.permission = std::string(permission);
+        d.reason = policy::reason::kReservedPath;
+        d.value = *normalized;
+        d.trace.push_back("denied: \"" + *normalized + "\" is runtime-private");
+        return d;
+      }
+    }
   }
   ops::ScopeSpec spec;
   spec.name = scope;
@@ -964,6 +1161,9 @@ uint64_t Runtime::add_session_grant(uint64_t window_id, std::string permission, 
   g.scope = std::move(scope);
   g.value = std::move(value);
   g.tree = tree;
+  g.added_at = std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::system_clock::now().time_since_epoch())
+                   .count();
   auto &list = impl_->grants[window_id];
   if (list.size() >= 1024) list.erase(list.begin());  // bounded; the oldest goes first
   list.push_back(g);
@@ -985,6 +1185,323 @@ bool Runtime::revoke_session_grant(uint64_t window_id, uint64_t grant_id) {
 std::vector<SessionGrant> Runtime::session_grants(uint64_t window_id) const {
   auto it = impl_->grants.find(window_id);
   return it == impl_->grants.end() ? std::vector<SessionGrant>{} : it->second;
+}
+
+namespace {
+
+int64_t now_ms() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
+
+// Creates the runtime-private directory and returns its canonical path. A
+// symlink at the path is refused: the runtime must own a real directory. The
+// mode is best effort here; save_file enforces 0700 again before writing.
+bool make_private_dir(const std::string &dir, std::string &canonical) {
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::u8path(dir), ec);
+  if (ec) return false;
+  auto status = std::filesystem::symlink_status(std::filesystem::u8path(dir), ec);
+  if (ec || !std::filesystem::is_directory(status)) return false;
+#if !defined(_WIN32)
+  ::chmod(dir.c_str(), 0700);
+#else
+  std::filesystem::permissions(std::filesystem::u8path(dir), std::filesystem::perms::owner_all,
+                               std::filesystem::perm_options::replace, ec);
+#endif
+  auto real = std::filesystem::weakly_canonical(std::filesystem::u8path(dir), ec);
+  canonical = ec ? dir : real.u8string();
+  return true;
+}
+
+// A stable id in [1, 2^53-1], skipping ids already in use. The counter only
+// wraps after a tampered file claims the maximum id.
+uint64_t allocate_grant_id(RuntimeImpl &im) {
+  auto used = [&](uint64_t id) {
+    for (const auto &kv : im.grants)
+      for (const auto &g : kv.second)
+        if (g.id == id) return true;
+    for (const auto &g : im.persisted)
+      if (g.id == id) return true;
+    return false;
+  };
+  uint64_t id = im.next_grant;
+  if (id < 1 || id > static_cast<uint64_t>(grants::kMaxNumber)) id = 1;
+  while (used(id)) id = id >= static_cast<uint64_t>(grants::kMaxNumber) ? 1 : id + 1;
+  im.next_grant = id >= static_cast<uint64_t>(grants::kMaxNumber) ? 1 : id + 1;
+  return id;
+}
+
+}  // namespace
+
+void Runtime::configure_grant_store(std::string app_data_dir, std::string app_id,
+                                    std::function<void(const char *level, const std::string &message)> log) {
+  RuntimeImpl &im = *impl_;
+  if (im.grants_configured) return;
+  im.grants_configured = true;
+  im.grant_log = std::move(log);
+  im.grant_app = std::move(app_id);
+  auto say = [&im](const char *level, const std::string &message) {
+    if (im.grant_log) im.grant_log(level, message);
+  };
+  if (app_data_dir.empty()) {
+    say("warn", "persisted grants disabled: the platform reports no app data directory");
+    return;
+  }
+  std::string lexical = (std::filesystem::u8path(app_data_dir) / ".tureen").u8string();
+  // Register the lexical path even when the directory cannot be created, so
+  // the page cannot create or replace it through an allowed $APPDATA scope.
+  add_private_path(lexical);
+  std::string canonical;
+  if (!make_private_dir(lexical, canonical)) {
+    say("warn", "persisted grants disabled: the private directory is unavailable");
+    return;
+  }
+  add_private_path(canonical);
+  im.grant_dir = canonical;
+  im.grants_usable = true;
+  std::vector<grants::Entry> entries;
+  std::string why;
+  int e = grants::load_file(canonical, im.grant_app, entries, why);
+  if (e == ENOENT) return;
+  if (e != 0) {
+    say("warn", "ignoring the grants file: " + why);
+    return;
+  }
+  im.persisted = std::move(entries);
+  uint64_t max_id = 0;
+  for (const auto &g : im.persisted) max_id = std::max(max_id, g.id);
+  if (max_id >= im.next_grant) im.next_grant = max_id + 1;
+  // Normally no window exists yet; rebuilding here also keeps a host that
+  // configures the store late consistent.
+  im.rebuild_session_caps();
+}
+
+void Runtime::configure_window_state(std::string app_data_dir,
+                                     std::function<void(const char *level, const std::string &message)> log) {
+  RuntimeImpl &im = *impl_;
+  if (im.window_state_configured) return;
+  im.window_state_configured = true;
+  im.window_state_log = std::move(log);
+  auto say = [&im](const char *level, const std::string &message) {
+    if (im.window_state_log) im.window_state_log(level, message);
+  };
+  if (app_data_dir.empty()) {
+    say("warn", "window state disabled: the platform reports no app data directory");
+    return;
+  }
+  im.window_state_dir = app_data_dir;
+  std::vector<std::string> ignored;
+  std::string why;
+  int e = winstate::load_file(im.window_state_dir, im.window_states, ignored, why);
+  if (e != 0 && e != ENOENT) {
+    // The file is damaged, oversized or from another version: ignore it as a
+    // whole, as with the grants file. A later save rewrites it.
+    say("warn", "ignoring the window state file: " + why);
+    im.window_states.clear();
+  }
+  for (const auto &line : ignored) say("warn", "ignoring window state entry " + line);
+  im.window_state_usable = true;
+}
+
+namespace {
+
+enum class StateRead { Ok, NoNormalGeometry, Unsupported, OutOfRange };
+
+// Reads a stateful window's geometry into `e`. A maximized window keeps the
+// last normal geometry so the restored size is not the full-screen size.
+StateRead read_window_state(WindowState &w, winstate::Entry &e) {
+  int fullscreen = 0;
+  // A fullscreen window's frame is the screen, not the geometry to restore.
+  if (tureen_pal_window_get_fullscreen(w.pal, &fullscreen) == TUREEN_OK && fullscreen && w.normal_valid) {
+    e = w.normal;
+    e.maximized = false;
+    return StateRead::Ok;
+  }
+  int maximized = 0;
+  if (tureen_pal_window_get_maximized(w.pal, &maximized) != TUREEN_OK) return StateRead::Unsupported;
+  if (maximized) {
+    if (!w.normal_valid) return StateRead::NoNormalGeometry;
+    e = w.normal;
+    e.maximized = true;
+    return StateRead::Ok;
+  }
+  int x = 0, y = 0, width = 0, height = 0;
+  if (tureen_pal_window_get_position(w.pal, &x, &y) != TUREEN_OK ||
+      tureen_pal_window_get_size(w.pal, &width, &height) != TUREEN_OK)
+    return StateRead::Unsupported;
+  if (width < winstate::kMinSize || width > winstate::kMaxSize || height < winstate::kMinSize ||
+      height > winstate::kMaxSize || x < -winstate::kMaxCoordinate || x > winstate::kMaxCoordinate ||
+      y < -winstate::kMaxCoordinate || y > winstate::kMaxCoordinate)
+    return StateRead::OutOfRange;
+  e = winstate::Entry{};
+  e.geometry = true;
+  e.x = x;
+  e.y = y;
+  e.width = width;
+  e.height = height;
+  w.normal = e;
+  w.normal_valid = true;
+  return StateRead::Ok;
+}
+
+}  // namespace
+
+void Runtime::save_window_state(uint64_t window_id) {
+  RuntimeImpl &im = *impl_;
+  WindowState *w = im.window(window_id);
+  if (!w || !w->persist_state || !im.window_state_usable) return;
+  im.cancel_timer(w->state_timer);
+  auto say = [&im](const char *level, const std::string &message) {
+    if (im.window_state_log) im.window_state_log(level, message);
+  };
+  winstate::Entry e;
+  switch (read_window_state(*w, e)) {
+    case StateRead::NoNormalGeometry:
+      say("warn", "window state for \"" + w->label + "\" not saved: no normal geometry");
+      return;
+    case StateRead::Unsupported:
+      say("warn", "window state for \"" + w->label + "\" not saved: the platform reports no geometry");
+      return;
+    case StateRead::OutOfRange:
+      say("warn", "window state for \"" + w->label + "\" not saved: the geometry is out of range");
+      return;
+    case StateRead::Ok: break;
+  }
+  e.visible = w->visible;
+  int fullscreen = 0;
+  if (tureen_pal_window_get_fullscreen(w->pal, &fullscreen) == TUREEN_OK) e.fullscreen = fullscreen != 0;
+  int decorations = 0;
+  if (tureen_pal_window_get_decorations(w->pal, &decorations) == TUREEN_OK) e.decorations = decorations != 0;
+  im.window_states[w->label] = e;
+  if (winstate::save_file(im.window_state_dir, im.window_states) != 0)
+    say("warn", "cannot write the window state file");
+}
+
+void Runtime::save_all_window_states() {
+  RuntimeImpl &im = *impl_;
+  if (!im.window_state_usable) return;
+  bool changed = false;
+  for (auto &kv : im.windows) {
+    WindowState &w = *kv.second;
+    if (!w.persist_state) continue;
+    im.cancel_timer(w.state_timer);
+    winstate::Entry e;
+    if (read_window_state(w, e) != StateRead::Ok) continue;
+    e.visible = w.visible;
+    int fullscreen = 0;
+    if (tureen_pal_window_get_fullscreen(w.pal, &fullscreen) == TUREEN_OK) e.fullscreen = fullscreen != 0;
+    int decorations = 0;
+    if (tureen_pal_window_get_decorations(w.pal, &decorations) == TUREEN_OK) e.decorations = decorations != 0;
+    im.window_states[w.label] = e;
+    changed = true;
+  }
+  if (!changed) return;
+  if (winstate::save_file(im.window_state_dir, im.window_states) != 0 && im.window_state_log)
+    im.window_state_log("warn", "cannot write the window state file");
+}
+
+uint64_t Runtime::add_persisted_grant(uint64_t window_id, std::string permission, std::string value, bool tree) {
+  RuntimeImpl &im = *impl_;
+  auto say = [&im](const char *level, const std::string &message) {
+    if (im.grant_log) im.grant_log(level, message);
+  };
+  WindowState *w = im.window(window_id);
+  if (!w || !w->from_manifest) {
+    say("info", "persisted grants need a window created from tureen.json windows[]; using a session grant");
+    return 0;
+  }
+  if (permission != "fs:read" && permission != "fs:write") return 0;
+  auto normalized = policy::normalize_scope_path(value);
+  if (!normalized) {
+    say("warn", "a persisted grant needs an absolute path");
+    return 0;
+  }
+  if (!im.grants_usable) {
+    say("warn", "a persisted grant was not stored: the private store is unavailable");
+    return 0;
+  }
+  int64_t added = now_ms();
+  auto next = im.persisted;
+  for (auto &g : next) {
+    if (g.label != w->label || g.permission != permission || g.tree != tree || g.value != *normalized) continue;
+    g.added_at = added;
+    uint64_t id = g.id;
+    if (grants::save_file(im.grant_dir, im.grant_app, next) != 0) {
+      say("warn", "cannot write the grants file; using a session grant");
+      return 0;
+    }
+    im.persisted = std::move(next);
+    im.rebuild_session_caps();
+    return id;
+  }
+  if (next.size() >= grants::kMaxEntries) {
+    say("warn", "a persisted grant was not stored: more than 1024 entries");
+    return 0;
+  }
+  grants::Entry e;
+  e.id = allocate_grant_id(im);
+  e.label = w->label;
+  e.permission = std::move(permission);
+  e.scope = "fs";
+  e.value = std::move(*normalized);
+  e.tree = tree;
+  e.added_at = added;
+  next.push_back(e);
+  if (grants::save_file(im.grant_dir, im.grant_app, next) != 0) {
+    say("warn", "cannot write the grants file; using a session grant");
+    return 0;
+  }
+  im.persisted = std::move(next);
+  im.rebuild_session_caps();
+  return e.id;
+}
+
+GrantRevocation Runtime::revoke_grant(uint64_t window_id, uint64_t grant_id) {
+  GrantRevocation result;
+  RuntimeImpl &im = *impl_;
+  WindowState *w = im.window(window_id);
+  if (!w) return result;
+  auto it = im.grants.find(window_id);
+  if (it != im.grants.end()) {
+    auto &list = it->second;
+    auto g = std::find_if(list.begin(), list.end(), [&](const SessionGrant &x) { return x.id == grant_id; });
+    if (g != list.end()) {
+      list.erase(g);
+      im.rebuild_session_caps();
+      result.found = true;
+      return result;
+    }
+  }
+  if (!w->from_manifest) return result;
+  auto g = std::find_if(im.persisted.begin(), im.persisted.end(), [&](const grants::Entry &x) {
+    return x.id == grant_id && x.label == w->label;
+  });
+  if (g == im.persisted.end()) return result;
+  auto next = im.persisted;
+  next.erase(next.begin() + (g - im.persisted.begin()));
+  if (int e = grants::save_file(im.grant_dir, im.grant_app, next)) {
+    if (im.grant_log) im.grant_log("warn", "cannot write the grants file; the grant stays");
+    result.found = true;
+    result.persisted = true;
+    result.saved = false;
+    result.error = e;
+    return result;
+  }
+  im.persisted = std::move(next);
+  im.rebuild_session_caps();
+  result.found = true;
+  result.persisted = true;
+  return result;
+}
+
+std::vector<grants::Entry> Runtime::persisted_grants(uint64_t window_id) const {
+  WindowState *w = impl_->window(window_id);
+  if (!w || !w->from_manifest) return {};
+  std::vector<grants::Entry> out;
+  for (const auto &g : impl_->persisted)
+    if (g.label == w->label) out.push_back(g);
+  return out;
 }
 
 tureen_window *Runtime::native_window(uint64_t window_id) const {
@@ -1038,6 +1555,13 @@ static int cb_navigate(void *ctx, tureen_window *w, const char *url) {
 }
 static void cb_close(void *ctx, tureen_window *w) { static_cast<Runtime *>(ctx)->handle_close(w); }
 static void cb_document(void *ctx, tureen_window *w) { static_cast<Runtime *>(ctx)->handle_document(w); }
+static int cb_close_request(void *ctx, tureen_window *w) {
+  return static_cast<Runtime *>(ctx)->handle_close_request(w);
+}
+static int cb_quit_request(void *ctx) { return static_cast<Runtime *>(ctx)->handle_quit_request(); }
+static void cb_window_geometry(void *ctx, tureen_window *w) {
+  static_cast<Runtime *>(ctx)->handle_window_geometry(w);
+}
 
 tureen_status Runtime::init() {
   g_main_thread = std::this_thread::get_id();
@@ -1048,28 +1572,82 @@ tureen_status Runtime::init() {
   cb.on_navigate = cb_navigate;
   cb.on_close = cb_close;
   cb.on_document = cb_document;
+  cb.on_close_request = cb_close_request;
+  cb.on_quit_request = cb_quit_request;
+  cb.on_window_geometry = cb_window_geometry;
   tureen_status s = tureen_pal_init(&cb);
   if (s != TUREEN_OK) return s;
   return tureen_pal_scheme_register("tureen");
 }
 
-std::optional<uint64_t> Runtime::open_window(const WindowOptions &o) {
+std::optional<uint64_t> Runtime::open_window(const WindowOptions &o, tureen_status *status) {
+  RuntimeImpl &im = *impl_;
+  if (status) *status = TUREEN_ERROR;
   std::string label = o.label;
   if (label.empty()) label = window_by_label("main") ? "window-" + std::to_string(impl_->next_window) : "main";
   if (!ops::check_format("window-label", label) || window_by_label(label)) return std::nullopt;
+  auto say = [&im](const char *level, const std::string &message) {
+    if (im.window_state_log) im.window_state_log(level, message);
+  };
+  int width = o.width, height = o.height;
+  int x = 0, y = 0;
+  bool has_position = false, maximized = false;
+  winstate::Entry saved;
+  if (o.state && im.window_state_usable) {
+    auto it = im.window_states.find(label);
+    if (it != im.window_states.end() && it->second.geometry) {
+      saved = it->second;
+      int ax = 0, ay = 0, aw = 0, ah = 0;
+      if (tureen_pal_screen_work_area(saved.x, saved.y, saved.width, saved.height, &ax, &ay, &aw, &ah) !=
+          TUREEN_OK) {
+        say("warn", "window state for \"" + label + "\" ignored: the platform reports no screen area");
+      } else if (aw <= 0 || ah <= 0) {
+        say("warn", "window state for \"" + label + "\" ignored: the visible screen area is empty");
+      } else {
+        // Clamp: a window larger than the screen shrinks, an off-screen
+        // position moves fully onto the nearest visible screen.
+        saved.width = std::min(std::max(saved.width, o.min_width), aw);
+        saved.height = std::min(std::max(saved.height, o.min_height), ah);
+        saved.x = std::clamp(saved.x, ax, ax + aw - saved.width);
+        saved.y = std::clamp(saved.y, ay, ay + ah - saved.height);
+        width = saved.width;
+        height = saved.height;
+        x = saved.x;
+        y = saved.y;
+        has_position = true;
+        maximized = saved.maximized;
+      }
+    }
+  }
   tureen_window_desc d{};
   d.title = o.title.c_str();
-  d.width = o.width;
-  d.height = o.height;
+  d.width = width;
+  d.height = height;
   d.url = o.url.c_str();
-  std::string init = "((adaptInvoke)=>{\n" + impl_->bridge + "\n})(" + impl_->invoke_adapter + ");\n" + impl_->init_extra;
+  std::string init = "globalThis.__tureen_label=" + json::write(json::Value::string(label)) +
+                     ";\n((adaptInvoke)=>{\n" + impl_->bridge + "\n})(" + impl_->invoke_adapter + ");\n" +
+                     impl_->init_extra;
   d.init_js = init.data();
   d.init_js_len = init.size();
   d.devtools = o.devtools ? 1 : 0;
   d.initial_load = o.initial_load;
   d.hidden = o.visible ? 0 : 1;
+  d.min_width = o.min_width;
+  d.min_height = o.min_height;
+  d.center = (!has_position && o.center) ? 1 : 0;
+  d.background_color = o.background_color.empty() ? nullptr : o.background_color.c_str();
+  d.title_bar_style = static_cast<int>(o.title_bar_style);
+  d.hidden_title = o.hidden_title ? 1 : 0;
+  d.theme = static_cast<int>(o.theme);
+  d.prevent_overflow = o.prevent_overflow ? 1 : 0;
+  d.has_position = has_position ? 1 : 0;
+  d.x = x;
+  d.y = y;
+  d.maximized = maximized ? 1 : 0;
   tureen_window *w = nullptr;
-  if (tureen_pal_window_create(&d, &w) != TUREEN_OK || !w) return std::nullopt;
+  tureen_status created = tureen_pal_window_create(&d, &w);
+  if (status) *status = created;
+  if (created != TUREEN_OK || !w) return std::nullopt;
   // The PAL loads the URL from the main loop, so no callback for `w` can
   // arrive before it is registered here.
   uint64_t id = impl_->next_window++;
@@ -1078,14 +1656,98 @@ std::optional<uint64_t> Runtime::open_window(const WindowOptions &o) {
   ws->pal = w;
   ws->label = std::move(label);
   ws->title = o.title;
+  ws->from_manifest = o.from_manifest;
   ws->visible = o.visible;
+  ws->persist_state = o.state;
+  if (has_position) {
+    ws->normal = saved;
+    ws->normal.maximized = false;
+    ws->normal_valid = true;
+  } else if (o.state) {
+    // Remember the geometry before a maximize; a save while maximized needs
+    // the normal size, not the zoomed frame.
+    int x0 = 0, y0 = 0, w0 = 0, h0 = 0;
+    if (tureen_pal_window_get_position(w, &x0, &y0) == TUREEN_OK &&
+        tureen_pal_window_get_size(w, &w0, &h0) == TUREEN_OK) {
+      ws->normal.geometry = true;
+      ws->normal.x = x0;
+      ws->normal.y = y0;
+      ws->normal.width = w0;
+      ws->normal.height = h0;
+      ws->normal_valid = true;
+    }
+  }
   impl_->windows.emplace(id, std::move(ws));
   impl_->by_pal[w] = id;
+  // Persisted grants are applied to manifest windows only, before the page
+  // loads (the PAL loads the URL from the main loop).
+  if (o.from_manifest) impl_->rebuild_session_caps();
   return id;
 }
 
 void Runtime::close_window(uint64_t id) {
   if (WindowState *w = impl_->window(id)) tureen_pal_window_close(w->pal);
+}
+
+bool Runtime::request_close(uint64_t id, bool force) {
+  WindowState *w = impl_->window(id);
+  if (!w) return false;
+  // A guarded window stays open until the page answers, even if this is a
+  // second request: one pending request is not repeated and does not time out.
+  if (!force && !impl_->close_gate(*w)) return false;
+  w->close_pending = false;
+  tureen_pal_window_close(w->pal);  // force path: on_close follows
+  return true;
+}
+
+void Runtime::set_close_guard(uint64_t id, bool enabled) {
+  WindowState *w = impl_->window(id);
+  if (!w) return;
+  w->close_guard = enabled;
+  if (enabled) return;
+  bool was_pending = w->close_pending;
+  w->close_pending = false;
+  // Disabling the guard is not an answer to a pending quit: the quit is
+  // cancelled and a later attempt asks again.
+  if (was_pending) impl_->pending_quit_code.reset();
+}
+
+void Runtime::cancel_close(uint64_t id) {
+  WindowState *w = impl_->window(id);
+  if (!w || !w->close_pending) return;
+  w->close_pending = false;
+  // A window that answers "stay open" cancels a quit that was waiting on it.
+  impl_->pending_quit_code.reset();
+}
+
+int Runtime::handle_close_request(tureen_window *pw) {
+  WindowState *w = impl_->window(pw);
+  if (!w) return 1;  // already gone
+  return impl_->close_gate(*w) ? 1 : 0;
+}
+
+bool Runtime::quit_gate() {
+  bool allow = true;
+  for (auto &kv : impl_->windows) {
+    if (!kv.second->close_guard) continue;
+    allow = false;
+    impl_->close_gate(*kv.second);  // coalesces a pending request
+  }
+  return allow;
+}
+
+int Runtime::handle_quit_request() {
+  // A guarded window stays open and the quit is cancelled, but the request
+  // stays pending: a later forced close resumes it with the same exit code.
+  save_all_window_states();
+  if (!quit_gate()) {
+    if (!impl_->pending_quit_code) impl_->pending_quit_code = 0;
+    return 0;
+  }
+  int code = impl_->pending_quit_code.value_or(0);
+  impl_->pending_quit_code.reset();
+  tureen_pal_quit(code);
+  return 1;
 }
 
 std::optional<uint64_t> Runtime::window_by_label(std::string_view label) const {
@@ -1123,6 +1785,12 @@ bool Runtime::set_window_title(uint64_t id, const std::string &title) {
 bool Runtime::set_window_size(uint64_t id, int width, int height) {
   WindowState *w = impl_->window(id);
   return w && tureen_pal_window_set_size(w->pal, width, height) == TUREEN_OK;
+}
+
+tureen_status Runtime::start_window_drag(uint64_t id) {
+  WindowState *w = impl_->window(id);
+  if (!w) return TUREEN_INVALID_ARGUMENT;
+  return tureen_pal_window_start_drag(w->pal);
 }
 
 bool Runtime::focus_window(uint64_t id) {
@@ -1199,7 +1867,28 @@ void Runtime::set_test_invoke_adapter(std::string expression) {
 }
 
 int Runtime::run() { return tureen_pal_run(); }
-void Runtime::quit(int code) { tureen_pal_quit(code); }
+void Runtime::quit(int code) {
+  // Persist window geometry before the app goes away. A quit that a guarded
+  // window vetoes has still saved the current geometry, which is harmless.
+  save_all_window_states();
+  // Ask every guarded window first. A veto cancels the quit without closing
+  // any window; a later forced close resumes it.
+  if (!quit_gate()) {
+    impl_->pending_quit_code = code;
+    return;
+  }
+  impl_->pending_quit_code.reset();
+  tureen_pal_quit(code);
+}
+
+void Runtime::handle_window_geometry(tureen_window *pw) {
+  RuntimeImpl &im = *impl_;
+  WindowState *w = im.window(pw);
+  if (!w || !w->persist_state || !im.window_state_usable) return;
+  // Debounce: a drag or resize produces a burst of callbacks.
+  im.cancel_timer(w->state_timer);
+  w->state_timer = im.start_timer(500, TimerKind::WindowState, w->id, 0);
+}
 
 void Runtime::emit(uint64_t window_id, std::string_view name, const json::Value &payload, bool lossless) {
   if (window_id == 0) {
@@ -1309,6 +1998,10 @@ void Runtime::handle_scheme(tureen_window *pw, tureen_scheme_request *req) {
       im.scheme_stream(*w, req, rest.substr(kStream.size()), query);
       return;
     }
+    if (rest == "file") {
+      im.scheme_file(*w, req, query);
+      return;
+    }
     tureen_pal_scheme_fail(req, 404, "not found");
     return;
   }
@@ -1325,8 +2018,7 @@ bool Runtime::handle_navigate(tureen_window *, const char *url) {
   return u.substr(0, 13) == "tureen://app/" || u == "about:blank" || u == "about:srcdoc";
 }
 
-void Runtime::handle_close(tureen_window *pw) {
-  RuntimeImpl &im = *impl_;
+void Runtime::handle_close(tureen_window *pw) {  RuntimeImpl &im = *impl_;
   WindowState *w = im.window(pw);
   if (!w) return;
   // The PAL drops pending replies and scheme requests itself: mark calls
@@ -1352,13 +2044,26 @@ void Runtime::handle_close(tureen_window *pw) {
   }
   w->streams.clear();
   for (auto &kv : w->rates) im.cancel_timer(kv.second.flush_timer);
+  // Save the final geometry before the PAL window goes away (P5a).
+  if (w->persist_state) save_window_state(w->id);
   uint64_t id = w->id;
   std::string label = w->label;
   im.by_pal.erase(pw);
   im.windows.erase(id);
-  if (im.grants.erase(id)) im.rebuild_session_caps();
+  // Session grants end with the window; persisted grants stay in the store
+  // but their allow rules leave the policy with the window.
+  im.grants.erase(id);
+  im.rebuild_session_caps();
   for (auto &fn : im.window_closed) fn(id);
-  if (im.windows.empty() && im.last_window_closed) im.last_window_closed();
+  if (im.windows.empty()) {
+    if (im.last_window_closed) im.last_window_closed();
+  } else if (im.pending_quit_code) {
+    // A quit was waiting on this window. Ask the remaining windows again;
+    // a guarded window that is still pending vetoes without a second event.
+    int code = *im.pending_quit_code;
+    im.pending_quit_code.reset();
+    quit(code);
+  }
 }
 
 void Runtime::handle_document(tureen_window *pw) {
@@ -1379,6 +2084,13 @@ void Runtime::handle_document(tureen_window *pw) {
   for (auto &kv : w->rates) {
     im.cancel_timer(kv.second.flush_timer);
     kv.second.pending.reset();
+  }
+  // The close handler belonged to the old document. Keep the guard, but a
+  // pending request cannot be answered now; drop it and cancel a quit that
+  // was waiting on it.
+  if (w->close_pending) {
+    w->close_pending = false;
+    im.pending_quit_code.reset();
   }
 }
 

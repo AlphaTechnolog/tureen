@@ -1,14 +1,16 @@
 // Linux PAL for the standard modules (include/tureen/pal_modules.h):
 //  - dialogs:       GtkFileChooserNative (portal when available), GtkMessageDialog
 //  - clipboard:     GtkClipboard (text, text/html, image/png)
-//  - shell:         g_app_info_launch_default_for_uri
+//  - shell:         g_app_info_launch_default_for_uri, FileManager1.ShowItems
+//  - appearance:    no theme-independent accent color (returns null)
 //  - notifications: org.freedesktop.Notifications over GDBus
 //  - menus:         GtkMenuBar above the WebView, GtkMenu popups
-//  - drops:         drag-data-received on the WebView (text/uri-list)
+//  - drops:         drag-motion, drag-leave and drag-data-received on the WebView (text/uri-list)
 //  - tray:          StatusNotifierItem + com.canonical.dbusmenu over GDBus
 //  - http:          libsoup 3, no automatic redirects
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <libsoup/soup.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cstring>
@@ -158,11 +160,53 @@ std::string gtk_accel(const char *a) {
 struct ItemData {
   tureen_window *w;  // null: tray
   std::string id;
+  std::string role;
   std::string *popup_choice;  // popups: where the picked id goes
 };
 
+bool gtk_role_supported(const std::string &role) {
+  return role == "about" || role == "quit" || role == "close" || role == "minimize" || role == "zoom" ||
+         role == "fullscreen" || role == "undo" || role == "redo" || role == "cut" || role == "copy" ||
+         role == "paste" || role == "selectAll";
+}
+
+void run_role(ItemData *d) {
+  tureen_window *w = d->w;
+  if (!w || !tureen_gtk_known(w)) return;
+  const std::string &r = d->role;
+  auto edit = [w](const char *command) {
+    if (w->view) webkit_web_view_execute_editing_command(w->view, command);
+  };
+  if (r == "undo") edit("Undo");
+  else if (r == "redo") edit("Redo");
+  else if (r == "cut") edit("Cut");
+  else if (r == "copy") edit("Copy");
+  else if (r == "paste") edit("Paste");
+  else if (r == "selectAll") edit("SelectAll");
+  else if (r == "about") {
+    const char *name = g_get_application_name();
+    if (!name) name = g_get_prgname();
+    gtk_show_about_dialog(GTK_WINDOW(w->win), "program-name", name ? name : "Tureen", nullptr);
+  } else if (r == "quit") {
+    tureen_gtk_request_quit();
+  } else if (r == "close") {
+    gtk_window_close(GTK_WINDOW(w->win));  // emits delete-event: the P4b gate
+  } else if (r == "minimize") {
+    gtk_window_iconify(GTK_WINDOW(w->win));
+  } else if (r == "zoom") {
+    if (gtk_window_is_maximized(GTK_WINDOW(w->win))) gtk_window_unmaximize(GTK_WINDOW(w->win));
+    else gtk_window_maximize(GTK_WINDOW(w->win));
+  } else if (r == "fullscreen") {
+    gtk_window_fullscreen(GTK_WINDOW(w->win));
+  }
+}
+
 void on_item_activate(GtkMenuItem *, gpointer p) {
   auto *d = static_cast<ItemData *>(p);
+  if (!d->role.empty()) {
+    run_role(d);
+    return;
+  }
   if (d->popup_choice) {
     *d->popup_choice = d->id;
     return;
@@ -181,17 +225,27 @@ void fill_menu(GtkMenuShell *shell, const tureen_menu_item *items, size_t count,
       item = m.checked >= 0 ? gtk_check_menu_item_new_with_mnemonic(m.label) : gtk_menu_item_new_with_mnemonic(m.label);
       if (m.checked >= 0) gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(item), m.checked ? TRUE : FALSE);
       gtk_widget_set_sensitive(item, m.enabled ? TRUE : FALSE);
-      if (m.count) {
+      const bool role = m.role && *m.role && std::strcmp(m.role, "app") != 0;
+      if (m.items) {
+        // A non-null items pointer is a submenu even when it is empty.
         GtkWidget *sub = gtk_menu_new();
         if (accel) gtk_menu_set_accel_group(GTK_MENU(sub), accel);
         fill_menu(GTK_MENU_SHELL(sub), m.items, m.count, w, accel, choice);
         gtk_menu_item_set_submenu(GTK_MENU_ITEM(item), sub);
+      } else if (role && !gtk_role_supported(m.role)) {
+        // No direct GTK action: show the label, visibly unavailable, rather
+        // than triggering something else.
+        gtk_widget_set_sensitive(item, FALSE);
+      } else if (role) {
+        auto *d = new ItemData{w, std::string(), m.role, nullptr};
+        g_signal_connect_data(item, "activate", G_CALLBACK(on_item_activate), d,
+                              [](gpointer p, GClosure *) { delete static_cast<ItemData *>(p); }, GConnectFlags(0));
       } else if (m.id && *m.id) {
-        auto *d = new ItemData{w, m.id, choice};
+        auto *d = new ItemData{w, m.id, std::string(), choice};
         g_signal_connect_data(item, "activate", G_CALLBACK(on_item_activate), d,
                               [](gpointer p, GClosure *) { delete static_cast<ItemData *>(p); }, GConnectFlags(0));
       }
-      if (accel && m.accelerator) {
+      if (accel && !role && m.accelerator) {
         guint key = 0;
         GdkModifierType mods{};
         std::string a = gtk_accel(m.accelerator);
@@ -631,6 +685,7 @@ void tureen_gtk_drag_data_received(GtkWidget *, GdkDragContext *, gint, gint, Gt
                                    gpointer p) {
   auto *w = static_cast<tureen_window *>(p);
   if (!tureen_gtk_known(w) || !w->drop_enabled || !g_mcb.on_drop) return;
+  w->drag_inside = false;
   gchar **uris = gtk_selection_data_get_uris(data);
   if (!uris) return;
   std::vector<std::string> paths;
@@ -643,6 +698,47 @@ void tureen_gtk_drag_data_received(GtkWidget *, GdkDragContext *, gint, gint, Gt
   std::vector<const char *> ptrs;
   for (const auto &s : paths) ptrs.push_back(s.c_str());
   if (!ptrs.empty()) g_mcb.on_drop(g_mcb.ctx, w, ptrs.data(), ptrs.size());
+}
+
+namespace {
+
+// GTK has no enter signal: the first drag-motion is the enter, the rest are
+// over. GDK hides the file names until the drop, so the phases carry no paths.
+bool gtk_offers_files(GdkDragContext *ctx) {
+  for (GList *t = gdk_drag_context_list_targets(ctx); t; t = t->next) {
+    gchar *name = gdk_atom_name(GDK_POINTER_TO_ATOM(t->data));
+    bool files = name && std::strcmp(name, "text/uri-list") == 0;
+    g_free(name);
+    if (files) return true;
+  }
+  return false;
+}
+
+int gtk_drag_coordinate(tureen_window *w, int value) {
+  int scale = gtk_widget_get_scale_factor(GTK_WIDGET(w->view));
+  return value * (scale > 0 ? scale : 1);
+}
+
+}  // namespace
+
+gboolean tureen_gtk_drag_motion(GtkWidget *, GdkDragContext *ctx, gint x, gint y, guint, gpointer p) {
+  auto *w = static_cast<tureen_window *>(p);
+  if (!tureen_gtk_known(w) || !w->drop_enabled || !gtk_offers_files(ctx)) return FALSE;
+  int sx = gtk_drag_coordinate(w, x), sy = gtk_drag_coordinate(w, y);
+  if (!w->drag_inside) {
+    w->drag_inside = true;
+    if (g_mcb.on_drag_enter) g_mcb.on_drag_enter(g_mcb.ctx, w, nullptr, 0, 1, sx, sy);
+  } else if (g_mcb.on_drag_over) {
+    g_mcb.on_drag_over(g_mcb.ctx, w, nullptr, 0, 1, sx, sy);
+  }
+  return TRUE;
+}
+
+void tureen_gtk_drag_leave(GtkWidget *, GdkDragContext *, guint, gpointer p) {
+  auto *w = static_cast<tureen_window *>(p);
+  if (!tureen_gtk_known(w) || !w->drag_inside) return;
+  w->drag_inside = false;
+  if (g_mcb.on_drag_leave) g_mcb.on_drag_leave(g_mcb.ctx, w, nullptr, 0, 0, 0, 0);
 }
 
 extern "C" {
@@ -788,6 +884,70 @@ tureen_status tureen_pal_open_uri(const char *uri) {
   return TUREEN_OK;
 }
 
+// Desktop entries and executable files start programs; shell.open with a
+// path opens documents and folders only, like the macOS PAL.
+static bool launches_program(const char *path) {
+  struct stat st {};
+  if (::stat(path, &st) != 0) return true;
+  if (S_ISREG(st.st_mode) && (st.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH))) return true;
+  std::string p(path);
+  return p.size() >= 8 && p.compare(p.size() - 8, 8, ".desktop") == 0;
+}
+
+tureen_status tureen_pal_open_path(const char *path) {
+  if (!path || !*path || !g_path_is_absolute(path)) return TUREEN_INVALID_ARGUMENT;
+  if (launches_program(path)) return TUREEN_INVALID_ARGUMENT;
+  gchar *uri = g_filename_to_uri(path, nullptr, nullptr);
+  if (!uri) return TUREEN_INVALID_ARGUMENT;
+  GError *err = nullptr;
+  gboolean ok = g_app_info_launch_default_for_uri(uri, nullptr, &err);
+  g_free(uri);
+  if (err) g_error_free(err);
+  return ok ? TUREEN_OK : TUREEN_ERROR;
+}
+
+// org.freedesktop.FileManager1.ShowItems selects the item in the file
+// manager. Without an owner, open the containing folder instead.
+static bool show_items(const char *uri) {
+  GDBusConnection *bus = session_bus();
+  if (!bus) return false;
+  GVariantBuilder b;
+  g_variant_builder_init(&b, G_VARIANT_TYPE("as"));
+  g_variant_builder_add(&b, "s", uri);
+  GVariant *r = g_dbus_connection_call_sync(
+      bus, "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1",
+      "ShowItems", g_variant_new("(ass)", &b, ""), nullptr, G_DBUS_CALL_FLAGS_NO_AUTO_START, 2000, nullptr, nullptr);
+  if (!r) return false;
+  g_variant_unref(r);
+  return true;
+}
+
+tureen_status tureen_pal_reveal_path(const char *path) {
+  if (!path || !*path || !g_path_is_absolute(path)) return TUREEN_INVALID_ARGUMENT;
+  struct stat st {};
+  if (::stat(path, &st) != 0) return TUREEN_ERROR;
+  gchar *uri = g_filename_to_uri(path, nullptr, nullptr);
+  if (!uri) return TUREEN_INVALID_ARGUMENT;
+  bool shown = show_items(uri);
+  g_free(uri);
+  if (shown) return TUREEN_OK;
+  gchar *dir = g_path_get_dirname(path);
+  gchar *dir_uri = g_filename_to_uri(dir, nullptr, nullptr);
+  g_free(dir);
+  if (!dir_uri) return TUREEN_ERROR;
+  GError *err = nullptr;
+  gboolean ok = g_app_info_launch_default_for_uri(dir_uri, nullptr, &err);
+  g_free(dir_uri);
+  if (err) g_error_free(err);
+  return ok ? TUREEN_OK : TUREEN_ERROR;
+}
+
+tureen_status tureen_pal_accent_color(char *, size_t) {
+  // GTK3 and WebKitGTK expose no theme-independent accent color; libadwaita
+  // is not linked. The runtime reports null.
+  return TUREEN_UNSUPPORTED;
+}
+
 int tureen_pal_notification_state(void) {
   return name_has_owner("org.freedesktop.Notifications") ? 1 : -1;
 }
@@ -884,6 +1044,7 @@ tureen_status tureen_pal_window_popup_menu(tureen_window *w, const tureen_menu_i
 tureen_status tureen_pal_window_set_drop(tureen_window *w, int enabled) {
   if (!tureen_gtk_known(w)) return TUREEN_INVALID_ARGUMENT;
   w->drop_enabled = enabled != 0;
+  if (!w->drop_enabled) w->drag_inside = false;
   return TUREEN_OK;
 }
 

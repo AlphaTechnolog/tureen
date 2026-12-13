@@ -7,6 +7,8 @@
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
+#include <utility>
 
 #include "tureen/pal.h"
 
@@ -21,6 +23,7 @@ struct tureen_scheme_request {
   tureen_window *w;
   id<WKURLSchemeTask> task;
   std::string url, method, body;
+  std::map<std::string, std::string> headers;  // names lower-cased
   bool stopped = false;
 };
 
@@ -45,6 +48,14 @@ std::map<uint64_t, NSTimer *> g_timers;
 uint64_t g_next_timer = 1;
 
 bool known(tureen_window *w) { return w && g_windows.count(w) && !w->closing; }
+
+std::string lower_ascii(std::string_view s) {
+  std::string out;
+  out.reserve(s.size());
+  for (char c : s)
+    out.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c);
+  return out;
+}
 }  // namespace
 
 @interface TureenSchemeHandler : NSObject <WKURLSchemeHandler>
@@ -72,6 +83,11 @@ static tureen_window *window_for_view(WKWebView *view) {
   r->task = task;
   r->url = task.request.URL.absoluteString.UTF8String ?: "";
   r->method = task.request.HTTPMethod.UTF8String ?: "GET";
+  NSDictionary<NSString *, NSString *> *fields = task.request.allHTTPHeaderFields;
+  for (NSString *name in fields) {
+    std::string value = fields[name].UTF8String ?: "";
+    r->headers.emplace(lower_ascii(name.UTF8String ?: ""), std::move(value));
+  }
   w->requests.insert(r);
   constexpr size_t max = 256u << 20;
   NSData *data = task.request.HTTPBody;
@@ -213,6 +229,10 @@ tureen_status tureen_pal_scheme_register(const char *scheme) {
 
 tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_window **out) {
   if (!g_inited || !d || !out || !d->url || g_scheme.empty()) return TUREEN_INVALID_ARGUMENT;
+  // Desktop window chrome has no meaning for one full-screen scene.
+  if (d->title_bar_style != TUREEN_TITLE_BAR_VISIBLE || d->hidden_title || d->theme != TUREEN_THEME_SYSTEM ||
+      d->min_width > 0 || d->min_height > 0 || (d->background_color && *d->background_color))
+    return TUREEN_UNSUPPORTED;
   if (!g_windows.empty() || !tureen_ios_scene()) return TUREEN_UNSUPPORTED;
   NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:d->url]];
   if (!url) return TUREEN_INVALID_ARGUMENT;
@@ -284,6 +304,23 @@ tureen_status tureen_pal_window_focus(tureen_window *) { return TUREEN_UNSUPPORT
 // are desktop operations).
 tureen_status tureen_pal_window_set_visible(tureen_window *, int) { return TUREEN_UNSUPPORTED; }
 
+// Window chrome and state (P5a) are desktop features. One full-screen scene
+// has no position, minimize or maximize to change.
+tureen_status tureen_pal_window_get_position(tureen_window *, int *, int *) { return TUREEN_UNSUPPORTED; }
+tureen_status tureen_pal_window_set_position(tureen_window *, int, int) { return TUREEN_UNSUPPORTED; }
+// Window dragging (P5b) has no native title bar on iOS.
+tureen_status tureen_pal_window_start_drag(tureen_window *) { return TUREEN_UNSUPPORTED; }
+tureen_status tureen_pal_window_set_maximized(tureen_window *, int) { return TUREEN_UNSUPPORTED; }
+tureen_status tureen_pal_window_get_maximized(tureen_window *, int *) { return TUREEN_UNSUPPORTED; }
+tureen_status tureen_pal_window_get_fullscreen(tureen_window *, int *) { return TUREEN_UNSUPPORTED; }
+tureen_status tureen_pal_window_get_decorations(tureen_window *, int *decorations) {
+  if (decorations) *decorations = 0;
+  return TUREEN_OK;
+}
+tureen_status tureen_pal_screen_work_area(int, int, int, int, int *, int *, int *, int *) {
+  return TUREEN_UNSUPPORTED;
+}
+
 tureen_status tureen_pal_window_get_size(tureen_window *w, int *width, int *height) {
   if (!known(w) || !width || !height) return TUREEN_INVALID_ARGUMENT;
   *width = static_cast<int>(w->view.bounds.size.width);
@@ -322,6 +359,11 @@ tureen_status tureen_pal_reply(tureen_reply *r, const uint8_t *json, size_t len)
 
 const char *tureen_pal_scheme_url(tureen_scheme_request *r) { return r ? r->url.c_str() : nullptr; }
 const char *tureen_pal_scheme_method(tureen_scheme_request *r) { return r ? r->method.c_str() : nullptr; }
+const char *tureen_pal_scheme_header(tureen_scheme_request *r, const char *name) {
+  if (!r || !name) return nullptr;
+  auto it = r->headers.find(lower_ascii(name));
+  return it == r->headers.end() ? nullptr : it->second.c_str();
+}
 
 tureen_status tureen_pal_scheme_body(tureen_scheme_request *r, const uint8_t **data, size_t *len) {
   if (!r || !data || !len) return TUREEN_INVALID_ARGUMENT;

@@ -27,8 +27,9 @@ python3 - "$work/rehearsal-import.json" <<'PY'
 import json, sys
 got = json.load(open(sys.argv[1]))
 items = got.get("imported") or got.get("result", {}).get("imported")
-assert sorted(i["profile"] for i in items) == ["full", "minimal"], items
-assert all(i["flavor"] == "release" and i["target"] == "linux-x64" for i in items), items
+linux = sorted(i["profile"] for i in items if i["target"] == "linux-x64")
+assert linux == ["full", "minimal"], items
+assert all(i["flavor"] == "release" for i in items), items
 PY
 
 # A manifest changed after signing must be refused.

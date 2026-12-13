@@ -91,6 +91,17 @@ bool check_format(std::string_view format, std::string_view s) {
       if (static_cast<unsigned char>(c) <= 0x20 || c == '\\') return false;
     return true;
   }
+  if (format == "color") {
+    // "#RRGGBB" or "#RRGGBBAA", case-insensitive.
+    if (s.size() != 7 && s.size() != 9) return false;
+    if (s[0] != '#') return false;
+    for (size_t i = 1; i < s.size(); i++) {
+      char c = s[i];
+      bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+      if (!hex) return false;
+    }
+    return true;
+  }
   return false;
 }
 
@@ -111,6 +122,7 @@ static const char *type_name(Type t) {
 
 std::optional<std::string> validate(const Schema &s, const json::Value &v, const std::string &where) {
   auto expected = [&](const char *what) { return where + ": expected " + what; };
+  if (v.is_null() && s.nullable) return std::nullopt;
   switch (s.type) {
     case Type::Any:
       return std::nullopt;
@@ -158,11 +170,17 @@ std::optional<std::string> validate(const Schema &s, const json::Value &v, const
     }
     case Type::Object: {
       if (!v.is_object()) return expected(type_name(Type::Object));
+      if (s.max_properties && v.fields().size() > s.max_properties)
+        return where + ": more than " + std::to_string(s.max_properties) + " properties";
       for (const auto &kv : v.fields()) {
         const Field *f = nullptr;
         for (size_t i = 0; i < s.field_count; i++)
           if (kv.first == s.fields[i].name) f = &s.fields[i];
-        if (!f) return where + "." + kv.first + ": unknown property";
+        if (!f) {
+          if (!s.additional) return where + "." + kv.first + ": unknown property";
+          if (auto e = validate(*s.additional, kv.second, where + "." + kv.first)) return e;
+          continue;
+        }
         if (auto e = validate(*f->schema, kv.second, where + "." + kv.first)) return e;
       }
       for (size_t i = 0; i < s.field_count; i++)

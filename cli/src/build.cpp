@@ -31,6 +31,8 @@
 #include <cstring>
 #include <filesystem>
 
+#include "bundle.h"
+#include "macos_build.h"
 #include "manifest.h"
 #include "pack.h"
 #include "read_beneath.h"
@@ -342,36 +344,6 @@ std::optional<std::string> zip(std::vector<ArchiveEntry> entries, std::string &e
   return out;
 }
 
-std::string xml_escape(const std::string &s) {
-  std::string o;
-  for (char c : s) {
-    switch (c) {
-      case '&': o += "&amp;"; break;
-      case '<': o += "&lt;"; break;
-      case '>': o += "&gt;"; break;
-      case '"': o += "&quot;"; break;
-      default: o.push_back(c);
-    }
-  }
-  return o;
-}
-
-std::string info_plist(const Manifest &m, const std::string &exe) {
-  std::string v = xml_escape(m.app.version);
-  return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-         "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
-         "<plist version=\"1.0\">\n<dict>\n"
-         "  <key>CFBundleExecutable</key><string>" + xml_escape(exe) + "</string>\n"
-         "  <key>CFBundleIdentifier</key><string>" + xml_escape(m.app.id) + "</string>\n"
-         "  <key>CFBundleName</key><string>" + xml_escape(m.app.name) + "</string>\n"
-         "  <key>CFBundlePackageType</key><string>APPL</string>\n"
-         "  <key>CFBundleShortVersionString</key><string>" + v + "</string>\n"
-         "  <key>CFBundleVersion</key><string>" + v + "</string>\n"
-         "  <key>LSMinimumSystemVersion</key><string>11.0</string>\n"
-         "  <key>NSHighResolutionCapable</key><true/>\n"
-         "</dict>\n</plist>\n";
-}
-
 // Collects regular files under `dir`, skipping hidden entries and, when the
 // dist is the project root, the project's own files.
 bool collect(const std::string &dir, const std::string &project, const std::string &out_dir,
@@ -415,16 +387,19 @@ static int build_impl(const std::vector<std::string> &argv, const WorkerFiles *s
   for (const auto &x : argv) json_out = json_out || x == "--json";
   std::string perr;
   auto a = parse_args(argv, {"--json", "--help", "--offline", "--skip-frontend", "--sign"},
-                      {"--project", "--target", "--format", "--out", "--origin", "--sign-command", "--profile", "--worker"}, perr);
+                      {"--project", "--target", "--format", "--out", "--origin", "--sign-command", "--profile", "--worker",
+                       "--codesign", "--notarize"},
+                      perr);
   if (!a) return report({"E_USAGE", perr, "", kUsage}, json_out);
   if (a->has("--help")) {
     std::printf(
         "Usage: tureen build [options] [--json]\n\n"
         "Runs frontend.buildCommand, packs frontend.dist (or frontend.root) and packages the app with a\n"
         "verified prebuilt runtime from the store. Nothing is compiled.\n\n"
-        "  --target <t>          linux-x64 (tar.gz), windows-x64 (zip), macos-arm64 (zipped .app);\n"
-        "                        default: %s\n"
-        "  --format <f>          Linux: tar.gz (default), deb, rpm, appimage; Windows: zip (default), nsis, msi (x64); macOS: app\n"
+        "  --target <t>          linux-x64 (tar.gz), windows-x64 (zip), macos-arm64 or macos-x64\n"
+        "                        (zipped .app or .dmg); default: %s\n"
+        "  --format <f>          Linux: tar.gz (default), deb, rpm, appimage; Windows: zip (default), nsis, msi (x64);\n"
+        "                        macOS: app (default, a zipped .app), dmg (needs hdiutil on a macOS host)\n"
         "  --out <dir>           default: <project>/release\n"
         "  --profile <p>         runtime profile (default: the locked one, else minimal)\n"
         "  --skip-frontend       do not run frontend.buildCommand\n"
@@ -432,6 +407,10 @@ static int build_impl(const std::vector<std::string> &argv, const WorkerFiles *s
         "  --sign-command <cmd>  run `sh -c '<cmd> \"$1\"'` (Windows: `cmd /c <cmd> \"<path>\"`) on the\n"
         "                        staged executable (or .app) before archiving; $TUREEN_SIGN_TARGET\n"
         "                        holds the target\n"
+        "  --codesign <identity> macOS only: sign nested Mach-O files and bundles, then the .app with\n"
+        "                        hardened runtime and a timestamp (never --deep)\n"
+        "  --notarize <profile>  macOS only: requires --codesign; notarytool --keychain-profile <profile>,\n"
+        "                        then staple the .dmg or zipped .app\n"
         "  --offline             use the store only\n"
         "  --origin <o>          where to download a missing runtime\n",
         store::host_target().c_str());
@@ -457,11 +436,18 @@ static int build_impl(const std::vector<std::string> &argv, const WorkerFiles *s
   std::string format = os == "linux" ? "tar.gz" : os == "ios" ? "ipa" : os == "windows" ? "zip" : "app";
   bool native = false;
   if (auto f = a->get("--format"); f && *f != format) {
+    const bool dmg = os == "macos" && *f == "dmg";
     native = (os == "linux" && (*f == "deb" || *f == "rpm" || *f == "appimage")) ||
              (os == "windows" && *f == "nsis") || (target == "windows-x64" && *f == "msi");
-    if (!native)
+    if (!native && !dmg)
       return report({"E_UNSUPPORTED", "format " + *f + " is not implemented for " + target,
                      "see tureen build --help", kEnvironment}, json_out);
+#if !defined(__APPLE__)
+    if (dmg)
+      return report({"E_UNSUPPORTED", "format dmg needs hdiutil on a macOS build host",
+                     "build the zipped .app with --format app, then make the dmg on macOS", kEnvironment},
+                    json_out);
+#endif
 #if defined(_WIN32)
     // The format tools run from a POSIX shell script (package.sh).
     return report({"E_UNSUPPORTED", "format " + *f + " needs a Linux or macOS build host",
@@ -478,6 +464,31 @@ static int build_impl(const std::vector<std::string> &argv, const WorkerFiles *s
   if ((a->has("--worker") && (a->has("--sign-command") || a->has("--origin"))) ||
       (a->has("--sign") && !a->has("--worker")))
     return report({"E_USAGE", "worker builds use worker-local runtimes and signing policy", "", kUsage}, json_out);
+
+  // macOS distribution flags are explicit and never part of the default path.
+  const auto codesign_identity = a->get("--codesign");
+  const auto notary_profile = a->get("--notarize");
+  if ((codesign_identity || notary_profile) && a->has("--worker"))
+    return report({"E_USAGE", "worker builds use worker-local signing policy; --codesign and --notarize need a local macOS build",
+                   "", kUsage}, json_out);
+  if (codesign_identity && a->has("--sign-command"))
+    return report({"E_USAGE", "use either --codesign or --sign-command, not both", "", kUsage}, json_out);
+  if (notary_profile && !codesign_identity)
+    return report({"E_USAGE", "--notarize requires --codesign <identity>; notarization needs a hardened-runtime signature",
+                   "", kUsage}, json_out);
+  if ((codesign_identity || notary_profile) && os != "macos")
+    return report({"E_UNSUPPORTED", "--codesign and --notarize sign a macOS .app", "build with --target macos-arm64 or macos-x64",
+                   kEnvironment}, json_out);
+  if (notary_profile && format != "app" && format != "dmg")
+    return report({"E_UNSUPPORTED", "--notarize supports --format app and dmg", "", kEnvironment}, json_out);
+#if !defined(__APPLE__)
+  if (codesign_identity || notary_profile)
+    return report({"E_UNSUPPORTED", "macOS code signing and notarization need a macOS build host",
+                   "run this build on macOS, or use --sign-command for a custom signer", kEnvironment}, json_out);
+#endif
+  if (notary_profile && !which("xcrun"))
+    return report({"E_UNSUPPORTED", "xcrun was not found on PATH", "install the Xcode command line tools", kEnvironment},
+                  json_out);
 
   // 1. Frontend build.
   int64_t fe_ms = 0;
@@ -592,30 +603,63 @@ static int build_impl(const std::vector<std::string> &argv, const WorkerFiles *s
     ~Cleanup() { std::error_code ignored; fs::remove_all(path, ignored); }
   } cleanup{stage};
   std::string top, exe_rel, pack_rel;
+  macos_build::AppLayout mac_layout;
   if (os == "macos") {
-    top = m->app.name.empty() ? slug + ".app" : m->app.name + ".app";
-    for (char &c : top)
-      if (c == '/' || c == '\\' || c == ':' || static_cast<unsigned char>(c) < 0x20) c = '-';
-    exe_rel = top + "/Contents/MacOS/" + slug;
-    pack_rel = top + "/Contents/Resources/" + slug + ".tpak";
+    mac_layout = macos_build::app_layout(*m, slug);
+    top = mac_layout.top;
+    exe_rel = mac_layout.exe_rel;
+    pack_rel = mac_layout.pack_rel;
   } else {
     top = slug;
     exe_rel = top + "/" + slug + (os == "windows" ? ".exe" : "");
     pack_rel = top + "/" + slug + ".tpak";
   }
-  fs::create_directories(fs::path(join_path(stage, exe_rel)).parent_path(), ec);
-  fs::create_directories(fs::path(join_path(stage, pack_rel)).parent_path(), ec);
-  if (!st->materialize(*rt, join_path(stage, exe_rel), e)) return report(e, json_out);
-  // Third-party notices shipped with the runtime travel with every app.
-  if (const store::FileRef *n = art->file("THIRD_PARTY_NOTICES.txt")) {
-    std::string rel = os == "macos" ? top + "/Contents/Resources/THIRD_PARTY_NOTICES.txt" : top + "/THIRD_PARTY_NOTICES.txt";
-    if (!st->materialize(*n, join_path(stage, rel), e)) return report(e, json_out);
+  if (os == "macos") {
+    // Materialize the verified runtime and notices next to the stage, then
+    // stage the complete bundle through the shared testable helper.
+    const std::string runtime_tmp = join_path(stage, ".runtime.tmp");
+    if (!st->materialize(*rt, runtime_tmp, e)) return report(e, json_out);
+    std::string notices;
+    if (const store::FileRef *n = art->file("THIRD_PARTY_NOTICES.txt")) {
+      const std::string notices_tmp = join_path(stage, ".notices.tmp");
+      if (!st->materialize(*n, notices_tmp, e)) return report(e, json_out);
+      auto text = read_file(notices_tmp, 1u << 20);
+      if (!text) return report({"E_IO", "cannot read THIRD_PARTY_NOTICES.txt", "", kFailure}, json_out);
+      notices = std::move(*text);
+      fs::remove(notices_tmp, ec);
+    }
+    Error staging;
+    if (!macos_build::stage_app(*m, *dir, stage, mac_layout, runtime_tmp, *packed, notices, staging))
+      return report(staging, json_out);
+    fs::remove(runtime_tmp, ec);
+  } else {
+    fs::create_directories(fs::path(join_path(stage, exe_rel)).parent_path(), ec);
+    fs::create_directories(fs::path(join_path(stage, pack_rel)).parent_path(), ec);
+    if (!st->materialize(*rt, join_path(stage, exe_rel), e)) return report(e, json_out);
+    // Third-party notices shipped with the runtime travel with every app.
+    if (const store::FileRef *n = art->file("THIRD_PARTY_NOTICES.txt")) {
+      std::string rel = top + "/THIRD_PARTY_NOTICES.txt";
+      if (!st->materialize(*n, join_path(stage, rel), e)) return report(e, json_out);
+    }
+    if (!write_file(join_path(stage, pack_rel), *packed))
+      return report({"E_IO", "cannot write the asset pack", "", kFailure}, json_out);
+    // Bundle entries: executables next to the staged executable, resources
+    // under the app root.
+    const std::string exe_dir_rel = fs::path(exe_rel).parent_path().generic_string();
+    if (!stage_bundle(*m, *dir, stage, exe_dir_rel, top, false, merr))
+      return report({"E_BUNDLE", merr, "check bundle paths in tureen.json", kConfig}, json_out);
   }
-  if (!write_file(join_path(stage, pack_rel), *packed))
-    return report({"E_IO", "cannot write the asset pack", "", kFailure}, json_out);
-  if (os == "macos" && !write_file(join_path(stage, top + "/Contents/Info.plist"), info_plist(*m, slug)))
-    return report({"E_IO", "cannot write Info.plist", "", kFailure}, json_out);
   bool signed_ok = false;
+  int codesign_binaries = 0, codesign_bundles = 0;
+  if (codesign_identity) {
+    if (!which("codesign"))
+      return report({"E_UNSUPPORTED", "codesign was not found on PATH", "", kEnvironment}, json_out);
+    std::string sign_error;
+    if (!macos_build::codesign_app(join_path(stage, top), *codesign_identity, codesign_binaries, codesign_bundles,
+                                   sign_error))
+      return report({"E_SIGN_FAILED", sign_error, "", kFailure}, json_out);
+    signed_ok = true;
+  }
   if (auto sign = a->get("--sign-command")) {
     std::string what = join_path(stage, os == "macos" ? top : exe_rel);
 #if defined(_WIN32)
@@ -628,47 +672,65 @@ static int build_impl(const std::vector<std::string> &argv, const WorkerFiles *s
                     json_out);
     signed_ok = true;
   }
-  // Read the stage back (the signer may have changed files) in a fixed order.
-  std::vector<ArchiveEntry> entries;
-  for (auto it = fs::recursive_directory_iterator(stage, ec); !ec && it != fs::recursive_directory_iterator();
-       it.increment(ec)) {
+  // Read the stage back (a signer may have changed files) in a fixed order.
+  // Notarization of `app` packages calls this twice: once for the zip that is
+  // submitted, and again after the ticket is stapled into the staged bundle.
+  auto build_archive = [&](Error &failure) -> std::optional<std::string> {
+    std::vector<ArchiveEntry> entries;
     std::error_code e2;
-    std::string rel = fs::relative(it->path(), stage, e2).generic_string();
-    if (it->is_symlink(e2))
-      return report({"E_SIGN_FAILED", "the signing step left a symbolic link: " + rel, "", kFailure}, json_out);
-    if (it->is_directory(e2)) {
-      entries.push_back({rel + "/", {}, false});
-    } else if (it->is_regular_file(e2)) {
-      if (native) continue;  // the format tool reads the signed files directly
-      auto data = read_file(it->path().string(), 1u << 30);
-      if (!data) return report({"E_IO", "cannot read " + rel, "", kFailure}, json_out);
+    for (auto it = fs::recursive_directory_iterator(stage, e2); !e2 && it != fs::recursive_directory_iterator();
+         it.increment(e2)) {
+      std::error_code e3;
+      std::string rel = fs::relative(it->path(), stage, e3).generic_string();
+      if (it->is_symlink(e3)) {
+        failure = {"E_SIGN_FAILED", "the signing step left a symbolic link: " + rel, "", kFailure};
+        return std::nullopt;
+      }
+      if (it->is_directory(e3)) {
+        entries.push_back({rel + "/", {}, false});
+      } else if (it->is_regular_file(e3)) {
+        if (native) continue;  // the format tool reads the signed files directly
+        auto data = read_file(it->path().string(), 1u << 30);
+        if (!data) {
+          failure = {"E_IO", "cannot read " + rel, "", kFailure};
+          return std::nullopt;
+        }
 #if defined(_WIN32)
-      entries.push_back({rel, std::move(*data), rel == exe_rel});  // no mode bits to carry over
+        entries.push_back({rel, std::move(*data), rel == exe_rel});  // no mode bits to carry over
 #else
-      struct stat sb {};
-      ::stat(it->path().c_str(), &sb);
-      entries.push_back({rel, std::move(*data), rel == exe_rel || (sb.st_mode & 0100)});
+        struct stat sb {};
+        ::stat(it->path().c_str(), &sb);
+        entries.push_back({rel, std::move(*data), rel == exe_rel || (sb.st_mode & 0100)});
 #endif
+      }
     }
-  }
-  if (ec) return report({"E_IO", "cannot enumerate build stage", "", kFailure}, json_out);
-  uint64_t mtime = 0;
-  if (const char *sde = std::getenv("SOURCE_DATE_EPOCH"); sde && *sde) mtime = std::strtoull(sde, nullptr, 10);
-  if (ec) return report({"E_IO", "cannot read the staging directory", "", kFailure}, json_out);
-  std::optional<std::string> archive;
-  if (native) {
-    const char *tool = format == "deb" ? "dpkg-deb" : format == "rpm" ? "rpmbuild"
-                      : format == "nsis" ? "makensis" : format == "msi" ? "wixl" : "mksquashfs";
-    if (!which(tool)) return report({"E_PACKAGE_TOOL", std::string("missing ") + tool, "", kEnvironment}, json_out);
-    std::string script(reinterpret_cast<const char *>(tureen_package_sh), tureen_package_sh_len);
-    if (run_shell(script, stage, {format, slug, version, target.substr(target.find('-') + 1), m->app.id}, {}) != 0)
-      return report({"E_PACKAGE", format + " packager failed; see stderr", "", kFailure}, json_out);
-    archive = read_file(join_path(stage, "package.out"), 1u << 30);
-    merr = "cannot read package output";
-  } else {
-    archive = format == "tar.gz" ? tar_gz(std::move(entries), mtime, merr) : zip(std::move(entries), merr);
-  }
-  if (!archive) return report({"E_PACKAGE", merr, "", kFailure}, json_out);
+    if (e2) {
+      failure = {"E_IO", "cannot enumerate build stage", "", kFailure};
+      return std::nullopt;
+    }
+    uint64_t mtime = 0;
+    if (const char *sde = std::getenv("SOURCE_DATE_EPOCH"); sde && *sde) mtime = std::strtoull(sde, nullptr, 10);
+    if (native) {
+      const char *tool = format == "deb" ? "dpkg-deb" : format == "rpm" ? "rpmbuild"
+                        : format == "nsis" ? "makensis" : format == "msi" ? "wixl" : "mksquashfs";
+      if (!which(tool)) {
+        failure = {"E_PACKAGE_TOOL", std::string("missing ") + tool, "", kEnvironment};
+        return std::nullopt;
+      }
+      std::string script(reinterpret_cast<const char *>(tureen_package_sh), tureen_package_sh_len);
+      if (run_shell(script, stage, {format, slug, version, target.substr(target.find('-') + 1), m->app.id}, {}) != 0) {
+        failure = {"E_PACKAGE", format + " packager failed; see stderr", "", kFailure};
+        return std::nullopt;
+      }
+      auto archive = read_file(join_path(stage, "package.out"), 1u << 30);
+      if (!archive) failure = {"E_IO", "cannot read package output", "", kFailure};
+      return archive;
+    }
+    std::string error;
+    auto archive = format == "tar.gz" ? tar_gz(std::move(entries), mtime, error) : zip(std::move(entries), error);
+    if (!archive) failure = {"E_PACKAGE", error, "", kFailure};
+    return archive;
+  };
   fs::create_directories(out_dir, ec);
   std::string ext = format == "app" ? ".zip" : format == "nsis" ? ".exe" :
                     format == "appimage" ? ".AppImage" : "." + format;
@@ -677,13 +739,54 @@ static int build_impl(const std::vector<std::string> &argv, const WorkerFiles *s
   if (ec || !make_temp_dir(publish_dir.data()))
     return report({"E_IO", "cannot stage output in " + out_dir, "", kFailure}, json_out);
   Cleanup publish_cleanup{publish_dir};
-  std::string tmp = join_path(publish_dir, "artifact");
-  bool written = write_file(tmp, *archive);
+  std::string tmp = join_path(publish_dir, format == "dmg" ? "artifact.dmg" : "artifact");
+  uint64_t artifact_bytes = 0;
+  std::string artifact_hash;
+  if (format == "dmg") {
+    std::string volume = top;
+    if (volume.size() > 4 && volume.compare(volume.size() - 4, 4, ".app") == 0) volume.resize(volume.size() - 4);
+    if (volume.size() > 63) volume.resize(63);
+    std::string derr;
+    if (!macos_build::make_dmg(join_path(stage, top), volume, tmp, derr))
+      return report({"E_PACKAGE", derr, "", kFailure}, json_out);
+    if (notary_profile) {
+      if (!macos_build::notarize(tmp, *notary_profile, derr))
+        return report({"E_SIGN_FAILED", derr, "", kFailure}, json_out);
+      if (!macos_build::staple(tmp, derr))
+        return report({"E_SIGN_FAILED", derr, "", kFailure}, json_out);
+    }
+    if (!replace_file(tmp, artifact))
+      return report({"E_IO", "cannot write " + artifact, "", kFailure}, json_out);
+    auto data = read_file(artifact, 8ull << 30);
+    if (!data) return report({"E_IO", "cannot read " + artifact, "", kFailure}, json_out);
+    artifact_bytes = data->size();
+    artifact_hash = store::blake3_hex(*data);
+  } else {
+    Error failure;
+    auto archive = build_archive(failure);
+    if (!archive) return report(failure, json_out);
+    if (notary_profile) {
+      // Submit the zip a user would download, staple the staged app, then
+      // rebuild the archive so it contains the stapled bundle.
+      if (!write_file(tmp, *archive))
+        return report({"E_IO", "cannot write the notarization upload", "", kFailure}, json_out);
+      std::string nerr;
+      if (!macos_build::notarize(tmp, *notary_profile, nerr))
+        return report({"E_SIGN_FAILED", nerr, "", kFailure}, json_out);
+      if (!macos_build::staple(join_path(stage, top), nerr))
+        return report({"E_SIGN_FAILED", nerr, "", kFailure}, json_out);
+      archive = build_archive(failure);
+      if (!archive) return report(failure, json_out);
+    }
+    bool written = write_file(tmp, *archive);
 #if !defined(_WIN32)
-  if (written && format == "appimage") written = ::chmod(tmp.c_str(), 0755) == 0;
+    if (written && format == "appimage") written = ::chmod(tmp.c_str(), 0755) == 0;
 #endif
-  if (!written || !replace_file(tmp, artifact))
-    return report({"E_IO", "cannot write " + artifact, "", kFailure}, json_out);
+    if (!written || !replace_file(tmp, artifact))
+      return report({"E_IO", "cannot write " + artifact, "", kFailure}, json_out);
+    artifact_bytes = archive->size();
+    artifact_hash = store::blake3_hex(*archive);
+  }
   if (!store::lock_artifact(*st, *dir, *art, e, !supplied)) return report(e, json_out);
   // The archive is the output; the staging copy (a runtime copy) goes away.
   fs::remove_all(stage, ec);
@@ -694,8 +797,8 @@ static int build_impl(const std::vector<std::string> &argv, const WorkerFiles *s
     v.set("artifact", Value::string(artifact));
     v.set("format", Value::string(format));
     v.set("target", Value::string(target));
-    v.set("bytes", Value::number(static_cast<int64_t>(archive->size())));
-    v.set("blake3", Value::string(store::blake3_hex(*archive)));
+    v.set("bytes", Value::number(static_cast<int64_t>(artifact_bytes)));
+    v.set("blake3", Value::string(artifact_hash));
     Value r = Value::object();
     r.set("version", Value::string(art->id.version));
     r.set("profile", Value::string(art->id.profile));
@@ -713,7 +816,23 @@ static int build_impl(const std::vector<std::string> &argv, const WorkerFiles *s
     as.set("bytes", Value::number(static_cast<int64_t>(raw_bytes)));
     as.set("packBytes", Value::number(static_cast<int64_t>(packed->size())));
     v.set("assets", std::move(as));
+    if (!m->bundle.external_bin.empty() || !m->bundle.resources.empty() || !m->bundle.icon.empty()) {
+      Value b = Value::object();
+      Value bins = Value::array();
+      for (const auto &x : m->bundle.external_bin) bins.push(Value::string(x));
+      b.set("externalBin", std::move(bins));
+      Value res = Value::array();
+      for (const auto &x : m->bundle.resources) res.push(Value::string(x));
+      b.set("resources", std::move(res));
+      if (!m->bundle.icon.empty()) b.set("icon", Value::string(m->bundle.icon));
+      v.set("bundle", std::move(b));
+    }
     v.set("signed", Value::boolean(signed_ok));
+    if (codesign_identity || a->has("--sign-command") || notary_profile)
+      v.set("signing", macos_build::signing_report(
+                           codesign_identity.has_value(), codesign_identity.value_or(std::string()),
+                           codesign_binaries, codesign_bundles, a->has("--sign-command"),
+                           notary_profile.has_value(), notary_profile.value_or(std::string())));
     Value t = Value::object();
     t.set("frontendMs", Value::number(fe_ms));
     t.set("packageMs", Value::number(pkg_ms));
@@ -722,7 +841,7 @@ static int build_impl(const std::vector<std::string> &argv, const WorkerFiles *s
     print_ok(v);
   } else {
     std::printf("%s (%s, %zu assets, runtime %s, %lld ms without the frontend build)\n", artifact.c_str(),
-                store::format_size(archive->size()).c_str(), asset_count, art->id.version.c_str(),
+                store::format_size(artifact_bytes).c_str(), asset_count, art->id.version.c_str(),
                 static_cast<long long>(pkg_ms));
     if (lock_differs)
       std::printf("note: tureen.lock pins runtime %s; this CLI ships runtime %s. To take it, remove the runtime\n"

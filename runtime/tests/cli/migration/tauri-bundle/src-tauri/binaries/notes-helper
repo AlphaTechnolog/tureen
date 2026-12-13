@@ -1,0 +1,3 @@
+#!/bin/sh
+# Test fixture sidecar written for the Tureen migration tests (MIT).
+exit 0

@@ -26,7 +26,7 @@
 // @map dataDir not-implemented - Use appDataDir.
 // @map localDataDir not-implemented - Use appDataDir.
 // @map desktopDir not-implemented - No such directory in the path module.
-// @map executableDir not-implemented - No such directory in the path module.
+// @map executableDir mapped path:read The executable's directory; Contents/MacOS inside a macOS app bundle.
 // @map fontDir not-implemented - No such directory in the path module.
 // @map pictureDir not-implemented - No such directory in the path module.
 // @map publicDir not-implemented - No such directory in the path module.
@@ -80,6 +80,7 @@ export const appLocalDataDir = () => p.appDataDir();
 export const homeDir = () => p.homeDir();
 export const tempDir = () => p.tempDir();
 export const resourceDir = () => p.resourceDir();
+export const executableDir = () => p.executableDir();
 export const documentDir = () => p.documentDir();
 export const downloadDir = () => p.downloadDir();
 
@@ -90,7 +91,6 @@ export const configDir = missing("configDir");
 export const dataDir = missing("dataDir");
 export const localDataDir = missing("localDataDir");
 export const desktopDir = missing("desktopDir");
-export const executableDir = missing("executableDir");
 export const fontDir = missing("fontDir");
 export const pictureDir = missing("pictureDir");
 export const publicDir = missing("publicDir");
@@ -109,6 +109,7 @@ export function baseDir(dir: BaseDirectory): Promise<string> {
     case BaseDirectory.Home: return p.homeDir();
     case BaseDirectory.Temp: return p.tempDir();
     case BaseDirectory.Resource: return p.resourceDir();
+    case BaseDirectory.Executable: return p.executableDir();
     case BaseDirectory.Document: return p.documentDir();
     case BaseDirectory.Download: return p.downloadDir();
     default: return notImplemented(`BaseDirectory.${BaseDirectory[dir] ?? dir}`, "no such directory in the Tureen path module");

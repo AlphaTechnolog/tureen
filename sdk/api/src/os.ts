@@ -35,3 +35,18 @@ export interface SupportsParams {
 export function supports(params: SupportsParams, options?: CallOptions): Promise<boolean> {
   return invoke<boolean>("os.supports", params, options);
 }
+
+export interface AccentColorResult {
+  /** #RRGGBB, or null when the platform reports no accent color. */
+  accent: string | null;
+}
+
+/**
+ * Return the system accent color as #RRGGBB, or null when the platform reports none. macOS reads the control accent color; Windows reads the current DWM accent value; Linux has no theme-independent source and returns null.
+ *
+ * Permission: `os:read`.
+ * @since 0.6.0 (experimental)
+ */
+export function accentColor(options?: CallOptions): Promise<AccentColorResult> {
+  return invoke<AccentColorResult>("os.accentColor", {}, options);
+}

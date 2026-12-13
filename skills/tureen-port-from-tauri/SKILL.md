@@ -24,9 +24,11 @@ preference:
    prebuilt runtime, `tureen dev` and `tureen test`.
 2. **A declared process command.** For logic that must stay native, build a
    small helper executable and declare it in `modules.process.commands`.
-   The page calls `process.run` with typed arguments. POSIX only; sidecar
-   bundling is **not implemented**, so the program must be on `PATH` or an
-   absolute path.
+   The page calls `process.run` with typed arguments. POSIX only: on Linux
+   and macOS, a `bundle.externalBin` entry stages the helper next to the app
+   and a `program` candidate list finds it; Windows `process` is not
+   implemented. `tureen migrate` turns `Command::new_sidecar("name")` into
+   that entry and skeleton.
 3. **Native C++ operations.** `tureen migrate --stubs` writes operation
    definitions and C++ handler skeletons. They run only in a custom host that
    links the runtime, like the apps in `runtime/apps`. Use this only if the

@@ -7,12 +7,18 @@ permissions:
 jobs:
   build:
     # Linux binaries are built on the oldest supported glibc (Ubuntu 22.04).
-    runs-on: ${{ matrix.platform == 'linux' && 'ubuntu-22.04' || 'ubuntu-24.04' }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
-        platform: [linux, windows]
+        include:
+          - platform: linux
+            os: ubuntu-22.04
+          - platform: windows
+            os: ubuntu-24.04
+          - platform: macos
+            os: macos-15
     env:
       RELEASE_OUT: ${{ github.workspace }}/deliverables
       RELEASE_TAG: ${{ github.ref_name }}
@@ -36,6 +42,13 @@ jobs:
         run: |
           runtime/ci/windows-cross.sh
           runtime/ci/release_outputs.sh windows
+      - if: matrix.platform == 'macos'
+        env:
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          MACOS_NOTARY_PROFILE: ${{ secrets.MACOS_NOTARY_PROFILE }}
+        run: |
+          runtime/ci/macos.sh
+          runtime/ci/release_outputs.sh macos
       - name: Collect sanitized check transcripts
         if: always()
         run: |
@@ -47,16 +60,12 @@ jobs:
           name: transcripts-${{ matrix.platform }}-${{ github.sha }}
           path: transcripts/
           if-no-files-found: error
-      - name: Lay out the unsigned release candidate
+      - name: Upload the release tool for the candidate job
         if: matrix.platform == 'linux'
-        run: |
-          python3 runtime/ci/release_prepare.py --outputs deliverables \
-            --tool "$WORK/release/tureen-release" --out unsigned-candidate
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: matrix.platform == 'linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: linux-candidate-${{ github.sha }}
-          path: unsigned-candidate/
+          name: release-tool
+          path: ${{ runner.temp }}/build/release/tureen-release
           if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -64,8 +73,9 @@ jobs:
           path: deliverables/
           if-no-files-found: error
   candidate:
-    # Adds the Windows CLI to the Linux candidate and renders draft installers
-    # and package manifests from it. Nothing is signed or published.
+    # Lays out the unsigned candidate from the Linux, macOS and Windows
+    # deliverables and renders draft installers. Nothing is signed or
+    # published.
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -76,17 +86,28 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: linux-candidate-${{ github.sha }}
-          path: unsigned-candidate
+          name: verified-linux
+          path: deliverables
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: verified-macos
+          path: deliverables
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-tool
+          path: release-tool
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: verified-windows
           path: windows-deliverables
-      - name: Add the Windows CLI and render draft package manifests
+      - name: Lay out the unsigned candidate and add the Windows CLI
         env:
           RELEASE_PUBLIC_KEY: ${{ vars.RELEASE_PUBLIC_KEY }}
           RELEASE_DOWNLOAD_URL: ${{ vars.RELEASE_DOWNLOAD_URL }}
         run: |
+          chmod +x release-tool/tureen-release
+          python3 runtime/ci/release_prepare.py --outputs deliverables \
+            --tool release-tool/tureen-release --out unsigned-candidate
           python3 runtime/ci/release_add_windows.py --candidate unsigned-candidate \
             --windows windows-deliverables/windows
           repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"

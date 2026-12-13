@@ -129,6 +129,15 @@ once releases begin.
   checks and a JSON `summary`, build steps and download progress on
   stderr, and a live status view for `tureen dev` on a terminal
   (`--no-status` to turn it off).
+- macOS distribution: `tureen build --format dmg` (a UDZO image made with
+  `hdiutil`), `--codesign` for nested Mach-O files and nested `.app`/`.xpc`
+  bundles before the app with the hardened runtime and without `--deep`, and
+  `--notarize` through `notarytool` plus `stapler` for the zipped `.app` and
+  the DMG. `runtime/ci/macos.sh`, `release_outputs.sh`, `release_prepare.py`
+  and the release workflow collect `macos-arm64` or `macos-x64` artifacts.
+  Layout, signing-order and DMG tests run in `ctest`; signing with a real
+  Developer ID, notarization and Gatekeeper are **UNVERIFIED** without an
+  identity.
 - Tauri port support: `tureen migrate --report` (read-only inventory of
   commands, invoke calls, events, plugins, capabilities, imports and native
   Rust, each marked mapped, partial, manual or not implemented, with
@@ -137,6 +146,18 @@ once releases begin.
   `tureen-port/`, with literal `invoke` calls renamed), more import
   rewrites to `@tureen/api`, and the `tureen-port-from-tauri` agent skill
   in `skills/`.
+- Migration bundle and sidecar mappings: `tureen migrate --from tauri`
+  copies `bundle.externalBin` (resolving `<name>-<target-triple>` variants
+  when the declared path is absent), `bundle.resources`, the first `.icns`
+  of `bundle.icon`, `copyright` and `bundle.macOS.minimumSystemVersion` and
+  `category` to `tureen.json`, with `partial`/`manual` rows for multi-icon
+  arrays, DMG layout and signing settings. `Command::new_sidecar("name")`
+  adds a `bundle.externalBin` entry and a `modules.process.commands`
+  skeleton with `$EXEDIR` and `PATH` candidates; a static
+  `register_uri_scheme_protocol` that reads local files maps to the asset
+  protocol, `app.emit` to `event.emit`, and the plugin table reports the
+  P4a–P6b implementations instead of "Linux only" and "not implemented"
+  claims ([guide](docs/guides/migrating.md#bundled-binaries-and-resources)).
 - Windows: `tureen dev`, the agent commands, the store and `tureen build`
   (`.zip`). The dev session listens on a named pipe with a user-only DACL
   instead of a Unix socket, the WebView2 dev runtime connects to it, and
@@ -206,6 +227,134 @@ once releases begin.
   window keeps its page state; `core:window:allow-show` and `allow-hide`
   map to `window:modify`
   ([guide](docs/guides/migrating.md#hidden-windows)).
+- Process command templates: repeated `group` blocks, optional `block`
+  blocks with `required` and `exclusive` sets, `stdoutFile` for binary
+  output, `term`/`kill` signals, macOS `cwd`, and a small base environment
+  ([API design](specs/core/API_DESIGN.md#configuration)).
+- Local-file asset protocol: `tureen://app/__tureen/file` serves
+  `GET`/`HEAD` with Range, MIME and `fs:read` checks; one response body is
+  capped at 16 MiB; `assetUrl` and the Tauri `convertFileSrc` shim use it.
+  macOS 27 WKWebView routes `tureen://` media from the Vite dev origin with
+  Range; GTK and WebView2 are unverified
+  ([API design](specs/core/API_DESIGN.md#asset-protocol),
+  [security](specs/security/SECURITY_MODEL.md)).
+- Dev asset fallback: when `tureen dev` sets `TUREEN_DEV_URL`,
+  `tureen-dev-runtime` starts a token-gated loopback listener for engines
+  that do not route `tureen://` media from the dev origin; `assetUrl` uses it
+  only after the runtime injects the origin and token. The release runtime
+  and `tureen build` output open no listener.
+- Bundle staging: `bundle.externalBin`, `resources`, icon, copyright and
+  the macOS minimum version/category are staged into the app and Info.plist;
+  `$EXEDIR` and `path.executableDir` name the executable directory;
+  `tureen doctor` checks bundle paths
+  ([configuration](docs/guides/configuration.md),
+  [packaging](docs/guides/packaging.md)).
+- Program candidates and overrides: a process command's `program` accepts a
+  string or an array of up to 16 candidates (`$EXEDIR`, `$RESOURCE`,
+  `$APPDATA` or a bare name in `PATH`; the first existing executable wins),
+  and a command with `allowOverride` accepts
+  `process.setProgramOverride`/`process.clearProgramOverride`
+  (`process:configure`). Overrides are app-global in a `0700`/`0600`
+  runtime-private file that the page's fs scope cannot read or write, are
+  validated as absolute regular executables in the calling window's
+  `fs:read` scope, and are audited at `info` level ([API design](specs/core/API_DESIGN.md#configuration),
+  [security](specs/security/SECURITY_MODEL.md)).
+- Persistent file grants: `dialog.open` and `dialog.save` accept
+  `persist: true`, and `dragdrop.enable` accepts
+  `grant: "none" | "session" | "persistent"`. Grants are stored
+  app-globally by app id and manifest window label in an atomic
+  `0700`/`0600` `$APPDATA/.tureen/grants.json`, capped at 1024 entries and
+  1 MiB; malformed, oversized, duplicate or unknown-shape files are ignored
+  with a log line. They add allow rules only (the window still needs
+  `fs:read`/`fs:write`, deny rules win), apply only to manifest windows,
+  resolve symlinks at use time, and are listed and revoked with
+  `dialog.listGrants`/`dialog.revokeGrant` ([ADR 0013](specs/decisions/0013-persistent-file-grants.md),
+  [API design](specs/core/API_DESIGN.md#persistent-grants-p4a),
+  [security](specs/security/SECURITY_MODEL.md)).
+- Cancellable window close: `window.setCloseGuard` (opt-in, `window:close`,
+  window scope), the `window.close-requested` event, `window.cancelClose`,
+  and `force` on `window.close`. With a guard on, the native close button,
+  Cmd+W, `window.close` and app quit ask the page and keep the window open;
+  a second request coalesces and there is no timeout. App quit asks every
+  guarded window and is cancelled if one stays open. The close guard is
+  wired on macOS (`windowShouldClose:`, `applicationShouldTerminate:`),
+  GTK (`delete-event`), Windows (`WM_CLOSE`) and the fake PAL, and the Tauri
+  shim maps `onCloseRequested`, with `destroy()` as the forced close
+  ([ADR 0016](specs/decisions/0016-cancellable-window-close.md),
+  [API design](specs/core/API_DESIGN.md#cancellable-close-p4b),
+  [security](specs/security/SECURITY_MODEL.md)). macOS paths are **VERIFIED**
+  by unit and native tests; GTK and Windows handlers are **UNVERIFIED** in
+  this phase.
+- Window chrome and state: `tureen.json` windows and `window.create` accept
+  `minWidth`, `minHeight`, `center`, `backgroundColor`, `titleBarStyle`
+  (`visible`, `hidden`, `overlay`), `hiddenTitle`, `theme`, `state` and
+  `preventOverflow`. macOS maps the full set to AppKit (full-size content
+  view, transparent title bar, hidden title, content minimum, background,
+  appearance, centering and an on-screen clamp); GTK and Windows map minimum
+  size, background, centering, position and maximize and return
+  `E_UNSUPPORTED` for the title-bar styles and non-system themes (GTK
+  approximates a theme with the global dark preference). With `state: true`
+  the runtime stores `x`, `y`, `width`, `height` and `maximized` per label in
+  `$APPDATA/window-state.json` plus `visible`, `fullscreen` and
+  `decorations` when the platform reports them, restores before the first
+  show, clamps off-screen geometry to the nearest screen and saves after a
+  debounced move/resize, on close and on quit. The file is page-writable and
+  every field is validated. `tureen migrate --from tauri` copies the new
+  options and maps `titleBarStyle: "transparent"` to `hidden`
+  ([API design](specs/core/API_DESIGN.md#window-chrome-and-state-p5a),
+  [configuration](docs/guides/configuration.md),
+  [migrating](docs/guides/migrating.md#window-chrome)). macOS is
+  **VERIFIED** by native and unit tests; GTK and Windows are **UNVERIFIED**
+  in this phase.
+- Custom titlebar dragging: `window.startDragging` (`window:modify`, window
+  scope, target defaults to the calling window) and a page-bridge binding for
+  `[data-tauri-drag-region]` that starts a native move on the primary button
+  and leaves buttons and interactive children alone. macOS uses
+  `performWindowDragWithEvent:` with the current mouse-down and returns
+  `E_UNSUPPORTED` outside one; GTK uses `gtk_window_begin_move_drag` while
+  the primary button is held; Windows uses `ReleaseCapture` plus
+  `WM_NCLBUTTONDOWN`; Android and iOS return `E_UNSUPPORTED`. WKWebView
+  reports no `-webkit-app-region` support, so the data attribute is the
+  supported path. The Tauri shim maps `Window.startDragging()`
+  ([API design](specs/core/API_DESIGN.md#window-dragging-p5b),
+  [migrating](docs/guides/migrating.md#custom-title-bars-and-dragging)).
+  The macOS error path and the missing CSS support are **VERIFIED**; the
+  native drag gesture and the GTK and Windows paths are **UNVERIFIED** in
+  this phase.
+- Menu roles and mutation: menu items (window, context and tray menus) accept
+  `role` (`about`, `services`, `hide`, `hideOthers`, `showAll`, `quit`, `close`, `minimize`, `zoom`,
+  `fullscreen`, `undo`, `redo`, `cut`, `copy`, `paste`, `selectAll` and the
+  top-level `app` role). macOS maps each role to its AppKit selector and key
+  equivalent, and `quit`/`close` use the P4b gate; the `app` role merges
+  custom items with the standard application menu. `menu.setItem` updates a
+  label, enabled or checked state, or accelerator; `menu.setSubmenuItems`
+  replaces one submenu (Open Recent) with the same 4-level and 512-item
+  caps. The runtime keeps the parsed tree per window and rebuilds through
+  the PAL. Custom ids keep `menu.click`; role items emit no click. The Tauri
+  shim maps `PredefinedMenuItem` to roles, sends `setAsAppMenu` as an `app`
+  role menu, and routes item and container changes to the mutation
+  operations ([API design](specs/core/API_DESIGN.md#menus-p6a),
+  [migrating](docs/guides/migrating.md#menus-roles-and-open-recent)).
+  macOS role dispatch and dynamic menus are **VERIFIED** by native and unit
+  tests; GTK and Windows role dispatch is **UNVERIFIED** in this phase.
+- Drag phases, system accent, open/reveal and Tauri detection: with
+  `dragdrop.enable`, a file drag emits `dragdrop.enter`, `dragdrop.over` and
+  `dragdrop.leave` around `dragdrop.drop`, with scoped paths, an optional
+  physical `position` and the existing `denied` count on drop; only a drop
+  can add a grant. macOS uses `NSDraggingDestination`, GTK the first
+  `drag-motion` as enter, and Windows the WebView2 DOM drag events. The
+  Tauri shim maps the four events to `Window.onDragDropEvent`. `os.accentColor`
+  returns the macOS control accent as `#RRGGBB` (null on Linux and when
+  Windows reports no DWM value). `shell.open` accepts exactly one of `url` or
+  `path`, and `shell.reveal` shows a path in the file manager; both require an
+  existing resolved path in `fs:read` and refuse programs. The page bridge
+  defines a minimal `window.__TAURI_INTERNALS__` (labels, `transformCallback`,
+  a rejecting `invoke`) and never `window.__TAURI__`
+  ([API design](specs/core/API_DESIGN.md#drag-events-accent-openreveal-and-tauri-detection-p6b),
+  [security](specs/security/SECURITY_MODEL.md#paths)).
+  macOS drag phases, accent, path opening/reveal and the detection shape are
+  **VERIFIED**; GTK and Windows drag phases, accent and open/reveal are
+  **UNVERIFIED** (not built or run on those platforms in this phase).
 
 ### Changed
 
@@ -254,6 +403,26 @@ once releases begin.
 
 ### Fixed
 
+- `dialog.save` now grants `fs:read` as well as `fs:write` for every picked
+  path, for session grants and `persist: true` grants, without duplicating a
+  grant for the same path and kind. A saved file can therefore be read back
+  with `fs`, opened or revealed with `shell.open`/`shell.reveal`, and served
+  by the asset route. `dialog.listGrants` reports the two entries; the
+  dialog summaries, the migration guide and the security model document it
+  ([API design](specs/core/API_DESIGN.md#persistent-grants-p4a),
+  [security](specs/security/SECURITY_MODEL.md)).
+- `tureen migrate --from tauri` reads `src-tauri/tauri.sidecar.conf.json`
+  and merges its bundle fields, so a target app that keeps
+  `bundle.externalBin` in the sidecar config gets `bundle.externalBin` in
+  `tureen.json`. It also declares `modules.process.commands` for every
+  externalBin basename (after the target-triple suffix) and every literal
+  `resolve_tool("ENV", "name")` in `src-tauri/src/binaries.rs`, with the
+  staged `$EXEDIR` basenames, fixed candidates, a PATH fallback and
+  `allowOverride: true`; a missing file is reported as `manual` instead of
+  inventing a command. Capitalized Tauri `titleBarStyle` and `theme` values
+  are lowercased before mapping, and a detected
+  `tauri-plugin-window-state` sets `"state": true` on the migrated windows
+  ([guide](docs/guides/migrating.md#bundled-binaries-and-resources)).
 - `window.create` in `tureen dev` with a dev server loads its page from
   the dev server origin, like the windows of `tureen.json`, instead of
   `tureen://app`, where the page was "not found". Packaged apps open every

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Test fixture written for the Tureen migration tests (MIT).
+exit 0

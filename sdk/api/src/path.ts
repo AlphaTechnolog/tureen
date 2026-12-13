@@ -76,6 +76,16 @@ export function resourceDir(options?: CallOptions): Promise<string> {
 }
 
 /**
+ * The directory of the running executable: Contents/MacOS inside a macOS app bundle.
+ *
+ * Permission: `path:read`.
+ * @since 0.7.0 (experimental)
+ */
+export function executableDir(options?: CallOptions): Promise<string> {
+  return invoke<string>("path.executableDir", {}, options);
+}
+
+/**
  * The user's documents directory.
  *
  * Permission: `path:read`.

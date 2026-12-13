@@ -1,0 +1,14 @@
+{
+  "identifier": "default",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:event:allow-emit",
+    "opener:allow-open-path",
+    "opener:allow-reveal-item-in-dir",
+    "window-state:default",
+    "persisted-scope:default",
+    "shell:allow-execute",
+    "shell:allow-spawn"
+  ]
+}

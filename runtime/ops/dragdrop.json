@@ -1,17 +1,27 @@
 {
   "module": "dragdrop",
-  "summary": "File drop events. When files are dropped on a window, the runtime sends their paths to the page, but only the paths in the fs scope of that window for fs:read; the others are counted, not named.",
+  "summary": "File drag phases and drop events. While files are dragged over a window, the runtime sends the phases and their paths, but only the paths in the fs scope of that window for fs:read. On drop, paths outside the scope are counted, not named. With a grant mode, an allowed drop adds the grant before the drop event is emitted.",
   "tier": "std",
   "permissions": {
-    "dragdrop:receive": "Receive the paths of files dropped on the window."
+    "dragdrop:receive": "Receive file drag phases and the paths of files dropped on the window."
   },
   "ops": [
     {
       "op": "dragdrop.enable",
-      "summary": "Start sending dragdrop.drop events to the calling window.",
+      "summary": "Start sending dragdrop.enter, over, leave and drop events to the calling window.",
       "params": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "grant": {
+            "type": "string",
+            "enum": [
+              "none",
+              "session",
+              "persistent"
+            ],
+            "description": "Grant fs:read for every delivered drop: none (default), until this window closes, or across restarts for a window created from tureen.json windows[]. Withheld paths are never granted."
+          }
+        }
       },
       "result": {
         "type": "null"
@@ -27,7 +37,7 @@
     },
     {
       "op": "dragdrop.disable",
-      "summary": "Stop sending dragdrop.drop events to the calling window.",
+      "summary": "Stop sending drag and drop events to the calling window.",
       "params": {
         "type": "object",
         "properties": {}
@@ -47,6 +57,111 @@
   ],
   "events": [
     {
+      "event": "dragdrop.enter",
+      "summary": "A file drag entered the window.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Dragged paths inside the fs:read scope. Empty where the platform reports no paths before the drop."
+          },
+          "position": {
+            "type": "object",
+            "description": "Pointer position in physical pixels from the top-left corner of the page area, when the platform reports it.",
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ]
+          }
+        },
+        "required": [
+          "paths"
+        ]
+      }
+    },
+    {
+      "event": "dragdrop.over",
+      "summary": "A file drag moved over the window.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Dragged paths inside the fs:read scope. Empty where the platform reports no paths before the drop."
+          },
+          "position": {
+            "type": "object",
+            "description": "Pointer position in physical pixels from the top-left corner of the page area, when the platform reports it.",
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ]
+          }
+        },
+        "required": [
+          "paths"
+        ]
+      }
+    },
+    {
+      "event": "dragdrop.leave",
+      "summary": "A file drag left the window without a drop.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Empty: no paths are delivered for a drag that leaves."
+          },
+          "position": {
+            "type": "object",
+            "description": "The last known pointer position in physical pixels, when known.",
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ]
+          }
+        },
+        "required": [
+          "paths"
+        ]
+      }
+    },
+    {
       "event": "dragdrop.drop",
       "summary": "Files were dropped on the window.",
       "payload": {
@@ -61,6 +176,22 @@
           "denied": {
             "type": "integer",
             "description": "Dropped paths outside the fs scope, not listed."
+          },
+          "position": {
+            "type": "object",
+            "description": "The last known pointer position in physical pixels, when known.",
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ]
           }
         },
         "required": [

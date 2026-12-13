@@ -22,6 +22,7 @@
 #include <cerrno>
 #include <chrono>
 #include <climits>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -48,6 +49,9 @@
 #include "manifest.h"
 #include "runtime.h"
 #include "history.h"
+#ifdef TUREEN_DEV_ASSET_SERVER
+#include "dev_asset_server.h"
+#endif
 
 extern "C" const unsigned char tureen_dev_bridge_js[];
 extern "C" const size_t tureen_dev_bridge_js_len;
@@ -219,6 +223,63 @@ class DevHost {
   bool reloading = false;
   bool replay = false;
   std::string asset;  // last asset served; the PAL copies it before the next one
+#ifdef TUREEN_DEV_ASSET_SERVER
+  std::unique_ptr<tureen::dev::AssetServer> asset_server;  // dev pages only
+
+  // Policy checks touch runtime state, so the server thread posts them here
+  // and waits. The token is the only thing that reaches this path from the
+  // network; every request still passes the same fs:read check.
+  bool asset_allowed(const std::string &path) {
+    struct Ask {
+      std::string path;
+      std::mutex mu;
+      std::condition_variable cv;
+      bool done = false;
+      bool allowed = false;
+    };
+    auto ask = std::make_shared<Ask>();
+    ask->path = path;
+    DevHost *self = this;
+    if (!tureen::Runtime::post_main([self, ask] {
+          bool ok = false;
+          for (const auto &i : self->rt.windows()) {
+            if (self->rt.check_scope(i.id, "fs:read", "fs", "path", ask->path).allowed) {
+              ok = true;
+              break;
+            }
+          }
+          std::lock_guard<std::mutex> lock(ask->mu);
+          ask->allowed = ok;
+          ask->done = true;
+          ask->cv.notify_all();
+        }))
+      return false;
+    std::unique_lock<std::mutex> lock(ask->mu);
+    ask->cv.wait_for(lock, std::chrono::seconds(2), [&] { return ask->done; });
+    return ask->done && ask->allowed;
+  }
+
+  // Starts the loopback fallback only for a page served from TUREEN_DEV_URL.
+  // App-scheme dev pages use the same scheme route as production and need no
+  // listener.
+  bool start_assets(std::string &error) {
+    if (dev_url.empty()) return true;
+    asset_server = std::make_unique<tureen::dev::AssetServer>(
+        tureen::dev::AssetServer::make_token(), dev_url,
+        [this](const std::string &path) { return asset_allowed(path); });
+    if (!asset_server->start(error)) {
+      asset_server.reset();
+      return false;
+    }
+    rt.add_init_script("window.__TUREEN_DEV_ASSET_ORIGIN=" +
+                       json::write(Value::string(asset_server->origin())) +
+                       ";\nwindow.__TUREEN_DEV_ASSET_TOKEN=" +
+                       json::write(Value::string(asset_server->token())) + ";\n");
+    return true;
+  }
+
+  void stop_assets() { asset_server.reset(); }
+#endif
 
   void send(const Value &v) {
     std::string line = json::write(v);
@@ -343,6 +404,16 @@ class DevHost {
       o.url = base_url() + s.url;
       o.visible = s.visible;
       o.devtools = true;
+      o.min_width = s.min_width;
+      o.min_height = s.min_height;
+      o.center = s.center;
+      o.background_color = s.background_color;
+      o.title_bar_style = s.title_bar_style;
+      o.hidden_title = s.hidden_title;
+      o.theme = s.theme;
+      o.state = s.state;
+      o.prevent_overflow = s.prevent_overflow;
+      o.from_manifest = true;
       if (!rt.open_window(o)) return false;
     }
     return true;
@@ -660,6 +731,12 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "tureen-dev-runtime: platform init failed\n");
     return 4;
   }
+#ifdef TUREEN_DEV_ASSET_SERVER
+  if (!h.start_assets(error)) {
+    std::fprintf(stderr, "tureen-dev-runtime: %s\n", error.c_str());
+    return 4;
+  }
+#endif
   Value hello = Value::object();
   hello.set("token", Value::string(h.token));
   hello.set("pid", Value::number(self_pid()));
@@ -672,6 +749,9 @@ int main(int argc, char **argv) {
   }
   std::thread reader(&DevHost::reader, &h);
   int rc = h.rt.run();
+#ifdef TUREEN_DEV_ASSET_SERVER
+  h.stop_assets();
+#endif
   // Repeat: the reader may be between two reads when the first one lands.
   while (!h.reader_done) {
     close_channel(h.fd);

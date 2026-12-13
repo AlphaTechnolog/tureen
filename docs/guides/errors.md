@@ -30,6 +30,13 @@ special file, an I/O error, a size limit, or a start page that is not in the
 packed directory. Check `frontend.dist` (or `frontend.root`) and the window
 URLs in `tureen.json`.
 
+### E_BUNDLE
+
+Exit 3. A `bundle` entry in `tureen.json` cannot be staged: the path is
+missing during `tureen build`, leaves the project through a symbolic link, or
+the destination already exists in the app. Check `bundle.externalBin`,
+`bundle.resources` and `bundle.icon`, or run `tureen doctor`.
+
 ### E_BUSY
 
 Exit 1. The resource is in use by another operation. Retry later.
@@ -251,8 +258,12 @@ use that origin.
 
 ### E_SIGN_FAILED
 
-Exit 1. The `--sign-command` of `tureen build` failed or left a symbolic
-link in the staged app.
+Exit 1. A signing or notarization step of `tureen build` failed: the
+`--sign-command` exited non-zero or left a symbolic link in the staged app;
+`--codesign` failed on a nested Mach-O file, a nested `.app`/`.xpc` bundle or
+the app; `notarytool` did not report `status: Accepted`; or `stapler` could
+not staple or validate the ticket. No signed artifact is written. A missing
+tool or platform returns `E_UNSUPPORTED` instead.
 
 ### E_STALE_REF
 

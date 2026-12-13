@@ -10,19 +10,20 @@
     "dialog:save": "Show the save-file dialog.",
     "dialog:message": "Show message and confirmation dialogs.",
     "dialog:grants": "List and revoke the paths this window was given through dialogs.",
-    "dragdrop:receive": "Receive the paths of files dropped on the window.",
+    "dragdrop:receive": "Receive file drag phases and the paths of files dropped on the window.",
     "event:emit": "Send events to other windows and to native listeners.",
     "fs:read": "Read files, list directories, stat and watch paths in scope.",
     "fs:write": "Create, write, rename, copy and remove files and directories in scope.",
     "http:fetch": "Send HTTP requests to URLs in scope.",
     "log:write": "Write log records.",
-    "menu:set": "Set or remove the menu bar of the calling window and show context menus.",
+    "menu:set": "Set or remove the menu bar of the calling window, show context menus and change menu items.",
     "notification:show": "Show notifications and read whether they are allowed.",
-    "os:read": "Read the platform, architecture, OS version and locale.",
+    "os:read": "Read the platform, architecture, OS version, locale and accent color.",
     "path:read": "Resolve well-known directories.",
     "process:run": "Run declared commands and wait for them.",
     "process:spawn": "Start declared commands, write to them and stop them.",
-    "shell:open": "Open URLs and files in scope with the default handler.",
+    "process:configure": "Set or clear a program override for a command that declares allowOverride.",
+    "shell:open": "Open URLs and files in scope with the default handler, and reveal them in the file manager.",
     "store:read": "Read keys and values.",
     "store:write": "Set, delete and clear keys.",
     "tray:set": "Show, change and remove the app's tray icon.",
@@ -31,7 +32,7 @@
     "window:read": "List windows and read their title, size and visibility.",
     "window:create": "Open new windows on pages of the app.",
     "window:close": "Close windows.",
-    "window:modify": "Change the title, size, focus and visibility of windows."
+    "window:modify": "Move windows with the mouse, and change their title, size, focus or visibility."
   },
   "operations": [
     {
@@ -279,7 +280,7 @@
     {
       "op": "dialog.open",
       "module": "dialog",
-      "summary": "Ask the user to pick files or a folder. Returns the picked paths; an empty array if the user cancelled. A picked folder grants its whole subtree.",
+      "summary": "Ask the user to pick files or a folder. Returns the picked paths; an empty array if the user cancelled. A picked file or folder grants fs:read; a picked folder grants its whole subtree.",
       "permission": "dialog:open",
       "platforms": [
         "linux",
@@ -335,6 +336,10 @@
               ],
               "additionalProperties": false
             }
+          },
+          "persist": {
+            "type": "boolean",
+            "description": "Keep the grants across restarts. Default false. Persisted grants apply only to a window created from tureen.json windows[] with the same label and only while its capability still grants fs:read."
           }
         },
         "additionalProperties": false
@@ -349,7 +354,7 @@
     {
       "op": "dialog.save",
       "module": "dialog",
-      "summary": "Ask the user for a file to save to. Returns the path; an empty string if the user cancelled.",
+      "summary": "Ask the user for a file to save to. Returns the path; an empty string if the user cancelled. The picked path grants fs:write and fs:read.",
       "permission": "dialog:save",
       "platforms": [
         "linux",
@@ -401,6 +406,10 @@
               ],
               "additionalProperties": false
             }
+          },
+          "persist": {
+            "type": "boolean",
+            "description": "Keep the grants across restarts. Default false. Persisted grants apply only to a window created from tureen.json windows[] with the same label and only while its capability still grants fs:write and fs:read."
           }
         },
         "additionalProperties": false
@@ -494,7 +503,7 @@
     {
       "op": "dialog.listGrants",
       "module": "dialog",
-      "summary": "List the session grants of the calling window.",
+      "summary": "List the session grants of the calling window and, for a window created from tureen.json windows[], its persisted grants. A save pick appears twice for the same path, once with access read and once with access write.",
       "permission": "dialog:grants",
       "platforms": [
         "linux",
@@ -528,13 +537,23 @@
             },
             "recursive": {
               "type": "boolean"
+            },
+            "persisted": {
+              "type": "boolean",
+              "description": "True for a grant stored in the app-global grants file."
+            },
+            "addedAt": {
+              "type": "integer",
+              "description": "Epoch milliseconds when the grant was added or last refreshed."
             }
           },
           "required": [
             "id",
             "path",
             "access",
-            "recursive"
+            "recursive",
+            "persisted",
+            "addedAt"
           ],
           "additionalProperties": false
         }
@@ -543,7 +562,7 @@
     {
       "op": "dialog.revokeGrant",
       "module": "dialog",
-      "summary": "Revoke a session grant of the calling window. Returns false if there is no such grant.",
+      "summary": "Revoke a session or persisted grant of the calling window. A persisted entry is deleted from the store. Returns false if there is no such grant.",
       "permission": "dialog:grants",
       "platforms": [
         "linux",
@@ -572,7 +591,7 @@
     {
       "op": "dragdrop.enable",
       "module": "dragdrop",
-      "summary": "Start sending dragdrop.drop events to the calling window.",
+      "summary": "Start sending dragdrop.enter, over, leave and drop events to the calling window.",
       "permission": "dragdrop:receive",
       "platforms": [
         "linux",
@@ -583,7 +602,17 @@
       "stability": "experimental",
       "params": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "grant": {
+            "type": "string",
+            "description": "Grant fs:read for every delivered drop: none (default), until this window closes, or across restarts for a window created from tureen.json windows[]. Withheld paths are never granted.",
+            "enum": [
+              "none",
+              "session",
+              "persistent"
+            ]
+          }
+        },
         "additionalProperties": false
       },
       "result": {
@@ -593,7 +622,7 @@
     {
       "op": "dragdrop.disable",
       "module": "dragdrop",
-      "summary": "Stop sending dragdrop.drop events to the calling window.",
+      "summary": "Stop sending drag and drop events to the calling window.",
       "permission": "dragdrop:receive",
       "platforms": [
         "linux",
@@ -1419,6 +1448,29 @@
                   "description": "Shortcut shown in the menu, such as \"Ctrl+S\" (window menus only).",
                   "maxLength": 32
                 },
+                "role": {
+                  "type": "string",
+                  "description": "Native role. The platform maps it to its standard action; the item has no id and emits no menu.click. app is only valid at the top level and merges its items with the standard application menu.",
+                  "enum": [
+                    "about",
+                    "services",
+                    "hide",
+                    "hideOthers",
+                    "showAll",
+                    "quit",
+                    "close",
+                    "minimize",
+                    "zoom",
+                    "fullscreen",
+                    "undo",
+                    "redo",
+                    "cut",
+                    "copy",
+                    "paste",
+                    "selectAll",
+                    "app"
+                  ]
+                },
                 "items": {
                   "type": "array",
                   "description": "Submenu items, same shape, at most 4 levels.",
@@ -1434,6 +1486,148 @@
           }
         },
         "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    {
+      "op": "menu.setItem",
+      "module": "menu",
+      "summary": "Change one item of the current window menu and rebuild the menu. Fields that are not given keep their value. A role item or a submenu parent is rejected.",
+      "permission": "menu:set",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "since": "0.7.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The id of the item to change.",
+            "maxLength": 64
+          },
+          "label": {
+            "type": "string",
+            "description": "New text; \"-\" is not allowed.",
+            "maxLength": 256
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "checked": {
+            "type": "boolean",
+            "description": "Only for items that were created as check items."
+          },
+          "accelerator": {
+            "type": "string",
+            "description": "New shortcut; an empty string removes it.",
+            "maxLength": 32
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    {
+      "op": "menu.setSubmenuItems",
+      "module": "menu",
+      "summary": "Replace the items of a submenu of the current window menu and rebuild the menu, keeping the other items. The app role is not allowed here.",
+      "permission": "menu:set",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "since": "0.7.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The id of the submenu to fill.",
+            "maxLength": 64
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Returned in menu.click events. Items without an id are labels for submenus.",
+                  "maxLength": 64
+                },
+                "label": {
+                  "type": "string",
+                  "description": "Text; \"-\" for a separator.",
+                  "maxLength": 256
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Default true."
+                },
+                "checked": {
+                  "type": "boolean",
+                  "description": "Shows a check mark when set."
+                },
+                "accelerator": {
+                  "type": "string",
+                  "description": "Shortcut shown in the menu, such as \"Ctrl+S\".",
+                  "maxLength": 32
+                },
+                "role": {
+                  "type": "string",
+                  "description": "Native role. The platform maps it to its standard action; the item has no id and emits no menu.click.",
+                  "enum": [
+                    "about",
+                    "services",
+                    "hide",
+                    "hideOthers",
+                    "showAll",
+                    "quit",
+                    "close",
+                    "minimize",
+                    "zoom",
+                    "fullscreen",
+                    "undo",
+                    "redo",
+                    "cut",
+                    "copy",
+                    "paste",
+                    "selectAll"
+                  ]
+                },
+                "items": {
+                  "type": "array",
+                  "description": "Submenu items, same shape, at most 4 levels.",
+                  "maxItems": 64,
+                  "items": {}
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
           "items"
         ],
         "additionalProperties": false
@@ -1485,6 +1679,28 @@
                   "type": "string",
                   "description": "Shortcut shown in the menu, such as \"Ctrl+S\" (window menus only).",
                   "maxLength": 32
+                },
+                "role": {
+                  "type": "string",
+                  "description": "Native role. The platform maps it to its standard action; the item has no id and emits no menu.click.",
+                  "enum": [
+                    "about",
+                    "services",
+                    "hide",
+                    "hideOthers",
+                    "showAll",
+                    "quit",
+                    "close",
+                    "minimize",
+                    "zoom",
+                    "fullscreen",
+                    "undo",
+                    "redo",
+                    "cut",
+                    "copy",
+                    "paste",
+                    "selectAll"
+                  ]
                 },
                 "items": {
                   "type": "array",
@@ -1654,6 +1870,41 @@
       }
     },
     {
+      "op": "os.accentColor",
+      "module": "os",
+      "summary": "Return the system accent color as #RRGGBB, or null when the platform reports none. macOS reads the control accent color; Windows reads the current DWM accent value; Linux has no theme-independent source and returns null.",
+      "permission": "os:read",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "since": "0.6.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "accent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "#RRGGBB, or null when the platform reports no accent color.",
+            "format": "color"
+          }
+        },
+        "required": [
+          "accent"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "op": "path.appDataDir",
       "module": "path",
       "summary": "Per-app data directory: $XDG_DATA_HOME/<id> on Linux, %APPDATA%\\<id> on Windows, ~/Library/Application Support/<id> on macOS.",
@@ -1801,6 +2052,27 @@
       }
     },
     {
+      "op": "path.executableDir",
+      "module": "path",
+      "summary": "The directory of the running executable: Contents/MacOS inside a macOS app bundle.",
+      "permission": "path:read",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "since": "0.7.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "string"
+      }
+    },
+    {
       "op": "path.documentDir",
       "module": "path",
       "summary": "The user's documents directory.",
@@ -1845,7 +2117,7 @@
     {
       "op": "process.run",
       "module": "process",
-      "summary": "Run a declared command, wait for it and return its exit code and output (each stream at most 16 MiB).",
+      "summary": "Run a declared command, wait for it and return its exit code and output (each captured stream at most 16 MiB). Without stdin the command reads /dev/null; with stdoutFile the raw output bytes go to that file and stdout is empty.",
       "permission": "process:run",
       "scope": {
         "name": "process",
@@ -1868,16 +2140,54 @@
           },
           "args": {
             "type": "array",
-            "description": "Values for the variable arguments of the command, in order.",
-            "maxItems": 64,
+            "description": "Values for the top-level variable items of the command, in order. Literals, groups and blocks come from tureen.json.",
+            "maxItems": 1024,
             "items": {
               "type": "string",
-              "maxLength": 4096
+              "maxLength": 8192
             }
+          },
+          "groups": {
+            "type": "object",
+            "description": "Rows for each repeated group, keyed by group name. Each row holds the values of the group's variable items.",
+            "properties": {},
+            "additionalProperties": {
+              "type": "array",
+              "maxItems": 128,
+              "items": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "string",
+                  "maxLength": 8192
+                }
+              }
+            },
+            "maxProperties": 32
+          },
+          "blocks": {
+            "type": "object",
+            "description": "One row of values for each optional block, keyed by block name. An absent key skips the block; a required block must be present.",
+            "properties": {},
+            "additionalProperties": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "maxLength": 8192
+              }
+            },
+            "maxProperties": 32
           },
           "stdin": {
             "type": "string",
-            "description": "Text written to standard input. Default: none."
+            "description": "Text written to standard input. Without it the command reads /dev/null."
+          },
+          "stdoutFile": {
+            "type": "string",
+            "description": "Absolute path that receives standard output; needs fs:write. stdout is then empty in the result and the bytes are not decoded as UTF-8.",
+            "format": "tureen-path",
+            "maxLength": 4096
           },
           "timeoutMs": {
             "type": "integer",
@@ -1898,7 +2208,12 @@
             "description": "Exit code; -1 if killed by a signal or the timeout."
           },
           "stdout": {
-            "type": "string"
+            "type": "string",
+            "description": "Captured standard output; empty when stdoutFile was given."
+          },
+          "stdoutFile": {
+            "type": "string",
+            "description": "Path that received standard output, when stdoutFile was given."
           },
           "stderr": {
             "type": "string"
@@ -1919,7 +2234,7 @@
     {
       "op": "process.spawn",
       "module": "process",
-      "summary": "Start a declared command. Output arrives as process.output events and the end as a process.exit event in the calling window.",
+      "summary": "Start a declared command. Output arrives as process.output events and the end as a process.exit event in the calling window. The command reads stdin until the page writes and closes it with process.write close: true.",
       "permission": "process:spawn",
       "scope": {
         "name": "process",
@@ -1942,11 +2257,44 @@
           },
           "args": {
             "type": "array",
-            "maxItems": 64,
+            "description": "Values for the top-level variable items of the command, in order. Literals, groups and blocks come from tureen.json.",
+            "maxItems": 1024,
             "items": {
               "type": "string",
-              "maxLength": 4096
+              "maxLength": 8192
             }
+          },
+          "groups": {
+            "type": "object",
+            "description": "Rows for each repeated group, keyed by group name. Each row holds the values of the group's variable items.",
+            "properties": {},
+            "additionalProperties": {
+              "type": "array",
+              "maxItems": 128,
+              "items": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "string",
+                  "maxLength": 8192
+                }
+              }
+            },
+            "maxProperties": 32
+          },
+          "blocks": {
+            "type": "object",
+            "description": "One row of values for each optional block, keyed by block name. An absent key skips the block; a required block must be present.",
+            "properties": {},
+            "additionalProperties": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "maxLength": 8192
+              }
+            },
+            "maxProperties": 32
           }
         },
         "required": [
@@ -1962,7 +2310,7 @@
     {
       "op": "process.write",
       "module": "process",
-      "summary": "Write text to the standard input of a spawned process; close it with close: true.",
+      "summary": "Write text to the standard input of a spawned process; close it with close: true. A command that reads standard input blocks until the page writes or closes the pipe.",
       "permission": "process:spawn",
       "platforms": [
         "linux",
@@ -1981,7 +2329,8 @@
             "type": "string"
           },
           "close": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Close the pipe so the command sees end-of-file."
           }
         },
         "required": [
@@ -1996,7 +2345,7 @@
     {
       "op": "process.kill",
       "module": "process",
-      "summary": "Stop a spawned process.",
+      "summary": "Send SIGTERM or SIGKILL (default) to the process group of a spawned process.",
       "permission": "process:spawn",
       "platforms": [
         "linux",
@@ -2010,6 +2359,14 @@
           "handle": {
             "type": "integer",
             "minimum": 1
+          },
+          "signal": {
+            "type": "string",
+            "description": "Signal sent to the process group. Default: kill.",
+            "enum": [
+              "term",
+              "kill"
+            ]
           }
         },
         "required": [
@@ -2022,15 +2379,78 @@
       }
     },
     {
+      "op": "process.setProgramOverride",
+      "module": "process",
+      "summary": "Point a command declared with allowOverride at an absolute executable. The path must be a regular, executable file in the calling window's fs:read scope; the runtime follows symlinks, stores the canonical path in a private file and prefers it over the manifest program candidates. Needs process:configure.",
+      "permission": "process:configure",
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "since": "0.6.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "path": {
+            "type": "string",
+            "description": "Absolute path of the executable to use.",
+            "format": "tureen-path",
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "command",
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    {
+      "op": "process.clearProgramOverride",
+      "module": "process",
+      "summary": "Remove the program override of a declared command, so process.run and process.spawn use the manifest program candidates again. Clearing a command without an override succeeds. Needs process:configure.",
+      "permission": "process:configure",
+      "platforms": [
+        "linux",
+        "macos"
+      ],
+      "since": "0.6.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    {
       "op": "shell.open",
       "module": "shell",
-      "summary": "Open a URL (http, https, mailto) or a file:// URL with the default handler. The URL must match the shell scope.",
+      "summary": "Open a URL (http, https, mailto), a file URL, or an existing file or folder. Exactly one of url and path is required. A URL must match the shell scope; a path is resolved and must be in the fs:read scope. Programs and application bundles are refused.",
       "permission": "shell:open",
       "scope": {
         "name": "shell",
         "kind": "url",
         "param": "url",
-        "required": true
+        "required": false
       },
       "platforms": [
         "linux",
@@ -2044,12 +2464,46 @@
         "properties": {
           "url": {
             "type": "string",
+            "description": "A URL to open with the default handler.",
             "format": "url",
             "maxLength": 8192
+          },
+          "path": {
+            "type": "string",
+            "description": "An existing absolute file or folder to open with the default handler. Mutually exclusive with url.",
+            "format": "tureen-path",
+            "maxLength": 4096
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    {
+      "op": "shell.reveal",
+      "module": "shell",
+      "summary": "Show an existing file or folder in the file manager. The resolved path must be in the fs:read scope. Linux opens the containing folder when the file manager implements no reveal interface.",
+      "permission": "shell:open",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "since": "0.6.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "format": "tureen-path",
+            "maxLength": 4096
           }
         },
         "required": [
-          "url"
+          "path"
         ],
         "additionalProperties": false
       },
@@ -2289,6 +2743,28 @@
                   "type": "string",
                   "description": "Shortcut shown in the menu, such as \"Ctrl+S\" (window menus only).",
                   "maxLength": 32
+                },
+                "role": {
+                  "type": "string",
+                  "description": "Native role for a macOS tray menu item; other platforms show the label without an action. The item has no id.",
+                  "enum": [
+                    "about",
+                    "services",
+                    "hide",
+                    "hideOthers",
+                    "showAll",
+                    "quit",
+                    "close",
+                    "minimize",
+                    "zoom",
+                    "fullscreen",
+                    "undo",
+                    "redo",
+                    "cut",
+                    "copy",
+                    "paste",
+                    "selectAll"
+                  ]
                 },
                 "items": {
                   "type": "array",
@@ -2556,9 +3032,60 @@
             "minimum": 100,
             "maximum": 16384
           },
+          "minWidth": {
+            "type": "integer",
+            "description": "Content minimum width in logical pixels. 0: no minimum. Default 0.",
+            "minimum": 0,
+            "maximum": 16384
+          },
+          "minHeight": {
+            "type": "integer",
+            "description": "Content minimum height in logical pixels. 0: no minimum. Default 0.",
+            "minimum": 0,
+            "maximum": 16384
+          },
           "visible": {
             "type": "boolean",
             "description": "False opens the window hidden; window.show shows it. Default true."
+          },
+          "center": {
+            "type": "boolean",
+            "description": "Center the window on its screen. Ignored when a saved window state restores a position. Default true."
+          },
+          "backgroundColor": {
+            "type": "string",
+            "description": "\"#RRGGBB\" or \"#RRGGBBAA\" behind the page. Default: the platform background.",
+            "format": "color"
+          },
+          "titleBarStyle": {
+            "type": "string",
+            "description": "macOS: hidden and overlay draw the content under a transparent title bar. GTK and Windows return E_UNSUPPORTED for hidden and overlay. Default visible.",
+            "enum": [
+              "visible",
+              "hidden",
+              "overlay"
+            ]
+          },
+          "hiddenTitle": {
+            "type": "boolean",
+            "description": "Hide the title text. macOS only; GTK and Windows return E_UNSUPPORTED. Default false."
+          },
+          "theme": {
+            "type": "string",
+            "description": "Window appearance. Default system. GTK approximates dark with the global application preference; Windows returns E_UNSUPPORTED for light and dark.",
+            "enum": [
+              "system",
+              "light",
+              "dark"
+            ]
+          },
+          "state": {
+            "type": "boolean",
+            "description": "Persist x, y, width, height and maximized under the label in $APPDATA/window-state.json and restore them at start. Default false."
+          },
+          "preventOverflow": {
+            "type": "boolean",
+            "description": "Keep the window inside the visible screen. Default true."
           }
         },
         "required": [
@@ -2573,7 +3100,7 @@
     {
       "op": "window.close",
       "module": "window",
-      "summary": "Close a window.",
+      "summary": "Close a window. With a close guard enabled, the runtime emits window.close-requested and keeps the window open unless force is true.",
       "permission": "window:close",
       "scope": {
         "name": "window",
@@ -2587,6 +3114,115 @@
         "macos"
       ],
       "since": "0.3.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Target window. Default: the calling window.",
+            "format": "window-label"
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Close even when a close guard is enabled. Default false."
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    {
+      "op": "window.setCloseGuard",
+      "module": "window",
+      "summary": "Ask the page before the window closes. With the guard on, the native close button, window.close without force, Cmd+W and app quit emit window.close-requested and keep the window open. The page answers by calling window.close with force true or window.cancelClose. Enabling a guard that is already on does nothing; disabling clears a pending request.",
+      "permission": "window:close",
+      "scope": {
+        "name": "window",
+        "kind": "value",
+        "param": "label",
+        "required": false
+      },
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "since": "0.7.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Target window. Default: the calling window.",
+            "format": "window-label"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    {
+      "op": "window.cancelClose",
+      "module": "window",
+      "summary": "Cancel a pending close request and keep the window open. Does nothing when no close request is pending.",
+      "permission": "window:close",
+      "scope": {
+        "name": "window",
+        "kind": "value",
+        "param": "label",
+        "required": false
+      },
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "since": "0.7.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Target window. Default: the calling window.",
+            "format": "window-label"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    {
+      "op": "window.startDragging",
+      "module": "window",
+      "summary": "Start moving a window with the mouse. Call it from a mousedown handler: where the platform needs the current mouse event, the operation returns E_UNSUPPORTED outside one. WKWebView reports no support for -webkit-app-region, so custom title bars call this or use data-tauri-drag-region.",
+      "permission": "window:modify",
+      "scope": {
+        "name": "window",
+        "kind": "value",
+        "param": "label",
+        "required": false
+      },
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "since": "0.7.0",
       "stability": "experimental",
       "params": {
         "type": "object",
@@ -2809,6 +3445,120 @@
       }
     },
     {
+      "event": "dragdrop.enter",
+      "module": "dragdrop",
+      "summary": "A file drag entered the window.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "paths": {
+            "type": "array",
+            "description": "Dragged paths inside the fs:read scope. Empty where the platform reports no paths before the drop.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "position": {
+            "type": "object",
+            "description": "Pointer position in physical pixels from the top-left corner of the page area, when the platform reports it.",
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "paths"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "event": "dragdrop.over",
+      "module": "dragdrop",
+      "summary": "A file drag moved over the window.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "paths": {
+            "type": "array",
+            "description": "Dragged paths inside the fs:read scope. Empty where the platform reports no paths before the drop.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "position": {
+            "type": "object",
+            "description": "Pointer position in physical pixels from the top-left corner of the page area, when the platform reports it.",
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "paths"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "event": "dragdrop.leave",
+      "module": "dragdrop",
+      "summary": "A file drag left the window without a drop.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "paths": {
+            "type": "array",
+            "description": "Empty: no paths are delivered for a drag that leaves.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "position": {
+            "type": "object",
+            "description": "The last known pointer position in physical pixels, when known.",
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "paths"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "event": "dragdrop.drop",
       "module": "dragdrop",
       "summary": "Files were dropped on the window.",
@@ -2824,6 +3574,23 @@
           "denied": {
             "type": "integer",
             "description": "Dropped paths outside the fs scope, not listed."
+          },
+          "position": {
+            "type": "object",
+            "description": "The last known pointer position in physical pixels, when known.",
+            "properties": {
+              "x": {
+                "type": "integer"
+              },
+              "y": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -2878,7 +3645,7 @@
     {
       "event": "menu.click",
       "module": "menu",
-      "summary": "The user picked an item of the window menu.",
+      "summary": "The user picked a custom item of the window menu. Role items do not emit this event.",
       "payload": {
         "type": "object",
         "properties": {
@@ -2983,6 +3750,16 @@
         "required": [
           "id"
         ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "event": "window.close-requested",
+      "module": "window",
+      "summary": "The window was asked to close. Call window.close with force true to close it, or window.cancelClose to keep it open. A second request while one is pending emits no second event.",
+      "payload": {
+        "type": "object",
+        "properties": {},
         "additionalProperties": false
       }
     }

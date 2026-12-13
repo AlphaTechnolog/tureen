@@ -1,7 +1,7 @@
 // @module @tauri-apps/api/window
 // @map getCurrentWindow partial window:read Label from the page URL, confirmed by window.getInfo; see the Window rows.
 // @map getAllWindows partial window:read window.list.
-// @map Window partial window:read close, destroy, setTitle, setSize, setFocus, show, hide, isVisible, title, innerSize, scale factor, theme, focus, resize and drag-drop events work; other controls are logged no-ops.
+// @map Window partial window:read close, destroy, onCloseRequested, setTitle, setSize, setFocus, show, hide, isVisible, title, innerSize, scale factor, theme, focus, resize, the four drag-drop phases and startDragging work; other controls are logged no-ops.
 // @map currentMonitor partial - Built from window.screen; one monitor only.
 // @map primaryMonitor partial - Built from window.screen; one monitor only.
 // @map availableMonitors partial - Built from window.screen; one monitor only.
@@ -15,11 +15,11 @@
 // @map Effect mapped - Enum; effects are not implemented.
 // @map EffectState mapped - Enum; effects are not implemented.
 // @map ProgressBarStatus mapped - Enum; progress bars are not implemented.
-// @map CloseRequestedEvent partial - Type; close requests are not reported to the page.
+// @map CloseRequestedEvent mapped - Type; onCloseRequested enables the runtime close guard.
 // @map Theme mapped - Type.
 // @map Monitor mapped - Type.
-// @map WindowOptions partial - Type; only url, title, width, height and visible apply.
-import { dragdrop, window as win } from "@tureen/api";
+// @map WindowOptions partial - Type; url, title, width, height, visible, minWidth, minHeight, center, backgroundColor, titleBarStyle, hiddenTitle, theme, state and preventOverflow apply.
+import { dragdrop, listen as tureenListen, window as win } from "@tureen/api";
 import { LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize, Size, logical } from "./dpi.js";
 import { emit as eventEmit, emitTo as eventEmitTo, listen as eventListen, once as eventOnce } from "./event.js";
 import type { EventCallback, EventName, EventTarget, UnlistenFn } from "./event.js";
@@ -67,9 +67,30 @@ export interface WindowOptions {
   title?: string;
   width?: number;
   height?: number;
+  minWidth?: number;
+  minHeight?: number;
   visible?: boolean;
+  center?: boolean;
+  backgroundColor?: string;
+  titleBarStyle?: "visible" | "hidden" | "overlay";
+  hiddenTitle?: boolean;
+  theme?: "light" | "dark" | "system";
+  state?: boolean;
+  preventOverflow?: boolean;
   [option: string]: unknown;
 }
+export interface DragDropEvent {
+  type: "enter" | "over" | "drop" | "leave";
+  paths: string[];
+  position: PhysicalPosition;
+}
+
+// A Window constructor without any of these creates nothing; the runtime
+// window already exists (getCurrentWindow) or is opened by another call.
+const CREATE_OPTIONS = [
+  "url", "title", "width", "height", "minWidth", "minHeight", "visible", "center", "backgroundColor",
+  "titleBarStyle", "hiddenTitle", "theme", "state", "preventOverflow",
+] as const;
 
 const ratio = () => (typeof devicePixelRatio === "number" ? devicePixelRatio : 1);
 
@@ -79,7 +100,7 @@ const NOOPS = [
   "maximize", "unmaximize", "toggleMaximize", "minimize", "setDecorations", "setShadow",
   "setEffects", "clearEffects", "setAlwaysOnTop", "setAlwaysOnBottom", "setContentProtected", "setMinSize",
   "setMaxSize", "setSizeConstraints", "setPosition", "setIcon", "setSkipTaskbar", "setCursorGrab",
-  "setCursorVisible", "setCursorIcon", "setCursorPosition", "setIgnoreCursorEvents", "startDragging",
+  "setCursorVisible", "setCursorIcon", "setCursorPosition", "setIgnoreCursorEvents",
   "startResizeDragging", "setBadgeCount", "setBadgeLabel", "setOverlayIcon", "setProgressBar",
   "setVisibleOnAllWorkspaces", "setTitleBarStyle", "setTheme", "setBackgroundColor", "setEnabled",
   "setFocusable", "setSimpleFullscreen",
@@ -92,18 +113,90 @@ async function isOpen(label: string): Promise<boolean> {
   return (await win.list()).some((w) => w.label === label);
 }
 
+// The close guard is runtime state, so reference-count the page listeners:
+// the first onCloseRequested enables it, the last unlisten disables it.
+type CloseHandler = (event: CloseRequestedEvent) => void | Promise<void>;
+
+const closeGuards = new Map<string, number>();
+const closeHandlers = new Map<string, CloseHandler[]>();
+const closeListeners = new Map<string, () => void>();
+
+async function acquireCloseGuard(label: string): Promise<void> {
+  const count = closeGuards.get(label) ?? 0;
+  if (count === 0) await win.setCloseGuard({ label, enabled: true });
+  closeGuards.set(label, count + 1);
+}
+
+async function releaseCloseGuard(label: string): Promise<void> {
+  const count = closeGuards.get(label) ?? 1;
+  if (count > 1) {
+    closeGuards.set(label, count - 1);
+    return;
+  }
+  closeGuards.delete(label);
+  await win.setCloseGuard({ label, enabled: false });
+}
+
+function ensureCloseListener(label: string): void {
+  if (closeListeners.has(label)) return;
+  closeListeners.set(
+    label,
+    tureenListen("window.close-requested", () => {
+      void dispatchCloseRequest(label);
+    }),
+  );
+}
+
+// Tauri dispatches one close request to every listener; any preventDefault()
+// wins. A handler that throws leaves the window open. Without a prevent, the
+// shim force-closes once.
+async function dispatchCloseRequest(label: string): Promise<void> {
+  const handlers = closeHandlers.get(label);
+  if (!handlers || handlers.length === 0) return;
+  let prevented = false;
+  const event: CloseRequestedEvent = {
+    event: "tauri://close-requested",
+    id: 0,
+    preventDefault: () => {
+      prevented = true;
+    },
+    isPreventDefault: () => prevented,
+  };
+  let failed = false;
+  for (const handler of [...handlers]) {
+    try {
+      await handler(event);
+    } catch (e) {
+      failed = true;
+      warnOnce("Window.onCloseRequested", `handler failed: ${String(e)}`);
+    }
+  }
+  if (prevented || failed) return;
+  try {
+    await win.close({ label, force: true });
+  } catch (e) {
+    // A handler that already force-closed the window is fine.
+    if ((e as { code?: unknown } | null)?.code !== "E_NOT_FOUND") {
+      warnOnce("Window.onCloseRequested", `force close failed: ${String(e)}`);
+    }
+  }
+}
+
 export class Window {
   label: string;
   listeners: Record<string, unknown[]> = {};
 
   constructor(label: string, options: WindowOptions = {}) {
     this.label = label;
-    if (options.url === undefined && options.title === undefined && options.width === undefined &&
-        options.visible === undefined) return;
+    if (!CREATE_OPTIONS.some((key) => options[key] !== undefined)) return;
     win
       .create({
         label, url: options.url, title: options.title, width: options.width, height: options.height,
         visible: options.visible === false ? false : undefined,
+        minWidth: options.minWidth, minHeight: options.minHeight, center: options.center,
+        backgroundColor: options.backgroundColor, titleBarStyle: options.titleBarStyle,
+        hiddenTitle: options.hiddenTitle, theme: options.theme, state: options.state,
+        preventOverflow: options.preventOverflow,
       })
       .then(() => eventEmit(`tauri://created`))
       .catch((e: unknown) => warnOnce(`new Window(${label})`, String(e)));
@@ -210,6 +303,11 @@ export class Window {
     const s = logical(size);
     await win.setSize({ label: this.label, width: Math.round(s.width), height: Math.round(s.height) });
   }
+  async startDragging(): Promise<void> {
+    // The runtime returns E_UNSUPPORTED outside a mousedown or when the
+    // platform has no native drag; it never fakes a successful drag.
+    await win.startDragging({ label: this.label });
+  }
   async setFocus(): Promise<void> {
     await win.focus({ label: this.label });
   }
@@ -226,7 +324,8 @@ export class Window {
     await win.close({ label: this.label });
   }
   async destroy(): Promise<void> {
-    await this.close();
+    // Tauri: destroy bypasses the close-requested handler.
+    await win.close({ label: this.label, force: true });
   }
   async setFullscreen(fullscreen: boolean): Promise<void> {
     if (!this.here || typeof document === "undefined") return warnOnce("Window.setFullscreen", "only the current window");
@@ -245,9 +344,42 @@ export class Window {
     warnOnce("Window.onMoved", "move events are not implemented; the listener never fires");
     return () => {};
   }
-  async onCloseRequested(_handler: (event: CloseRequestedEvent) => void | Promise<void>): Promise<UnlistenFn> {
-    warnOnce("Window.onCloseRequested", "close requests are not reported to the page; use rt.on_window_closed in a custom host");
-    return () => {};
+  async onCloseRequested(handler: CloseHandler): Promise<UnlistenFn> {
+    if (!this.here) {
+      warnOnce("Window.onCloseRequested", "only the current window can listen for close requests");
+      return () => {};
+    }
+    const label = this.label;
+    const handlers = closeHandlers.get(label) ?? [];
+    handlers.push(handler);
+    closeHandlers.set(label, handlers);
+    try {
+      await acquireCloseGuard(label);
+      ensureCloseListener(label);
+    } catch (e) {
+      const index = handlers.indexOf(handler);
+      if (index >= 0) handlers.splice(index, 1);
+      if (handlers.length === 0) closeHandlers.delete(label);
+      await releaseCloseGuard(label).catch(() => {});
+      throw e;
+    }
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      const index = handlers.indexOf(handler);
+      if (index >= 0) handlers.splice(index, 1);
+      if (handlers.length === 0) {
+        closeHandlers.delete(label);
+        const off = closeListeners.get(label);
+        closeListeners.delete(label);
+        off?.();
+      }
+      // Disabling clears a pending request; the window stays open.
+      void releaseCloseGuard(label).catch((e: unknown) =>
+        warnOnce("Window.onCloseRequested", `could not disable the close guard: ${String(e)}`),
+      );
+    };
   }
   async onFocusChanged(handler: EventCallback<boolean>): Promise<UnlistenFn> {
     if (!this.here || typeof addEventListener !== "function") return () => {};
@@ -271,13 +403,27 @@ export class Window {
     q.addEventListener("change", fn);
     return () => q.removeEventListener("change", fn);
   }
-  async onDragDropEvent(
-    handler: EventCallback<{ type: "drop"; paths: string[]; position: PhysicalPosition }>,
-  ): Promise<UnlistenFn> {
+  async onDragDropEvent(handler: EventCallback<DragDropEvent>): Promise<UnlistenFn> {
     await dragdrop.enable().catch(() => warnOnce("dragdrop", "dragdrop:receive is not granted"));
-    return dragdrop.onDrop((p) =>
-      handler({ event: "tauri://drag-drop", id: 0, payload: { type: "drop", paths: p.paths, position: new PhysicalPosition(0, 0) } }),
-    );
+    // Tauri's payload adds the phase to the runtime's events; a platform that
+    // reports no position sends 0,0.
+    const send =
+      (type: DragDropEvent["type"]) =>
+      (p: { paths: string[]; position?: { x: number; y: number } }): void =>
+        handler({
+          event: "tauri://drag-drop",
+          id: 0,
+          payload: { type, paths: p.paths, position: new PhysicalPosition(p.position?.x ?? 0, p.position?.y ?? 0) },
+        });
+    const offs = [
+      dragdrop.onEnter(send("enter")),
+      dragdrop.onOver(send("over")),
+      dragdrop.onLeave(send("leave")),
+      dragdrop.onDrop(send("drop")),
+    ];
+    return () => {
+      for (const off of offs) off();
+    };
   }
 }
 

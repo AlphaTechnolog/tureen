@@ -3,7 +3,7 @@
  * Open, inspect and change app windows. Windows are addressed by label; operations without a label act on the calling window.
  * @module
  */
-import { invoke, type CallOptions } from "./core.js";
+import { invoke, listen, type CallOptions } from "./core.js";
 
 /**
  * List open windows, hidden ones included.
@@ -59,8 +59,26 @@ export interface CreateParams {
   title?: string;
   width?: number;
   height?: number;
+  /** Content minimum width in logical pixels. 0: no minimum. Default 0. */
+  minWidth?: number;
+  /** Content minimum height in logical pixels. 0: no minimum. Default 0. */
+  minHeight?: number;
   /** False opens the window hidden; window.show shows it. Default true. */
   visible?: boolean;
+  /** Center the window on its screen. Ignored when a saved window state restores a position. Default true. */
+  center?: boolean;
+  /** "#RRGGBB" or "#RRGGBBAA" behind the page. Default: the platform background. */
+  backgroundColor?: string;
+  /** macOS: hidden and overlay draw the content under a transparent title bar. GTK and Windows return E_UNSUPPORTED for hidden and overlay. Default visible. */
+  titleBarStyle?: "visible" | "hidden" | "overlay";
+  /** Hide the title text. macOS only; GTK and Windows return E_UNSUPPORTED. Default false. */
+  hiddenTitle?: boolean;
+  /** Window appearance. Default system. GTK approximates dark with the global application preference; Windows returns E_UNSUPPORTED for light and dark. */
+  theme?: "system" | "light" | "dark";
+  /** Persist x, y, width, height and maximized under the label in $APPDATA/window-state.json and restore them at start. Default false. */
+  state?: boolean;
+  /** Keep the window inside the visible screen. Default true. */
+  preventOverflow?: boolean;
 }
 
 /**
@@ -76,16 +94,64 @@ export function create(params: CreateParams, options?: CallOptions): Promise<nul
 export interface CloseParams {
   /** Target window. Default: the calling window. */
   label?: string;
+  /** Close even when a close guard is enabled. Default false. */
+  force?: boolean;
 }
 
 /**
- * Close a window.
+ * Close a window. With a close guard enabled, the runtime emits window.close-requested and keeps the window open unless force is true.
  *
  * Permission: `window:close`. Scope: `window` on `label`.
  * @since 0.3.0 (experimental)
  */
 export function close(params: CloseParams = {}, options?: CallOptions): Promise<null> {
   return invoke<null>("window.close", params, options);
+}
+
+export interface SetCloseGuardParams {
+  /** Target window. Default: the calling window. */
+  label?: string;
+  enabled: boolean;
+}
+
+/**
+ * Ask the page before the window closes. With the guard on, the native close button, window.close without force, Cmd+W and app quit emit window.close-requested and keep the window open. The page answers by calling window.close with force true or window.cancelClose. Enabling a guard that is already on does nothing; disabling clears a pending request.
+ *
+ * Permission: `window:close`. Scope: `window` on `label`.
+ * @since 0.7.0 (experimental)
+ */
+export function setCloseGuard(params: SetCloseGuardParams, options?: CallOptions): Promise<null> {
+  return invoke<null>("window.setCloseGuard", params, options);
+}
+
+export interface CancelCloseParams {
+  /** Target window. Default: the calling window. */
+  label?: string;
+}
+
+/**
+ * Cancel a pending close request and keep the window open. Does nothing when no close request is pending.
+ *
+ * Permission: `window:close`. Scope: `window` on `label`.
+ * @since 0.7.0 (experimental)
+ */
+export function cancelClose(params: CancelCloseParams = {}, options?: CallOptions): Promise<null> {
+  return invoke<null>("window.cancelClose", params, options);
+}
+
+export interface StartDraggingParams {
+  /** Target window. Default: the calling window. */
+  label?: string;
+}
+
+/**
+ * Start moving a window with the mouse. Call it from a mousedown handler: where the platform needs the current mouse event, the operation returns E_UNSUPPORTED outside one. WKWebView reports no support for -webkit-app-region, so custom title bars call this or use data-tauri-drag-region.
+ *
+ * Permission: `window:modify`. Scope: `window` on `label`.
+ * @since 0.7.0 (experimental)
+ */
+export function startDragging(params: StartDraggingParams = {}, options?: CallOptions): Promise<null> {
+  return invoke<null>("window.startDragging", params, options);
 }
 
 export interface SetTitleParams {
@@ -164,4 +230,13 @@ export interface HideParams {
  */
 export function hide(params: HideParams = {}, options?: CallOptions): Promise<null> {
   return invoke<null>("window.hide", params, options);
+}
+
+/**
+ * The window was asked to close. Call window.close with force true to close it, or window.cancelClose to keep it open. A second request while one is pending emits no second event.
+ *
+ * Event `window.close-requested`. Returns a function that removes the listener.
+ */
+export function onCloseRequested(fn: (payload: Record<string, never>) => void): () => void {
+  return listen<Record<string, never>>("window.close-requested", fn);
 }

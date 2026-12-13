@@ -50,6 +50,35 @@ TEST(validator) {
   CHECK(!check_args("window.setSize", R"({"width":400,"height":300})"));
   auto e = check_args("window.setSize", R"({"width":"wide","height":300})");
   CHECK(e && e->find("params.width") != std::string::npos);
+  // Close guard (P4b): force is a boolean, setCloseGuard needs enabled, and
+  // cancelClose takes only an optional label.
+  CHECK(!check_args("window.close", R"({"force":true})"));
+  CHECK(!check_args("window.close", R"({"force":false})"));
+  CHECK(check_args("window.close", R"({"force":"yes"})").has_value());
+  CHECK(!check_args("window.setCloseGuard", R"({"enabled":true})"));
+  CHECK(!check_args("window.setCloseGuard", R"({"enabled":false,"label":"main"})"));
+  CHECK(check_args("window.setCloseGuard", R"({})").has_value());
+  CHECK(check_args("window.setCloseGuard", R"({"enabled":1})").has_value());
+  CHECK(!check_args("window.cancelClose", R"({})"));
+  CHECK(!check_args("window.cancelClose", R"({"label":"main"})"));
+  CHECK(check_args("window.cancelClose", R"({"label":"a b"})").has_value());
+  // Window dragging (P5b): only an optional target label.
+  CHECK(!check_args("window.startDragging", R"({})"));
+  CHECK(!check_args("window.startDragging", R"({"label":"main"})"));
+  CHECK(check_args("window.startDragging", R"({"label":"a b"})").has_value());
+  CHECK(check_args("window.startDragging", R"({"x":1})").has_value());
+  // Menu roles and mutation (P6a).
+  CHECK(!check_args("menu.setWindowMenu",
+                    R"({"items":[{"role":"app","label":"App","items":[{"id":"settings","label":"Settings"}]},{"label":"File","items":[{"id":"save","label":"Save"}]}]})"));
+  CHECK(check_args("menu.setWindowMenu", R"({"items":[{"role":"nope","label":"X"}]})").has_value());
+  CHECK(check_args("menu.setWindowMenu", R"({"items":[{"label":"X","role":5}]})").has_value());
+  CHECK(!check_args("menu.setItem", R"({"id":"save"})"));
+  CHECK(!check_args("menu.setItem", R"({"id":"save","label":"Save as","enabled":false,"accelerator":"Ctrl+S"})"));
+  CHECK(check_args("menu.setItem", R"({"label":"x"})").has_value());
+  CHECK(check_args("menu.setItem", R"({"id":"save","checked":"yes"})").has_value());
+  CHECK(!check_args("menu.setSubmenuItems", R"({"id":"recent","items":[]})"));
+  CHECK(!check_args("menu.setSubmenuItems", R"({"id":"recent","items":[{"role":"copy","label":"Copy"}]})"));
+  CHECK(check_args("menu.setSubmenuItems", R"({"id":"recent","items":[{"role":"nope","label":"Nope"}]})").has_value());
 }
 
 TEST(formats) {
@@ -66,6 +95,51 @@ TEST(formats) {
   CHECK(!check_format("app-url", "index.html"));
   CHECK(check_format("event-name", "app:ready"));
   CHECK(!check_format("event-name", ""));
+}
+
+TEST(nullable_results_and_p6b_params) {
+  // os.accentColor: a #RRGGBB string or null.
+  const OpSpec *accent = find("os.accentColor");
+  CHECK(accent != nullptr && accent->result != nullptr);
+  if (accent && accent->result) {
+    CHECK(!validate(*accent->result, json::parse(R"({"accent":"#112233"})").value));
+    CHECK(!validate(*accent->result, json::parse(R"({"accent":null})").value));
+    CHECK(validate(*accent->result, json::parse(R"({"accent":5})").value).has_value());
+  }
+  // shell.open takes url or path; exactly one is enforced by the handler.
+  CHECK(!check_args("shell.open", R"({"url":"https://example.org/"})"));
+  CHECK(!check_args("shell.open", R"({"path":"/data/a.txt"})"));
+  CHECK(!check_args("shell.open", R"({})"));
+  CHECK(check_args("shell.open", R"({"url":"not a url x"})").has_value());
+  CHECK(!check_args("shell.reveal", R"({"path":"/data/a.txt"})"));
+  CHECK(check_args("shell.reveal", R"({})").has_value());
+}
+
+// process.run/spawn take maps keyed by manifest-declared group and block
+// names: additionalProperties with a row schema, bounded by maxProperties.
+TEST(process_template_maps) {
+  CHECK(!check_args("process.run", R"({"command":"render","groups":{"video":[["0"]]}})"));
+  CHECK(!check_args("process.run", R"({"command":"render","blocks":{"crf":["23"]}})"));
+  CHECK(!check_args("process.run", R"({"command":"render","groups":{"video":[["0"]],"image":[["1"]]}})"));
+  CHECK(!check_args("process.run", R"({"command":"render","groups":{"video":[["0"]]},"blocks":{"crf":["23"],"aac":[]}})"));
+  CHECK(check_args("process.run", R"({"command":"render","groups":{"video":"not rows"}})").has_value());
+  CHECK(check_args("process.run", R"({"command":"render","groups":{"video":[[1]]}})").has_value());
+  CHECK(check_args("process.run", R"({"command":"render","groups":{"video":[["0",1]]}})").has_value());
+  CHECK(check_args("process.run", R"({"command":"render","blocks":{"crf":"not a row"}})").has_value());
+  CHECK(check_args("process.run", R"({"command":"render","nope":{}})").has_value());
+  std::string rows = R"({"command":"render","groups":{"g":[)";
+  for (int i = 0; i < 128; i++) rows += std::string(i ? "," : "") + "[]";
+  rows += "]}}";
+  CHECK(!check_args("process.run", rows.c_str()));
+  rows.insert(rows.size() - 3, ",[]");  // 129 rows
+  CHECK(check_args("process.run", rows.c_str()).has_value());
+  std::string groups = R"({"command":"render","groups":{)";
+  for (int i = 0; i < 32; i++) groups += std::string(i ? "," : "") + "\"g" + std::to_string(i) + "\":[[]]";
+  groups += "}}";
+  CHECK(!check_args("process.run", groups.c_str()));
+  std::string too_many = groups;
+  too_many.insert(too_many.size() - 2, ",\"g32\":[[]]");
+  CHECK(check_args("process.run", too_many.c_str()).has_value());
 }
 
 TEST(platforms) {

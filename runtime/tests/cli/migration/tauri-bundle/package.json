@@ -1,0 +1,15 @@
+{
+  "name": "bundle-port",
+  "private": true,
+  "version": "1.2.3",
+  "type": "module",
+  "dependencies": {
+    "@tauri-apps/api": "^2.0.0",
+    "@tauri-apps/plugin-opener": "^2.0.0",
+    "@tauri-apps/plugin-window-state": "^2.0.0",
+    "@tauri-apps/plugin-updater": "^2.0.0"
+  },
+  "scripts": {
+    "build": "node -e \"require('fs').writeFileSync('pwned-script','x')\""
+  }
+}

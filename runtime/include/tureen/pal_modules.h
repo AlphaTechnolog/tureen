@@ -28,6 +28,17 @@ typedef struct tureen_pal_module_callbacks {
   void (*on_tray_click)(void *ctx);
   /* A notification shown by tureen_pal_notification_show was clicked. */
   void (*on_notification_click)(void *ctx, uint64_t id);
+  /* A drag phase over a window with drops enabled. `paths` may be NULL with
+     count 0 when the platform cannot report them during the drag (Linux and
+     Windows report no paths before the drop). `has_position` is 1 when x and
+     y are known: physical pixels from the top-left corner of the page area.
+     A platform that has no enter signal reports the first motion as enter. */
+  void (*on_drag_enter)(void *ctx, tureen_window *w, const char *const *paths, size_t count, int has_position,
+                        int x, int y);
+  void (*on_drag_over)(void *ctx, tureen_window *w, const char *const *paths, size_t count, int has_position,
+                       int x, int y);
+  void (*on_drag_leave)(void *ctx, tureen_window *w, const char *const *paths, size_t count, int has_position,
+                        int x, int y);
 } tureen_pal_module_callbacks;
 
 /* Any member may be NULL. Callable before or after tureen_pal_init. */
@@ -82,6 +93,21 @@ tureen_status tureen_pal_clipboard_write(tureen_clip_kind kind, const uint8_t *d
 /* Opens an absolute URL with the default handler. The caller checked it. */
 tureen_status tureen_pal_open_uri(const char *uri);
 
+/* Opens an existing, absolute, symlink-resolved file or folder with the
+ * default handler. Unlike tureen_pal_open_uri through a file URL, executable
+ * files, application bundles and other program-like types are refused. */
+tureen_status tureen_pal_open_path(const char *path);
+/* Shows an existing, absolute, symlink-resolved path in the file manager.
+ * Linux uses org.freedesktop.FileManager1.ShowItems and falls back to opening
+ * the containing folder. */
+tureen_status tureen_pal_reveal_path(const char *path);
+
+/* ---- system appearance -------------------------------------------------- */
+
+/* Writes "#RRGGBB" (8 bytes including the terminator) to `out` on TUREEN_OK.
+ * TUREEN_UNSUPPORTED when the platform reports no system accent color. */
+tureen_status tureen_pal_accent_color(char *out, size_t len);
+
 /* ---- notifications ------------------------------------------------------ */
 
 /* 1 granted, 0 denied, -1 unavailable (no notification service). */
@@ -92,13 +118,21 @@ tureen_status tureen_pal_notification_show(const char *title, const char *body, 
 /* ---- menus -------------------------------------------------------------- */
 
 typedef struct tureen_menu_item {
-  const char *id;          /* NULL or "": no click event (submenu parents) */
+  const char *id;          /* NULL or "": no click event (submenu parents, roles) */
   const char *label;       /* "-" is a separator */
   int enabled;
   int checked;             /* -1: not a check item; 0 or 1: check item */
   const char *accelerator; /* NULL or "Ctrl+S" style */
-  const struct tureen_menu_item *items;
+  const struct tureen_menu_item *items; /* non-NULL even when count is 0: a submenu */
   size_t count;
+  /* Standard menu role, or NULL for an application item. The roles are
+     about, services, hide, hideOthers, showAll, quit, close, minimize, zoom,
+     fullscreen, undo, redo, cut, copy, paste, selectAll and app. A role item
+     has no id and emits no menu click; the platform maps it to its native
+     action (or leaves it without an action where the platform has none).
+     `app` is only valid as a top-level item of a window menu: it builds the
+     application menu and merges its items with the standard ones. */
+  const char *role;
 } tureen_menu_item;
 
 /* count 0 removes the menu bar. */

@@ -30,9 +30,10 @@ Usage: tureen build [options] [--json]
 Runs frontend.buildCommand, packs frontend.dist (or frontend.root) and packages the app with a
 verified prebuilt runtime from the store. Nothing is compiled.
 
-  --target <t>          linux-x64 (tar.gz), windows-x64 (zip), macos-arm64 (zipped .app);
-                        default: <host target>
-  --format <f>          Linux: tar.gz (default), deb, rpm, appimage; Windows: zip (default), nsis, msi (x64); macOS: app
+  --target <t>          linux-x64 (tar.gz), windows-x64 (zip), macos-arm64 or macos-x64
+                        (zipped .app or .dmg); default: <host target>
+  --format <f>          Linux: tar.gz (default), deb, rpm, appimage; Windows: zip (default), nsis, msi (x64);
+                        macOS: app (default, a zipped .app), dmg (needs hdiutil on a macOS host)
   --out <dir>           default: <project>/release
   --profile <p>         runtime profile (default: the locked one, else minimal)
   --skip-frontend       do not run frontend.buildCommand
@@ -40,12 +41,17 @@ verified prebuilt runtime from the store. Nothing is compiled.
   --sign-command <cmd>  run `sh -c '<cmd> "$1"'` (Windows: `cmd /c <cmd> "<path>"`) on the
                         staged executable (or .app) before archiving; $TUREEN_SIGN_TARGET
                         holds the target
+  --codesign <identity> macOS only: sign nested Mach-O files and bundles, then the .app with
+                        hardened runtime and a timestamp (never --deep)
+  --notarize <profile>  macOS only: requires --codesign; notarytool --keychain-profile <profile>,
+                        then staple the .dmg or zipped .app
   --offline             use the store only
   --origin <o>          where to download a missing runtime
 
 Examples:
   tureen build
   tureen build --format deb --json
+  tureen build --target macos-arm64 --format dmg --codesign "Developer ID Application: Example"
 ```
 
 ## cache
@@ -129,8 +135,8 @@ Examples:
 ```text
 Usage: tureen doctor [--project <dir>] [--json]
 
-Checks the project, frontend toolchain, dev runtime and WebView, display, sessions,
-store and paired devices. Prints a table with a fix for each problem.
+Checks the project, bundle paths, frontend toolchain, dev runtime and WebView, display,
+sessions, store and paired devices. Prints a table with a fix for each problem.
 Exit 0 when there are no errors (warnings allowed); otherwise the exit code of the
 first error (3 configuration, 4 environment). --json adds a summary and the checks.
 
