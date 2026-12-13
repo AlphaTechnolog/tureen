@@ -1230,14 +1230,19 @@ TEST(window_traffic_lights) {
     [container setFrame:bar];
   };
   CHECK(inset());
+  id<NSWindowDelegate> delegate = (id<NSWindowDelegate>)w->delegate;
   // AppKit resets the buttons on a title change: the PAL re-applies the inset.
   reset();
   CHECK(std::fabs(NSMinX(close.frame) - 7) < 0.5);
   CHECK(tureen_pal_window_set_title(w, "renamed") == TUREEN_OK);
   CHECK(inset());
+  // AppKit can reset the frames on a resize too: windowDidResize: re-applies.
+  reset();
+  CHECK(tureen_pal_window_set_size(w, 720, 540) == TUREEN_OK);
+  settle(0.2);
+  CHECK(inset());
   // Leaving native fullscreen resets the frames too; the delegate re-applies.
   reset();
-  id<NSWindowDelegate> delegate = (id<NSWindowDelegate>)w->delegate;
   CHECK([delegate respondsToSelector:@selector(windowDidExitFullScreen:)]);
   [delegate windowDidExitFullScreen:
                 [NSNotification notificationWithName:NSWindowDidExitFullScreenNotification object:w->win]];

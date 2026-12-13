@@ -327,7 +327,10 @@ static void finish_initial_load(tureen_window *w, bool ok) {
 }
 - (void)windowDidResize:(NSNotification *)note {
   tureen_window *w = self.w;
-  if (known(w)) window_moved(w);
+  if (!known(w)) return;
+  // AppKit can reset the title-bar container and button frames on a resize.
+  apply_traffic_light_inset(w);
+  window_moved(w);
 }
 - (void)windowDidChangeScreen:(NSNotification *)note {
   tureen_window *w = self.w;
@@ -552,6 +555,9 @@ tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_windo
   }
   if (w->prevent_overflow) keep_on_screen(w);
   if (d->maximized) [w->win zoom:nil];
+  // Apply before and after the first show: the inset is ready on the first
+  // frame, and a layout pass during the show cannot leave the default frames.
+  apply_traffic_light_inset(w);
   // A hidden window keeps its WebView, which loads the page off screen.
   if (!d->hidden) [w->win makeKeyAndOrderFront:nil];
   apply_traffic_light_inset(w);

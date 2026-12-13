@@ -358,8 +358,9 @@ once releases begin.
 - Custom title-bar parity (P5c): `tureen.json` `windows[]` and
   `window.create` accept `trafficLightPosition` (`{ "x", "y" }`, integers
   0–1024). macOS insets the three standard window buttons like tao's
-  `inset_traffic_lights` and re-applies the inset after a title change and
-  after leaving native fullscreen; GTK and Windows ignore the field.
+  `inset_traffic_lights` and re-applies the inset after a title change, a
+  resize and after leaving native fullscreen; GTK and Windows ignore the
+  field.
   `window.getInfo` and `window.list` report `fullscreen`, populated from the
   PAL, and the Tauri shim's `Window.isFullscreen()` reads it instead of
   `document.fullscreenElement`. The Tauri shim's `dialog.open`/`save` accept

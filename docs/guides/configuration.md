@@ -73,7 +73,7 @@ its `fs:write` scope allows `$APPDATA/**`; the runtime validates every field
 and clamps again, because geometry is not a security boundary.
 
 `trafficLightPosition` and `window.create`'s same key apply on macOS only:
-the runtime re-applies the inset after a title change and after leaving
+the runtime re-applies the inset after a title change, a resize and leaving
 native fullscreen, where AppKit resets the button frames. `window.getInfo`
 and `window.list` report `fullscreen`, the native green-button state;
 Windows has no query and reports `false`.

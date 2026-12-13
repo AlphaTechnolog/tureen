@@ -321,7 +321,7 @@ macOS maps `hidden` and `overlay` to
 traffic lights stay. `trafficLightPosition` insets the three standard window
 buttons: the title-bar container grows to `close.height + y` and each button
 moves to `x + i * spacing`, as in tao's `inset_traffic_lights`. The PAL
-re-applies it after a title change and after leaving native fullscreen,
+re-applies it after a title change, a resize and leaving native fullscreen,
 where AppKit resets the frames; GTK, Windows and mobile ignore the field
 (mobile returns `E_UNSUPPORTED` for it like the other desktop chrome). The
 window `backgroundColor` and the WebView
