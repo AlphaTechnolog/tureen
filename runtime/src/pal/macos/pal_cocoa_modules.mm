@@ -28,6 +28,7 @@
 namespace {
 
 tureen_pal_module_callbacks g_mcb{};
+bool g_shell_open_enabled = true;
 
 NSString *ns(const char *s) { return s ? ([NSString stringWithUTF8String:s] ?: @"") : @""; }
 
@@ -749,6 +750,8 @@ void tureen_cocoa_window_key(tureen_window *w) { install_menu(w); }
 }
 @end
 
+void tureen_cocoa_set_shell_open_enabled(int enabled) { g_shell_open_enabled = enabled != 0; }
+
 extern "C" {
 
 void tureen_pal_set_module_callbacks(const tureen_pal_module_callbacks *cb) {
@@ -918,6 +921,7 @@ tureen_status tureen_pal_open_path(const char *path) {
   if (!p.isAbsolutePath) return TUREEN_INVALID_ARGUMENT;
   // Same rule as a file URL through shell.open: documents and folders only.
   if (launches_code(p)) return TUREEN_INVALID_ARGUMENT;
+  if (!g_shell_open_enabled) return TUREEN_OK;
   return [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:p]] ? TUREEN_OK : TUREEN_ERROR;
 }
 
@@ -925,6 +929,7 @@ tureen_status tureen_pal_reveal_path(const char *path) {
   if (!path || !*path) return TUREEN_INVALID_ARGUMENT;
   NSString *p = ns(path);
   if (!p.isAbsolutePath || ![NSFileManager.defaultManager fileExistsAtPath:p]) return TUREEN_INVALID_ARGUMENT;
+  if (!g_shell_open_enabled) return TUREEN_OK;
   [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:p] ]];
   return TUREEN_OK;
 }

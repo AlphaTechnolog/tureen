@@ -40,3 +40,7 @@ bool tureen_cocoa_known(tureen_window *w);
 void tureen_cocoa_window_closing(tureen_window *w);
 // The window became key: its menu bar becomes the application's main menu.
 void tureen_cocoa_window_key(tureen_window *w);
+// Test hook: suppress the NSWorkspace launch in shell.open and shell.reveal
+// so a test can check the path guards without leaving Finder windows. The
+// release runtime leaves this enabled.
+void tureen_cocoa_set_shell_open_enabled(int enabled);

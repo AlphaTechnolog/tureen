@@ -882,9 +882,13 @@ TEST(system_accent_color) {
 }
 
 TEST(shell_open_and_reveal_paths) {
-  // Opening a document would launch its editor on the test runner. A folder
-  // goes to Finder, and reveal selects a file in Finder, which is the same
-  // NSWorkspace path after the program guard.
+  // The real NSWorkspace launch would leave Finder windows after this test
+  // removes its temp directory. Suppress only the launch while the path
+  // guards are under test; the real open/reveal gesture is UNVERIFIED.
+  struct SuppressShellOpen {
+    SuppressShellOpen() { tureen_cocoa_set_shell_open_enabled(0); }
+    ~SuppressShellOpen() { tureen_cocoa_set_shell_open_enabled(1); }
+  } no_shell;
   std::string folder = g_tmp + "/open-folder", doc = g_tmp + "/open.txt";
   [NSFileManager.defaultManager createDirectoryAtPath:@(folder.c_str()) withIntermediateDirectories:YES
                                            attributes:nil
