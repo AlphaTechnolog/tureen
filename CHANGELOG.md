@@ -10,6 +10,15 @@ once releases begin.
 
 ### Added
 
+- `window.setMaximized` and `window.toggleMaximize` expose the native
+  zoom/maximize state (not fullscreen); `window.getInfo` and `window.list`
+  report it as `maximized`.
+- The drag-region bridge toggles maximize on a double click over an empty
+  titlebar area, matching Tauri's macOS mouseup behavior; a double click that
+  turns into a drag cancels the toggle.
+- The WKWebView is a child of a plain content view instead of the content
+  view itself, matching wry's parent view so native titlebar drags cover the
+  whole titlebar strip.
 - Phase 0 specifications: product, requirements, architecture, IPC, API
   design, runtime distribution, plugin system, language evaluation, security
   model, development security, live reload, remote development, inspector,
@@ -421,20 +430,22 @@ once releases begin.
 
 ### Fixed
 
-- macOS: `trafficLightPosition` now leaves the traffic lights at Tauri's
-  visible position for the same value: x moves the group, y raises the
-  title-bar container to at least `close.height + y`, and the buttons keep
-  the platform's native vertical offset instead of moving down with the
-  taller container. The native test
-  asserts the absolute button offset after a title change, a resize and a
-  fullscreen exit. Dragging a zoomed (maximized) window restores its normal
-  size first, and `preventOverflow` no longer clamps the frame during the
-  drag, which ended the window-server drag and snapped the window back to the
-  zoomed frame. AppKit returns from the drag call immediately and may not
-  send a mouseUp, so a timer polls the pressed button and ends the drag state
-  on release. The state file still saves the last normal geometry with
-  `maximized: true`; AppKit also reports Fill as zoomed, as Tauri does
-  ([API design](specs/core/API_DESIGN.md#window-chrome-and-state-p5a)).
+- macOS: `trafficLightPosition` now leaves the buttons at their native y in
+  the taller title-bar container, so their visible offset grows with `y` and
+  matches Tauri's result for the same value (they were previously kept at the
+  native absolute offset and sat too high for a 52 px custom titlebar).
+- macOS: `preventOverflow` keeps at least an 80 by 28 point titlebar strip
+  reachable instead of forcing the whole frame inside the visible screen. A
+  window as large as the screen no longer snaps back to a fixed origin after
+  a titlebar drag.
+- macOS: `window.startDragging` now synthesizes the mouse-down AppKit expects
+  when the asynchronous call arrives after the event queue moved on, while a
+  mouse button is held. Click-and-hold titlebar drags no longer depend on the
+  IPC racing the original event; without a held button it still returns
+  `E_UNSUPPORTED`.
+- macOS: opening or showing a window activates the app, so the first menu-bar
+  click opens the menu instead of only activating an inactive dev app.
+
 - `dialog.save` now grants `fs:read` as well as `fs:write` for every picked
   path, for session grants and `persist: true` grants, without duplicating a
   grant for the same path and kind. A saved file can therefore be read back

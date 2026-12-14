@@ -83,17 +83,20 @@ function dragDom() {
   }
   const document = {
     addEventListener(type, fn) {
-      if (type === "mousedown") listeners.push(fn);
+      if (type === "mousedown" || type === "mouseup") listeners.push({ type, fn });
     },
   };
   return { Element, document, listeners, messages };
 }
 
-function mousedown(dom, target, extra = {}) {
+function mouseEvent(dom, type, target, extra = {}) {
   const event = {
     button: 0,
+    detail: 1,
     defaultPrevented: false,
     target,
+    clientX: 10,
+    clientY: 10,
     prevented: false,
     stopped: false,
     preventDefault() {
@@ -104,12 +107,24 @@ function mousedown(dom, target, extra = {}) {
     },
     ...extra,
   };
-  for (const fn of dom.listeners) fn(event);
+  for (const entry of dom.listeners) if (entry.type === type) entry.fn(event);
   return event;
+}
+
+function mousedown(dom, target, extra = {}) {
+  return mouseEvent(dom, "mousedown", target, extra);
+}
+
+function mouseup(dom, target, extra = {}) {
+  return mouseEvent(dom, "mouseup", target, extra);
 }
 
 function dragging(dom) {
   return dom.messages.some((text) => text.includes("window.startDragging"));
+}
+
+function maximized(dom) {
+  return dom.messages.some((text) => text.includes("window.toggleMaximize"));
 }
 
 test("detection: __TAURI_INTERNALS__ exists, __TAURI__ does not", () => {
@@ -191,5 +206,40 @@ test("drag region: an already handled or non-primary mousedown is ignored", () =
   const label = new dom.Element({}, region);
   assert.equal(mousedown(dom, label, { defaultPrevented: true }).prevented, false);
   assert.equal(mousedown(dom, label, { button: 2 }).prevented, false);
+  assert.equal(dragging(dom), false);
+});
+
+test("drag region: a double click toggles maximize on mouseup, not a drag", () => {
+  const dom = dragDom();
+  load("main", dom);
+  const region = new dom.Element({ "data-tauri-drag-region": "deep" });
+  const label = new dom.Element({}, region);
+  const down = mousedown(dom, label, { detail: 2 });
+  assert.equal(down.prevented, false);  // macOS maximizes on mouseup
+  assert.equal(dragging(dom), false);
+  const up = mouseup(dom, label, { detail: 2 });
+  assert.equal(up.prevented, true);
+  assert.equal(up.stopped, true);
+  assert.equal(maximized(dom), true);
+});
+
+test("drag region: a double click that moved does not maximize", () => {
+  const dom = dragDom();
+  load("main", dom);
+  const region = new dom.Element({ "data-tauri-drag-region": "" });
+  const label = new dom.Element({}, region);
+  mousedown(dom, label, { detail: 2, clientX: 10, clientY: 10 });
+  mouseup(dom, label, { detail: 2, clientX: 40, clientY: 10 });
+  assert.equal(maximized(dom), false);
+});
+
+test("drag region: a double click on an interactive control is ignored", () => {
+  const dom = dragDom();
+  load("main", dom);
+  const region = new dom.Element({ "data-tauri-drag-region": "deep" });
+  const button = new dom.Element({}, region, true);
+  mousedown(dom, button, { detail: 2 });
+  mouseup(dom, button, { detail: 2 });
+  assert.equal(maximized(dom), false);
   assert.equal(dragging(dom), false);
 });

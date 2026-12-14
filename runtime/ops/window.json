@@ -3,10 +3,10 @@
   "summary": "Open, inspect and change app windows. Windows are addressed by label; operations without a label act on the calling window.",
   "tier": "core",
   "permissions": {
-    "window:read": "List windows and read their title, size, visibility and native fullscreen state.",
+    "window:read": "List windows and read their title, size, visibility and native fullscreen or maximize state.",
     "window:create": "Open new windows on pages of the app.",
     "window:close": "Close windows.",
-    "window:modify": "Move windows with the mouse, and change their title, size, focus or visibility."
+    "window:modify": "Move windows with the mouse, change their title, size, focus, visibility or maximize state."
   },
   "ops": [
     {
@@ -23,9 +23,10 @@
             "width": { "type": "integer" },
             "height": { "type": "integer" },
             "visible": { "type": "boolean" },
-            "fullscreen": { "type": "boolean", "description": "True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false." }
+            "fullscreen": { "type": "boolean", "description": "True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false." },
+            "maximized": { "type": "boolean", "description": "True while the window is in the native zoom/maximize state (not fullscreen)." }
           },
-          "required": ["label", "title", "width", "height", "visible", "fullscreen"]
+          "required": ["label", "title", "width", "height", "visible", "fullscreen", "maximized"]
         }
       },
       "permission": "window:read",
@@ -50,9 +51,10 @@
           "width": { "type": "integer" },
           "height": { "type": "integer" },
           "visible": { "type": "boolean", "description": "False after window.hide or when the window was opened hidden, until it is shown." },
-          "fullscreen": { "type": "boolean", "description": "True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false." }
+          "fullscreen": { "type": "boolean", "description": "True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false." },
+          "maximized": { "type": "boolean", "description": "True while the window is in the native zoom/maximize state (not fullscreen)." }
         },
-        "required": ["label", "title", "width", "height", "visible", "fullscreen"]
+        "required": ["label", "title", "width", "height", "visible", "fullscreen", "maximized"]
       },
       "permission": "window:read",
       "scope": { "name": "window", "kind": "value", "param": "label" },
@@ -80,10 +82,10 @@
           "hiddenTitle": { "type": "boolean", "description": "Hide the title text. macOS only; GTK and Windows return E_UNSUPPORTED. Default false." },
           "theme": { "type": "string", "enum": ["system", "light", "dark"], "description": "Window appearance. Default system. GTK approximates dark with the global application preference; Windows returns E_UNSUPPORTED for light and dark." },
           "state": { "type": "boolean", "description": "Persist x, y, width, height and maximized under the label in $APPDATA/window-state.json and restore them at start. Default false." },
-          "preventOverflow": { "type": "boolean", "description": "Keep the window inside the visible screen. Default true." },
+          "preventOverflow": { "type": "boolean", "description": "Keep the window reachable when a move takes it off-screen. Default true." },
           "trafficLightPosition": {
             "type": "object",
-            "description": "macOS: position the traffic lights for a custom title bar. x puts the group's left edge at that many logical pixels from the left; y sets the title-bar container height to at least close.height + y (never below the native title-bar height). The buttons keep the platform's native vertical offset. Ignored on other platforms.",
+            "description": "macOS: position the traffic lights for a custom title bar. x puts the group's left edge at that many logical pixels from the left; y sets the title-bar container height to close.height + y and the buttons keep their native y in that container, so their visible offset from the window top grows with y (Tauri's result for the same value). Ignored on other platforms.",
             "properties": {
               "x": { "type": "integer", "minimum": 0, "maximum": 1024 },
               "y": { "type": "integer", "minimum": 0, "maximum": 1024 }
@@ -202,6 +204,40 @@
       "scope": { "name": "window", "kind": "value", "param": "label" },
       "platforms": ["linux", "windows", "macos"],
       "since": "0.3.0",
+      "stability": "experimental"
+    },
+    {
+      "op": "window.setMaximized",
+      "summary": "Set the native zoom/maximize state of a window (not fullscreen).",
+      "params": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string", "format": "window-label", "description": "Target window. Default: the calling window." },
+          "maximized": { "type": "boolean" }
+        },
+        "required": ["maximized"]
+      },
+      "result": { "type": "null" },
+      "permission": "window:modify",
+      "scope": { "name": "window", "kind": "value", "param": "label" },
+      "platforms": ["linux", "windows", "macos"],
+      "since": "0.6.0",
+      "stability": "experimental"
+    },
+    {
+      "op": "window.toggleMaximize",
+      "summary": "Toggle the native zoom/maximize state of a window (not fullscreen).",
+      "params": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string", "format": "window-label", "description": "Target window. Default: the calling window." }
+        }
+      },
+      "result": { "type": "null" },
+      "permission": "window:modify",
+      "scope": { "name": "window", "kind": "value", "param": "label" },
+      "platforms": ["linux", "windows", "macos"],
+      "since": "0.6.0",
       "stability": "experimental"
     },
     {

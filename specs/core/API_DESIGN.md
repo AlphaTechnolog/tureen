@@ -312,30 +312,29 @@ with the same validation and defaults:
 | `hiddenTitle` | boolean | `false` |
 | `theme` | `system`, `light`, `dark` | `system` |
 | `state` | boolean; persist geometry by label | `false` |
-| `preventOverflow` | boolean; keep the frame on screen | `true` |
+| `preventOverflow` | boolean; keep a titlebar strip reachable | `true` |
 | `trafficLightPosition` | object `{ "x": 0–1024, "y": 0–1024 }`; macOS traffic-light inset | unset |
 
 macOS maps `hidden` and `overlay` to
 `NSWindowStyleMaskFullSizeContentView`, `titlebarAppearsTransparent` and
 `titleVisibility = Hidden`, so the page draws under the title bar while the
 traffic lights stay. `trafficLightPosition` moves the three standard window
-buttons: the title-bar container grows to at least its native height and at
-least `close.height + y`, with its top edge on the window top, and each
-button moves to `x + i * spacing`, as in tao's `inset_traffic_lights`. The
-button y is compensated for the taller container, so the buttons keep their
-native absolute vertical offset; this is the visible position Tauri shows for
-the same value (only x changes), and the native test asserts it. y therefore
-sets the title-bar extent, not a new button baseline. The PAL captures the
-native geometry before the first inset and re-applies it after a title
-change, a resize and leaving native fullscreen, where AppKit resets the
-frames; GTK, Windows and mobile ignore the field (mobile returns
-`E_UNSUPPORTED` for it like the other desktop chrome). The
-window `backgroundColor` and the WebView
+buttons: the title-bar container grows to `close.height + y`, with its top
+edge on the window top, and each button moves to `x + i * spacing`, as in
+tao's `inset_traffic_lights`. The buttons keep their native y in the taller
+container, so their visible offset from the window top grows with y — the
+position Tauri shows for the same value. The PAL captures the native geometry
+before the first inset and re-applies it after a title change, a resize and
+leaving native fullscreen, where AppKit resets the frames; GTK, Windows and
+mobile ignore the field (mobile returns `E_UNSUPPORTED` for it like the other
+desktop chrome). The window `backgroundColor` and the WebView
 `underPageBackgroundColor` use the parsed color, `contentMinSize` carries
 the minimum, `theme` sets the window `NSAppearance`, and `center` or the
 restored position is applied before the first show. `preventOverflow`
-clamps the frame to the visible screen on move, resize, restore and
-`setPosition`.
+keeps at least 80 by 28 points of the titlebar reachable on move, resize,
+restore and `setPosition`; it only moves a window whose titlebar is no
+longer reachable, so a window that is as large as the visible screen does not
+snap back to the visible origin.
 
 `window.getInfo` and `window.list` report `fullscreen`, populated from
 `tureen_pal_window_get_fullscreen`; Windows has no query and reports
@@ -408,6 +407,16 @@ PAL.
 
 ### Window dragging (P5b)
 
+`window.setMaximized` (`maximized`, boolean) and `window.toggleMaximize`
+(`window:modify`, window scope, target defaults to the calling window) set or
+toggle the native zoom/maximize state, which is the resize-maximize state, not
+fullscreen. `window.getInfo` and `window.list` report it as `maximized`. The
+Tauri shim maps `Window.maximize()`, `unmaximize()`, `toggleMaximize()` and
+`isMaximized()` to these operations. The page bridge treats a double click on
+an empty drag region as `window.toggleMaximize` on mouseup (macOS behavior), so
+a double click that becomes a drag does not toggle; interactive controls keep
+their own double-click behavior.
+
 `window.startDragging` (`window:modify`, window scope, target defaults to the
 calling window) starts a native window move from the page. Call it from a
 `mousedown` handler: the gesture uses the current mouse-down, and the pointer
@@ -418,9 +427,12 @@ maps `Window.startDragging()` to the operation.
 
 Platform behavior:
 
-- macOS uses `performWindowDragWithEvent:` with `NSApp.currentEvent`. It
-  returns `E_UNSUPPORTED` when there is no current mouse-down event, because
-  AppKit only performs the drag during one. A zoomed (maximized) window is
+- macOS uses `performWindowDragWithEvent:`. If `NSApp.currentEvent` is
+  already a mouse-down it is used directly; otherwise, while a mouse button
+  is still held, the PAL synthesizes a mouse-down at the current pointer
+  (tao does the same) because the asynchronous call can arrive after the
+  event queue moved on. With no held button it returns `E_UNSUPPORTED`. A
+  zoomed (maximized) window is
   unzoomed before the drag, so the gesture restores its normal size and
   moves that frame, like a native title-bar drag. `performWindowDragWithEvent:`
   returns immediately and may never deliver a mouseUp, so the PAL keeps the
@@ -428,9 +440,10 @@ Platform behavior:
   the button is released. While the window server moves the window,
   `windowDidMove:` does not apply
   `preventOverflow`: changing the frame during the drag ends it and snaps
-  the window back to the zoomed frame. A zoomed window is skipped as well,
-  because its frame fills the screen and a clamp would pin its origin. The
-  PAL clamps again when the gesture ends. WKWebView does not report
+  the window back to the zoomed frame. A zoomed window is skipped as well.
+  The PAL only checks titlebar reachability when the gesture ends, so a
+  window that is as large as the screen keeps the position the drag gave it.
+  WKWebView does not report
   support for `-webkit-app-region` in the tested build (**VERIFIED**:
   `CSS.supports('-webkit-app-region', 'drag')` is false), so the bridge
   binding, not the CSS property, is the supported path. The

@@ -1773,6 +1773,8 @@ std::optional<WindowInfo> Runtime::window_info(uint64_t id) const {
   tureen_pal_window_get_size(w->pal, &i.width, &i.height);
   int fullscreen = 0;
   if (tureen_pal_window_get_fullscreen(w->pal, &fullscreen) == TUREEN_OK) i.fullscreen = fullscreen != 0;
+  int maximized = 0;
+  if (tureen_pal_window_get_maximized(w->pal, &maximized) == TUREEN_OK) i.maximized = maximized != 0;
   return i;
 }
 
@@ -1793,6 +1795,19 @@ bool Runtime::set_window_title(uint64_t id, const std::string &title) {
 bool Runtime::set_window_size(uint64_t id, int width, int height) {
   WindowState *w = impl_->window(id);
   return w && tureen_pal_window_set_size(w->pal, width, height) == TUREEN_OK;
+}
+
+bool Runtime::set_window_maximized(uint64_t id, bool maximized) {
+  WindowState *w = impl_->window(id);
+  return w && tureen_pal_window_set_maximized(w->pal, maximized ? 1 : 0) == TUREEN_OK;
+}
+
+bool Runtime::toggle_window_maximized(uint64_t id) {
+  WindowState *w = impl_->window(id);
+  if (!w) return false;
+  int maximized = 0;
+  if (tureen_pal_window_get_maximized(w->pal, &maximized) != TUREEN_OK) return false;
+  return tureen_pal_window_set_maximized(w->pal, maximized ? 0 : 1) == TUREEN_OK;
 }
 
 tureen_status Runtime::start_window_drag(uint64_t id) {

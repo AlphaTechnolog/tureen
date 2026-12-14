@@ -117,21 +117,31 @@ NSRect work_area(int x, int y, int width, int height) {
   return NSMakeRect(vf.origin.x, screen_top() - NSMaxY(vf), vf.size.width, vf.size.height);
 }
 
-// Moves the frame fully inside its screen's visible frame. Returns true when
-// the origin changed.
+// Keeps the titlebar reachable instead of forcing the whole frame inside the
+// visible screen. A window can legitimately be as large as the screen (the
+// app's 1440x900 window on a 1440x900 display is one), and clamping its origin
+// to the visible frame then snaps it back to a fixed position after every
+// drag. Only move the frame when fewer than kMinVisibleTitlebar points of the
+// titlebar strip remain on screen. Returns true when the origin changed.
 bool clamp_to_screen(tureen_window *w, NSRect *frame) {
   NSScreen *screen = w->win.screen ?: NSScreen.mainScreen;
   if (!screen) return false;
   NSRect vf = screen.visibleFrame;
+  const CGFloat bar = MIN(kTureenTitlebarStrip, frame->size.height);
+  if (bar <= 0) return false;
+  const CGFloat min_visible_width = MIN(kTureenMinVisibleTitlebar, frame->size.width);
+  NSRect titlebar = NSMakeRect(frame->origin.x, NSMaxY(*frame) - bar, frame->size.width, bar);
+  NSRect inter = NSIntersectionRect(titlebar, vf);
+  if (inter.size.width >= min_visible_width && inter.size.height >= bar - 0.5) return false;
   NSPoint o = frame->origin;
-  if (frame->size.width >= vf.size.width)
-    o.x = vf.origin.x;
-  else
-    o.x = MAX(vf.origin.x, MIN(o.x, NSMaxX(vf) - frame->size.width));
-  if (frame->size.height >= vf.size.height)
-    o.y = vf.origin.y;
-  else
-    o.y = MAX(vf.origin.y, MIN(o.y, NSMaxY(vf) - frame->size.height));
+  if (NSMaxX(titlebar) < vf.origin.x + min_visible_width)
+    o.x += (vf.origin.x + min_visible_width) - NSMaxX(titlebar);
+  else if (NSMinX(titlebar) > NSMaxX(vf) - min_visible_width)
+    o.x -= NSMinX(titlebar) - (NSMaxX(vf) - min_visible_width);
+  if (NSMaxY(titlebar) < vf.origin.y + bar)
+    o.y += (vf.origin.y + bar) - NSMaxY(titlebar);
+  else if (NSMinY(titlebar) > NSMaxY(vf) - bar)
+    o.y -= NSMinY(titlebar) - (NSMaxY(vf) - bar);
   bool changed = !NSEqualPoints(o, frame->origin);
   frame->origin = o;
   return changed;
@@ -169,7 +179,6 @@ void capture_traffic_light_defaults(tureen_window *w) {
   if (!close) return;
   NSView *container = close.superview ? close.superview.superview : nil;
   if (!container) return;
-  w->traffic_light_default_container_height = NSHeight(container.frame);
   w->traffic_light_default_button_y = NSMinY(close.frame);
   w->traffic_light_defaults_valid = true;
 }
@@ -179,11 +188,13 @@ void capture_traffic_light_defaults(tureen_window *w) {
 // container to at least its native height, keep its top edge on the window
 // top and move each button to x + i * spacing.
 //
-// AppKit keeps the title-bar view at the bottom of the container, so a taller
-// container alone would move the buttons down. The button y is compensated
-// for the height change, which keeps the native absolute vertical offset:
-// the visible result matches Tauri for the same trafficLightPosition (only x
-// changes) instead of centering the buttons in the taller bar.
+// This mirrors tao's inset_traffic_lights: only the container height grows,
+// while the buttons keep their native y inside it. AppKit anchors the
+// title-bar view at the bottom of the container, so the visible button offset
+// from the window top grows by the same amount as the container. Compensating
+// the button y would instead keep the native absolute offset and put the
+// lights visibly too high for a 52 px custom titlebar (Tauri's result for the
+// same value is lower).
 //
 // Idempotent: a re-apply after AppKit resets the frames recomputes the same
 // values from the captured native geometry.
@@ -200,13 +211,12 @@ void apply_traffic_light_inset(tureen_window *w) {
   if (spacing <= 0) return;
   capture_traffic_light_defaults(w);
   if (!w->traffic_light_defaults_valid) return;
-  CGFloat native_height = w->traffic_light_default_container_height;
-  CGFloat height = std::max(NSHeight(close.frame) + static_cast<CGFloat>(w->traffic_light_y), native_height);
+  CGFloat height = NSHeight(close.frame) + static_cast<CGFloat>(w->traffic_light_y);
   NSRect bar = container.frame;
   bar.size.height = height;
   bar.origin.y = NSHeight(w->win.frame) - height;
   [container setFrame:bar];
-  CGFloat button_y = w->traffic_light_default_button_y + (height - native_height);
+  CGFloat button_y = w->traffic_light_default_button_y;
   NSArray<NSButton *> *buttons = @[ close, mini, zoom ];
   for (NSUInteger i = 0; i < buttons.count; i++) {
     NSRect r = buttons[i].frame;
@@ -621,14 +631,22 @@ tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_windo
     w->win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
   else if (d->theme == TUREEN_THEME_LIGHT)
     w->win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
-  w->view = [[TureenWebView alloc] initWithFrame:frame configuration:cfg];
+  // Like wry's WryWebViewParent, keep the WKWebView as a child of a plain
+  // content view instead of making it the content view itself. AppKit's
+  // native titlebar drag starts from the content view; a WKWebView there
+  // swallows part of the titlebar gesture, which leaves only the strip below
+  // the raised title-bar container draggable in a custom titlebar.
+  NSView *content = [[NSView alloc] initWithFrame:frame];
+  content.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  w->view = [[TureenWebView alloc] initWithFrame:content.bounds configuration:cfg];
   w->view.tureenWindow = w;
   if (@available(macOS 13.3, *)) w->view.inspectable = d->devtools ? YES : NO;
   w->view.navigationDelegate = del;
   w->view.UIDelegate = del;
   w->view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   if (background) w->view.underPageBackgroundColor = background;
-  w->win.contentView = w->view;
+  [content addSubview:w->view];
+  w->win.contentView = content;
   // Apply the restored position, or center; both before the first show.
   if (d->has_position) {
     NSRect f = w->win.frame;
@@ -645,8 +663,14 @@ tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_windo
   // Apply before and after the first show: the inset is ready on the first
   // frame, and a layout pass during the show cannot leave the default frames.
   apply_traffic_light_inset(w);
-  // A hidden window keeps its WebView, which loads the page off screen.
-  if (!d->hidden) [w->win makeKeyAndOrderFront:nil];
+  // A hidden window keeps its WebView, which loads the page off screen. A
+  // dev app launched from a terminal is not active yet; without activating,
+  // the first menu-bar click only activates the app and does not open the
+  // menu, which looks like an unresponsive menu bar.
+  if (!d->hidden) {
+    [NSApp activateIgnoringOtherApps:YES];
+    [w->win makeKeyAndOrderFront:nil];
+  }
   apply_traffic_light_inset(w);
   g_windows.insert(w);
   NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:d->url]];
@@ -697,6 +721,7 @@ tureen_status tureen_pal_window_focus(tureen_window *w) {
 tureen_status tureen_pal_window_set_visible(tureen_window *w, int visible) {
   if (!known(w)) return TUREEN_INVALID_ARGUMENT;
   if (visible) {
+    [NSApp activateIgnoringOtherApps:YES];
     [w->win orderFront:nil];
     apply_traffic_light_inset(w);
   } else {
@@ -724,17 +749,37 @@ tureen_status tureen_pal_window_set_position(tureen_window *w, int x, int y) {
 
 tureen_status tureen_pal_window_start_drag(tureen_window *w) {
   if (!known(w)) return TUREEN_INVALID_ARGUMENT;
-  // AppKit only performs the drag during a mouse-down; outside event dispatch
-  // currentEvent is nil. See tureen_pal_window_start_drag in pal.h.
+  // The call arrives over IPC after the page's mousedown handler. By then
+  // currentEvent may already be a drag/gesture event or nil, which used to
+  // make a click-and-hold drag work only intermittently. While a mouse button
+  // is actually held, synthesize the mouse-down AppKit expects at the current
+  // pointer, as tao's drag_window does. With no button pressed there is no
+  // gesture to start.
   NSEvent *event = NSApp.currentEvent;
-  if (!event) return TUREEN_UNSUPPORTED;
-  NSEventType type = event.type;
-  if (type != NSEventTypeLeftMouseDown && type != NSEventTypeRightMouseDown &&
-      type != NSEventTypeOtherMouseDown)
-    return TUREEN_UNSUPPORTED;
-  NSUInteger button_mask = type == NSEventTypeLeftMouseDown   ? 1
-                           : type == NSEventTypeRightMouseDown ? 2
-                                                              : 4;
+  NSUInteger pressed = [NSEvent pressedMouseButtons];
+  NSUInteger button_mask = 0;
+  if (event) {
+    if (event.type == NSEventTypeLeftMouseDown) button_mask = 1;
+    else if (event.type == NSEventTypeRightMouseDown) button_mask = 2;
+    else if (event.type == NSEventTypeOtherMouseDown) button_mask = 4;
+  }
+  if (!button_mask) {
+    if (pressed == 0) return TUREEN_UNSUPPORTED;
+    button_mask = (pressed & 1) ? 1 : (pressed & 2) ? 2 : 4;
+    NSEventType down = button_mask == 1   ? NSEventTypeLeftMouseDown
+                       : button_mask == 2 ? NSEventTypeRightMouseDown
+                                          : NSEventTypeOtherMouseDown;
+    event = [NSEvent mouseEventWithType:down
+                               location:[NSEvent mouseLocation]
+                          modifierFlags:[NSEvent modifierFlags]
+                              timestamp:[NSProcessInfo processInfo].systemUptime
+                           windowNumber:w->win.windowNumber
+                                context:nil
+                            eventNumber:0
+                             clickCount:1
+                               pressure:1.0];
+    if (!event) return TUREEN_UNSUPPORTED;
+  }
   tureen_cocoa_start_window_drag(w, button_mask);
   [w->win performWindowDragWithEvent:event];
   // AppKit returns right away and may not send a mouseUp; the release watcher

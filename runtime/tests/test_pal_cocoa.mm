@@ -1106,21 +1106,25 @@ TEST(window_chrome) {
   CHECK_EQ(fullscreen, 0);
   CHECK(tureen_pal_window_get_decorations(w, &decorations) == TUREEN_OK);
   CHECK_EQ(decorations, 1);
-  // preventOverflow keeps the frame inside the visible screen.
+  // preventOverflow keeps the titlebar reachable when the window is moved
+  // fully off-screen, but it does not force a large window's origin back to
+  // the visible origin (see window_drag_large_frame_no_snap).
+  auto titlebar_reachable = [&] {
+    NSRect frame = w->win.frame;
+    NSRect bar = NSMakeRect(frame.origin.x, NSMaxY(frame) - kTureenTitlebarStrip, frame.size.width,
+                            kTureenTitlebarStrip);
+    NSRect inter = NSIntersectionRect(bar, visible);
+    return inter.size.width >= kTureenMinVisibleTitlebar - 1 && inter.size.height >= kTureenTitlebarStrip - 1;
+  };
   CHECK(tureen_pal_window_set_position(w, -5000, -5000) == TUREEN_OK);
-  CHECK(tureen_pal_window_get_position(w, &x, &y) == TUREEN_OK);
-  CHECK_EQ(x, static_cast<int>(std::lround(visible.origin.x)));
-  CHECK_EQ(y, static_cast<int>(std::lround(NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(visible))));
+  CHECK(titlebar_reachable());
   // A direct move goes through windowDidMove:, which clamps too and reports
   // the geometry to the core.
   int moves = g_moves;
   [w->win setFrameOrigin:NSMakePoint(-4000, -4000)];
   settle(0.2);
   CHECK(g_moves > moves);
-  CHECK(tureen_pal_window_get_position(w, &x, &y) == TUREEN_OK);
-  NSRect frame = w->win.frame;
-  CHECK(NSMinX(frame) >= visible.origin.x - 1);
-  CHECK(NSMinY(frame) >= visible.origin.y - 1);
+  CHECK(titlebar_reachable());
   // The work area is reported in top-left coordinates.
   int ax = 0, ay = 0, aw = 0, ah = 0;
   CHECK(tureen_pal_screen_work_area(0, 0, 640, 480, &ax, &ay, &aw, &ah) == TUREEN_OK);
@@ -1185,9 +1189,10 @@ TEST(window_chrome) {
 
 // P5c: trafficLightPosition insets the three standard buttons and raises the
 // title-bar container (tao's inset_traffic_lights), while the buttons keep
-// the native vertical offset Tauri shows. The inset is re-applied after a
-// title change, a resize and after leaving native fullscreen, where AppKit
-// resets the frames.
+// their native y in the taller container, so their visible offset from the
+// window top grows with y — the position Tauri shows. The inset is re-applied
+// after a title change, a resize and after leaving native fullscreen, where
+// AppKit resets the frames.
 TEST(window_traffic_lights) {
   tureen_window_desc d{};
   d.title = "lights";
@@ -1243,7 +1248,7 @@ TEST(window_traffic_lights) {
   CGFloat spacing = NSMinX(mini.frame) - NSMinX(close.frame);
   CHECK(std::fabs(spacing - native_spacing) < 0.5);
   CGFloat button_height = NSHeight(close.frame);
-  CGFloat expected_height = std::max(button_height + 28, native_container_height);
+  CGFloat expected_height = button_height + 28;
   auto top_in_window = [&](NSView *v) {
     return NSHeight(w->win.frame) - NSMaxY([v convertRect:v.bounds toView:nil]);
   };
@@ -1254,9 +1259,12 @@ TEST(window_traffic_lights) {
               std::fabs(NSHeight(container.frame) - expected_height) < 0.5 &&
               std::fabs(NSMaxY([container convertRect:container.bounds toView:nil]) - NSHeight(w->win.frame)) <
                   0.5;
-    // The visible vertical result: the native button offset, not the middle
-    // of the taller bar (Tauri's position for the same value).
-    for (NSView *v in @[ close, mini, zoom ]) ok = ok && std::fabs(top_in_window(v) - native_top) < 0.5;
+    // Tauri keeps the native button y inside the taller container, so the
+    // visible offset from the window top grows with the container. For a
+    // 52 px titlebar this puts the lights at the vertical center, which is
+    // the position the custom titlebar is designed around.
+    CGFloat expected_top = native_top + expected_height - native_container_height;
+    for (NSView *v in @[ close, mini, zoom ]) ok = ok && std::fabs(top_in_window(v) - expected_top) < 0.5;
     return ok;
   };
   auto reset = [&] {
@@ -1265,7 +1273,7 @@ TEST(window_traffic_lights) {
     for (NSUInteger i = 0; i < buttons.count; i++) buttons[i].frame = native_frames[i];
   };
   CHECK(inset());
-  CHECK(std::fabs(NSMinY(close.frame) - (native_y + expected_height - native_container_height)) < 0.5);
+  CHECK(std::fabs(NSMinY(close.frame) - native_y) < 0.5);
   id<NSWindowDelegate> delegate = (id<NSWindowDelegate>)w->delegate;
   // AppKit resets the buttons on a title change: the PAL re-applies the inset.
   reset();
@@ -1318,6 +1326,45 @@ TEST(window_start_drag) {
 // preventOverflow applies again when the gesture ends. The window stays
 // hidden: moving a visible window far off screen is itself constrained by
 // AppKit, so the notification is delivered directly.
+TEST(window_drag_large_frame_no_snap) {
+  // Regression: a window at least as large as the visible frame is legitimate
+  // (the app asks for 1440x900 on a 1440x900 display). preventOverflow used to
+  // force such a frame's origin back to the visible origin on every move,
+  // which made a titlebar drag snap to a fixed position on mouse-up.
+  NSRect visible = (NSScreen.mainScreen).visibleFrame;
+  tureen_window_desc d{};
+  d.title = "drag large";
+  d.width = static_cast<int>(visible.size.width);
+  d.height = static_cast<int>(visible.size.height);
+  d.url = "tureen://app/index.html";
+  d.title_bar_style = TUREEN_TITLE_BAR_OVERLAY;
+  d.hidden_title = 1;
+  d.hidden = 1;
+  d.center = 1;
+  d.prevent_overflow = 1;
+  tureen_window *w = nullptr;
+  CHECK(tureen_pal_window_create(&d, &w) == TUREEN_OK);
+  CHECK(w != nullptr);
+  if (!w) return;
+  CHECK(!w->win.isVisible);
+  CHECK(NSWidth(w->win.frame) >= NSWidth(visible) - 1);
+  CHECK(NSHeight(w->win.frame) >= NSHeight(visible) - 1);
+  NSPoint target = NSMakePoint(visible.origin.x + 40, visible.origin.y - 120);
+  [w->win setFrameOrigin:target];
+  CHECK(NSEqualPoints(w->win.frame.origin, target));
+  id<NSWindowDelegate> delegate = (id<NSWindowDelegate>)w->delegate;
+  [delegate windowDidMove:[NSNotification notificationWithName:NSWindowDidMoveNotification object:w->win]];
+  CHECK(NSEqualPoints(w->win.frame.origin, target));
+  tureen_cocoa_begin_window_drag(w);
+  [delegate windowDidMove:[NSNotification notificationWithName:NSWindowDidMoveNotification object:w->win]];
+  tureen_cocoa_end_window_drag(w);
+  CHECK(NSEqualPoints(w->win.frame.origin, target));
+  CHECK(tureen_pal_window_close(w) == TUREEN_OK);
+  settle(0.2);
+  [g_w->win makeKeyAndOrderFront:nil];
+  settle(0.2);
+}
+
 TEST(window_drag_zoomed) {
   tureen_window_desc d{};
   d.title = "drag zoom";
@@ -1357,8 +1404,14 @@ TEST(window_drag_zoomed) {
   CHECK(w->drag_timer == nil);
   settle(0.2);
   NSRect visible = (w->win.screen ?: NSScreen.mainScreen).visibleFrame;
-  CHECK(w->win.frame.origin.x >= visible.origin.x - 1);
-  CHECK(w->win.frame.origin.y >= visible.origin.y - 1);
+  auto titlebar_reachable = [&] {
+    NSRect frame = w->win.frame;
+    NSRect bar = NSMakeRect(frame.origin.x, NSMaxY(frame) - kTureenTitlebarStrip, frame.size.width,
+                            kTureenTitlebarStrip);
+    NSRect inter = NSIntersectionRect(bar, visible);
+    return inter.size.width >= kTureenMinVisibleTitlebar - 1 && inter.size.height >= kTureenTitlebarStrip - 1;
+  };
+  CHECK(titlebar_reachable());
   // The watcher also ends the drag when the button is already released, as
   // in this test process.
   tureen_cocoa_start_window_drag(w, 1);
@@ -1367,8 +1420,7 @@ TEST(window_drag_zoomed) {
   settle(0.2);
   CHECK(!w->dragging);
   CHECK(w->drag_timer == nil);
-  CHECK(w->win.frame.origin.x >= visible.origin.x - 1);
-  CHECK(w->win.frame.origin.y >= visible.origin.y - 1);
+  CHECK(titlebar_reachable());
   CHECK(tureen_pal_window_close(w) == TUREEN_OK);
   settle(0.2);
   [g_w->win makeKeyAndOrderFront:nil];

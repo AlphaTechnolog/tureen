@@ -1,7 +1,7 @@
 // @module @tauri-apps/api/window
 // @map getCurrentWindow partial window:read Label from the page URL, confirmed by window.getInfo; see the Window rows.
 // @map getAllWindows partial window:read window.list.
-// @map Window partial window:read close, destroy, onCloseRequested, setTitle, setSize, setFocus, show, hide, isVisible, isFullscreen, title, innerSize, scale factor, theme, focus, resize, the four drag-drop phases and startDragging work; other controls are logged no-ops.
+// @map Window partial window:read close, destroy, onCloseRequested, setTitle, setSize, maximize/unmaximize/toggleMaximize/isMaximized, setFocus, show, hide, isVisible, isFullscreen, title, innerSize, scale factor, theme, focus, resize, the four drag-drop phases and startDragging work; other controls are logged no-ops.
 // @map currentMonitor partial - Built from window.screen; one monitor only.
 // @map primaryMonitor partial - Built from window.screen; one monitor only.
 // @map availableMonitors partial - Built from window.screen; one monitor only.
@@ -99,7 +99,7 @@ const ratio = () => (typeof devicePixelRatio === "number" ? devicePixelRatio : 1
 /** Controls Tureen does not implement: logged no-ops that resolve. */
 const NOOPS = [
   "center", "requestUserAttention", "setResizable", "setMaximizable", "setMinimizable", "setClosable",
-  "maximize", "unmaximize", "toggleMaximize", "minimize", "setDecorations", "setShadow",
+  "minimize", "setDecorations", "setShadow",
   "setEffects", "clearEffects", "setAlwaysOnTop", "setAlwaysOnBottom", "setContentProtected", "setMinSize",
   "setMaxSize", "setSizeConstraints", "setPosition", "setIcon", "setSkipTaskbar", "setCursorGrab",
   "setCursorVisible", "setCursorIcon", "setCursorPosition", "setIgnoreCursorEvents",
@@ -274,7 +274,7 @@ export class Window {
     return this.here && typeof document !== "undefined" && document.visibilityState === "hidden";
   }
   async isMaximized(): Promise<boolean> {
-    return false;
+    return (await win.getInfo({ label: this.label })).maximized;
   }
   async isDecorated(): Promise<boolean> {
     return true;
@@ -304,6 +304,15 @@ export class Window {
   async setSize(size: LogicalSize | PhysicalSize | Size): Promise<void> {
     const s = logical(size);
     await win.setSize({ label: this.label, width: Math.round(s.width), height: Math.round(s.height) });
+  }
+  async maximize(): Promise<void> {
+    await win.setMaximized({ label: this.label, maximized: true });
+  }
+  async unmaximize(): Promise<void> {
+    await win.setMaximized({ label: this.label, maximized: false });
+  }
+  async toggleMaximize(): Promise<void> {
+    await win.toggleMaximize({ label: this.label });
   }
   async startDragging(): Promise<void> {
     // The runtime returns E_UNSUPPORTED outside a mousedown or when the

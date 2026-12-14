@@ -40,7 +40,7 @@ struct WindowSpec {
   bool hidden_title = false;
   WindowTheme theme = WindowTheme::System;
   bool state = false;           // persist and restore geometry across restarts
-  bool prevent_overflow = true; // keep the window inside the visible screen
+  bool prevent_overflow = true; // keep the window reachable when moved off-screen
   // macOS: inset the three traffic lights for a custom title bar. x and y are
   // logical pixels; y raises the title-bar container to at least
   // close.height + y (never below the native height). Other platforms ignore

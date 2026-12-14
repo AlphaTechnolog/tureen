@@ -10,6 +10,12 @@
 
 @class TureenDelegate;
 
+// The draggable strip at the top of the window and enough of it to grab.
+// `preventOverflow` only moves a frame when fewer than these remain visible;
+// native tests use the same values for the reachability assertions.
+inline constexpr CGFloat kTureenTitlebarStrip = 28;
+inline constexpr CGFloat kTureenMinVisibleTitlebar = 80;
+
 // The WebView of every window: file drops reach the runtime through it
 // when the dragdrop module enabled them (pal_cocoa_modules.mm).
 @interface TureenWebView : WKWebView
@@ -23,16 +29,15 @@ struct tureen_window {
   bool closing = false;
   void (*initial_load)(int) = nullptr;  // update trial: first page load result
   int main_status = 0;                  // HTTP status of the last main-frame response
-  bool prevent_overflow = false;        // keep the frame inside the visible screen
+  bool prevent_overflow = false;        // keep the titlebar reachable
   bool fixing_frame = false;            // a clamp is in flight; ignore its move
   // P5c: custom traffic-light position; re-applied after a title change,
   // a resize and after leaving native fullscreen, where AppKit resets the
-  // frames. The native geometry is captured before the first inset so a
-  // re-apply can keep the buttons at the same absolute vertical offset.
+  // frames. The native button y is captured before the first inset so a
+  // re-apply can reproduce tao's layout from the same values.
   bool has_traffic_light_position = false;
   int traffic_light_x = 0, traffic_light_y = 0;
   bool traffic_light_defaults_valid = false;
-  CGFloat traffic_light_default_container_height = 0;
   CGFloat traffic_light_default_button_y = 0;
   // A native window-server drag is in flight: windowDidMove: must not clamp
   // the frame, because changing it ends the drag and snaps the window back.
