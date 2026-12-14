@@ -2308,13 +2308,20 @@ TEST(window_visibility_and_dev_origin) {
     tureen_window *prefs = fake::window(2);
     CHECK_EQ(fake::url(prefs), std::string("http://127.0.0.1:5173/prefs.html"));
     CHECK(!fake::visible(prefs));
-    CHECK(contains(call("window.list", "{}"), R"("label":"prefs","title":"Tureen","width":800,"height":600,"visible":false,"fullscreen":false)"));
+    CHECK(contains(call("window.list", "{}"), R"("label":"prefs","title":"Tureen","width":800,"height":600,"visible":false,"fullscreen":false,"maximized":false)"));
     // P5c: window.getInfo and window.list report the native fullscreen state.
     fake::set_fullscreen(prefs, true);
     CHECK(contains(call("window.getInfo", R"({"label":"prefs"})"), R"("fullscreen":true)"));
-    CHECK(contains(call("window.list", "{}"), R"("label":"prefs","title":"Tureen","width":800,"height":600,"visible":false,"fullscreen":true)"));
+    CHECK(contains(call("window.list", "{}"), R"("label":"prefs","title":"Tureen","width":800,"height":600,"visible":false,"fullscreen":true,"maximized":false)"));
     fake::set_fullscreen(prefs, false);
     CHECK(contains(call("window.getInfo", R"({"label":"prefs"})"), R"("fullscreen":false)"));
+    // The native zoom/maximize state is separate from fullscreen.
+    CHECK(contains(call("window.setMaximized", R"({"label":"prefs","maximized":true})"), R"("ok":true)"));
+    CHECK(fake::maximized(prefs));
+    CHECK(contains(call("window.getInfo", R"({"label":"prefs"})"), R"("maximized":true)"));
+    CHECK(contains(call("window.toggleMaximize", R"({"label":"prefs"})"), R"("ok":true)"));
+    CHECK(!fake::maximized(prefs));
+    CHECK(contains(call("window.getInfo", R"({"label":"prefs"})"), R"("maximized":false)"));
     // Only paths: an authority after the origin is rejected by the schema.
     CHECK(contains(call("window.create", R"({"label":"prefs","url":"@evil.example/"})"), "E_INVALID_ARGUMENT"));
     CHECK(contains(call("window.create", R"({"label":"prefs","url":"//evil.example/"})"), "E_INVALID_ARGUMENT"));

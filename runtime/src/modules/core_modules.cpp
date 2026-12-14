@@ -28,6 +28,7 @@ json::Value window_json(const WindowInfo &i) {
   o.set("height", json::Value::number(i.height));
   o.set("visible", json::Value::boolean(i.visible));
   o.set("fullscreen", json::Value::boolean(i.fullscreen));
+  o.set("maximized", json::Value::boolean(i.maximized));
   return o;
 }
 
@@ -225,6 +226,17 @@ void register_core_modules(Runtime &rt, const AppInfo &app, const AppDirs &dirs)
     int w = static_cast<int>(r.args.get("width")->as_int().value_or(0));
     int h = static_cast<int>(r.args.get("height")->as_int().value_or(0));
     if (!id || !rt.set_window_size(*id, w, h)) return not_found(r);
+    r.responder.respond(Result::ok());
+  });
+  rt.register_op("window.setMaximized", {}, [&rt](Request &r) {
+    auto id = target(rt, r);
+    bool maximized = r.args.get("maximized")->as_bool();
+    if (!id || !rt.set_window_maximized(*id, maximized)) return not_found(r);
+    r.responder.respond(Result::ok());
+  });
+  rt.register_op("window.toggleMaximize", {}, [&rt](Request &r) {
+    auto id = target(rt, r);
+    if (!id || !rt.toggle_window_maximized(*id)) return not_found(r);
     r.responder.respond(Result::ok());
   });
   rt.register_op("window.focus", {}, [&rt](Request &r) {

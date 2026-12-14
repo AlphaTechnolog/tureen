@@ -19,6 +19,8 @@ export function list(options?: CallOptions): Promise<{
   visible: boolean;
   /** True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false. */
   fullscreen: boolean;
+  /** True while the window is in the native zoom/maximize state (not fullscreen). */
+  maximized: boolean;
 }[]> {
   return invoke<{
   label: string;
@@ -28,6 +30,8 @@ export function list(options?: CallOptions): Promise<{
   visible: boolean;
   /** True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false. */
   fullscreen: boolean;
+  /** True while the window is in the native zoom/maximize state (not fullscreen). */
+  maximized: boolean;
 }[]>("window.list", {}, options);
 }
 
@@ -45,6 +49,8 @@ export interface GetInfoResult {
   visible: boolean;
   /** True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false. */
   fullscreen: boolean;
+  /** True while the window is in the native zoom/maximize state (not fullscreen). */
+  maximized: boolean;
 }
 
 /**
@@ -83,9 +89,9 @@ export interface CreateParams {
   theme?: "system" | "light" | "dark";
   /** Persist x, y, width, height and maximized under the label in $APPDATA/window-state.json and restore them at start. Default false. */
   state?: boolean;
-  /** Keep the window inside the visible screen. Default true. */
+  /** Keep the window reachable when a move takes it off-screen. Default true. */
   preventOverflow?: boolean;
-  /** macOS: position the traffic lights for a custom title bar. x puts the group's left edge at that many logical pixels from the left; y sets the title-bar container height to at least close.height + y (never below the native title-bar height). The buttons keep the platform's native vertical offset. Ignored on other platforms. */
+  /** macOS: position the traffic lights for a custom title bar. x puts the group's left edge at that many logical pixels from the left; y sets the title-bar container height to close.height + y and the buttons keep their native y in that container, so their visible offset from the window top grows with y (Tauri's result for the same value). Ignored on other platforms. */
   trafficLightPosition?: {
     x: number;
     y: number;
@@ -196,6 +202,37 @@ export interface SetSizeParams {
  */
 export function setSize(params: SetSizeParams, options?: CallOptions): Promise<null> {
   return invoke<null>("window.setSize", params, options);
+}
+
+export interface SetMaximizedParams {
+  /** Target window. Default: the calling window. */
+  label?: string;
+  maximized: boolean;
+}
+
+/**
+ * Set the native zoom/maximize state of a window (not fullscreen).
+ *
+ * Permission: `window:modify`. Scope: `window` on `label`.
+ * @since 0.6.0 (experimental)
+ */
+export function setMaximized(params: SetMaximizedParams, options?: CallOptions): Promise<null> {
+  return invoke<null>("window.setMaximized", params, options);
+}
+
+export interface ToggleMaximizeParams {
+  /** Target window. Default: the calling window. */
+  label?: string;
+}
+
+/**
+ * Toggle the native zoom/maximize state of a window (not fullscreen).
+ *
+ * Permission: `window:modify`. Scope: `window` on `label`.
+ * @since 0.6.0 (experimental)
+ */
+export function toggleMaximize(params: ToggleMaximizeParams = {}, options?: CallOptions): Promise<null> {
+  return invoke<null>("window.toggleMaximize", params, options);
 }
 
 export interface FocusParams {

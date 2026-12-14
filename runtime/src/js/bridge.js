@@ -213,17 +213,37 @@
   const INTERACTIVE =
     "button, a[href], input, textarea, select, option, label, summary, " +
     "[contenteditable]:not([contenteditable='false']), [role='button'], [role='link'], [role='menuitem']";
+  // On macOS Tauri toggles maximize on the second mouseup, so a double-click
+  // that turns into a drag cancels it. Keep the same state here.
+  let dragDoubleClick = null;
+  const dragRegionFor = (target) => {
+    if (!(target instanceof Element)) return null;
+    const region = target.closest("[data-tauri-drag-region]");
+    if (!region || region.getAttribute("data-tauri-drag-region") === "false") return null;
+    const interactive = target.closest(INTERACTIVE);
+    if (interactive && region.contains(interactive)) return null;
+    return region;
+  };
   document.addEventListener("mousedown", (e) => {
     if (e.button !== 0 || e.defaultPrevented) return;
-    const target = e.target;
-    if (!(target instanceof Element)) return;
-    const region = target.closest("[data-tauri-drag-region]");
-    if (!region) return;
-    if (region.getAttribute("data-tauri-drag-region") === "false") return;
-    const interactive = target.closest(INTERACTIVE);
-    if (interactive && region.contains(interactive)) return;
+    dragDoubleClick = null;
+    if (!dragRegionFor(e.target)) return;
+    if (e.detail === 2) {
+      dragDoubleClick = { x: e.clientX, y: e.clientY };
+      return;
+    }
     e.preventDefault();
     e.stopImmediatePropagation();
     api.invoke("window.startDragging").catch(() => {});
+  });
+  document.addEventListener("mouseup", (e) => {
+    if (e.button !== 0 || e.detail !== 2 || !dragDoubleClick) return;
+    const start = dragDoubleClick;
+    dragDoubleClick = null;
+    if (e.clientX !== start.x || e.clientY !== start.y) return;
+    if (!dragRegionFor(e.target)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    api.invoke("window.toggleMaximize").catch(() => {});
   });
 })();

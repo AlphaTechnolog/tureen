@@ -2919,6 +2919,10 @@
             "fullscreen": {
               "type": "boolean",
               "description": "True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false."
+            },
+            "maximized": {
+              "type": "boolean",
+              "description": "True while the window is in the native zoom/maximize state (not fullscreen)."
             }
           },
           "required": [
@@ -2927,7 +2931,8 @@
             "width",
             "height",
             "visible",
-            "fullscreen"
+            "fullscreen",
+            "maximized"
           ],
           "additionalProperties": false
         }
@@ -2984,6 +2989,10 @@
           "fullscreen": {
             "type": "boolean",
             "description": "True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false."
+          },
+          "maximized": {
+            "type": "boolean",
+            "description": "True while the window is in the native zoom/maximize state (not fullscreen)."
           }
         },
         "required": [
@@ -2992,7 +3001,8 @@
           "width",
           "height",
           "visible",
-          "fullscreen"
+          "fullscreen",
+          "maximized"
         ],
         "additionalProperties": false
       }
@@ -3095,11 +3105,11 @@
           },
           "preventOverflow": {
             "type": "boolean",
-            "description": "Keep the window inside the visible screen. Default true."
+            "description": "Keep the window reachable when a move takes it off-screen. Default true."
           },
           "trafficLightPosition": {
             "type": "object",
-            "description": "macOS: position the traffic lights for a custom title bar. x puts the group's left edge at that many logical pixels from the left; y sets the title-bar container height to at least close.height + y (never below the native title-bar height). The buttons keep the platform's native vertical offset. Ignored on other platforms.",
+            "description": "macOS: position the traffic lights for a custom title bar. x puts the group's left edge at that many logical pixels from the left; y sets the title-bar container height to close.height + y and the buttons keep their native y in that container, so their visible offset from the window top grows with y (Tauri's result for the same value). Ignored on other platforms.",
             "properties": {
               "x": {
                 "type": "integer",
@@ -3351,6 +3361,78 @@
           "width",
           "height"
         ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    {
+      "op": "window.setMaximized",
+      "module": "window",
+      "summary": "Set the native zoom/maximize state of a window (not fullscreen).",
+      "permission": "window:modify",
+      "scope": {
+        "name": "window",
+        "kind": "value",
+        "param": "label",
+        "required": false
+      },
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "since": "0.6.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Target window. Default: the calling window.",
+            "format": "window-label"
+          },
+          "maximized": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "maximized"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    {
+      "op": "window.toggleMaximize",
+      "module": "window",
+      "summary": "Toggle the native zoom/maximize state of a window (not fullscreen).",
+      "permission": "window:modify",
+      "scope": {
+        "name": "window",
+        "kind": "value",
+        "param": "label",
+        "required": false
+      },
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "since": "0.6.0",
+      "stability": "experimental",
+      "params": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Target window. Default: the calling window.",
+            "format": "window-label"
+          }
+        },
         "additionalProperties": false
       },
       "result": {

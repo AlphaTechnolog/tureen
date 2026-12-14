@@ -37,6 +37,8 @@ Result:
   visible: boolean;
   /** True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false. */
   fullscreen: boolean;
+  /** True while the window is in the native zoom/maximize state (not fullscreen). */
+  maximized: boolean;
 }[]
 ```
 
@@ -65,6 +67,8 @@ Result:
   visible: boolean;
   /** True while the window is in native fullscreen (the macOS green button). Windows has no query and reports false. */
   fullscreen: boolean;
+  /** True while the window is in the native zoom/maximize state (not fullscreen). */
+  maximized: boolean;
 }
 ```
 
@@ -93,8 +97,8 @@ Open a new window on a page of the app.
 | `hiddenTitle` | `boolean` | no | Hide the title text. macOS only; GTK and Windows return E_UNSUPPORTED. Default false. |
 | `theme` | `"system" \| "light" \| "dark"` | no | Window appearance. Default system. GTK approximates dark with the global application preference; Windows returns E_UNSUPPORTED for light and dark. |
 | `state` | `boolean` | no | Persist x, y, width, height and maximized under the label in $APPDATA/window-state.json and restore them at start. Default false. |
-| `preventOverflow` | `boolean` | no | Keep the window inside the visible screen. Default true. |
-| `trafficLightPosition` | `object` | no | macOS: position the traffic lights for a custom title bar. x puts the group's left edge at that many logical pixels from the left; y sets the title-bar container height to at least close.height + y (never below the native title-bar height). The buttons keep the platform's native vertical offset. Ignored on other platforms. |
+| `preventOverflow` | `boolean` | no | Keep the window reachable when a move takes it off-screen. Default true. |
+| `trafficLightPosition` | `object` | no | macOS: position the traffic lights for a custom title bar. x puts the group's left edge at that many logical pixels from the left; y sets the title-bar container height to close.height + y and the buttons keep their native y in that container, so their visible offset from the window top grows with y (Tauri's result for the same value). Ignored on other platforms. |
 
 Result:
 
@@ -214,6 +218,45 @@ Set the size of a window's content area in logical pixels.
 | `label` | `string (window-label)` | no | Target window. Default: the calling window. |
 | `width` | `number (100–16384)` | yes |  |
 | `height` | `number (100–16384)` | yes |  |
+
+Result:
+
+```ts
+null
+```
+
+### `window.setMaximized`
+
+Set the native zoom/maximize state of a window (not fullscreen).
+
+- Permission: `window:modify`
+- Scope: `window` (value) on parameter `label`, optional
+- Platforms: linux, windows, macos
+- Since 0.6.0, experimental
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `label` | `string (window-label)` | no | Target window. Default: the calling window. |
+| `maximized` | `boolean` | yes |  |
+
+Result:
+
+```ts
+null
+```
+
+### `window.toggleMaximize`
+
+Toggle the native zoom/maximize state of a window (not fullscreen).
+
+- Permission: `window:modify`
+- Scope: `window` (value) on parameter `label`, optional
+- Platforms: linux, windows, macos
+- Since 0.6.0, experimental
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `label` | `string (window-label)` | no | Target window. Default: the calling window. |
 
 Result:
 

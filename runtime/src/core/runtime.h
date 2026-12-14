@@ -176,7 +176,7 @@ struct WindowOptions {
   TitleBarStyle title_bar_style = TitleBarStyle::Visible;
   bool hidden_title = false;
   WindowTheme theme = WindowTheme::System;
-  bool prevent_overflow = true;  // keep the window inside the visible screen
+  bool prevent_overflow = true;  // keep the window reachable when moved off-screen
   bool state = false;            // persist and restore geometry under `label`
   // macOS traffic lights (P5c): inset the standard buttons for a custom
   // title bar. Ignored on other platforms.
@@ -190,6 +190,7 @@ struct WindowInfo {
   int width = 0, height = 0;
   bool visible = true;  // as last set by the app (open, show, hide, focus)
   bool fullscreen = false;  // as last reported by the PAL; false where unsupported
+  bool maximized = false;   // native zoom/maximize (not fullscreen)
 };
 
 // A path (or other scope value) that a user picked, for one window
@@ -262,6 +263,8 @@ class Runtime {
   std::vector<WindowInfo> windows() const;
   bool set_window_title(uint64_t window_id, const std::string &title);
   bool set_window_size(uint64_t window_id, int width, int height);
+  bool set_window_maximized(uint64_t window_id, bool maximized);
+  bool toggle_window_maximized(uint64_t window_id);
   // Starts a drag with the current mouse-down. TUREEN_UNSUPPORTED when the
   // platform has no current mouse event or the pointer button is not held.
   tureen_status start_window_drag(uint64_t window_id);

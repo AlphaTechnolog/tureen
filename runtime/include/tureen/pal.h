@@ -113,7 +113,7 @@ typedef struct tureen_window_desc {
   int title_bar_style;        /* tureen_title_bar_style */
   int hidden_title;           /* nonzero: hide the title text */
   int theme;                  /* tureen_theme */
-  int prevent_overflow;       /* nonzero: keep the frame inside the visible screen */
+  int prevent_overflow;       /* nonzero: keep a titlebar strip reachable on macOS */
   /* P5c, macOS only. has_traffic_light_position: inset the three standard
      window buttons for a custom title bar; x and y are logical pixels and y
      raises the title-bar container to at least close.height + y (never below
@@ -159,10 +159,12 @@ tureen_status tureen_pal_window_get_size(tureen_window *w, int *width, int *heig
 tureen_status tureen_pal_window_get_position(tureen_window *w, int *x, int *y);
 tureen_status tureen_pal_window_set_position(tureen_window *w, int x, int y);
 /* Start moving the window with the current mouse drag (P5b). Call it from a
- * mousedown handler. macOS uses NSApp.currentEvent, so it returns
- * TUREEN_UNSUPPORTED outside a mouse-down; GTK and Windows check the held
- * primary button and return TUREEN_UNSUPPORTED when it is not down. The
- * pointer does not need to be on a native title bar. */
+ * mousedown handler. macOS uses NSApp.currentEvent when it is a mouse-down;
+ * while a mouse button is held it synthesizes one at the current pointer,
+ * because the asynchronous call may arrive after the event queue moved on.
+ * With no held button it returns TUREEN_UNSUPPORTED, as do GTK and Windows
+ * when their button check fails. The pointer does not need to be on a native
+ * title bar. */
 tureen_status tureen_pal_window_start_drag(tureen_window *w);
 /* Maximized (zoomed) state. Platforms without the concept return
  * TUREEN_UNSUPPORTED. */
