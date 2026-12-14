@@ -25,10 +25,22 @@ struct tureen_window {
   int main_status = 0;                  // HTTP status of the last main-frame response
   bool prevent_overflow = false;        // keep the frame inside the visible screen
   bool fixing_frame = false;            // a clamp is in flight; ignore its move
-  // P5c: custom traffic-light position; re-applied after a title change and
-  // after leaving native fullscreen, where AppKit resets the button frames.
+  // P5c: custom traffic-light position; re-applied after a title change,
+  // a resize and after leaving native fullscreen, where AppKit resets the
+  // frames. The native geometry is captured before the first inset so a
+  // re-apply can keep the buttons at the same absolute vertical offset.
   bool has_traffic_light_position = false;
   int traffic_light_x = 0, traffic_light_y = 0;
+  bool traffic_light_defaults_valid = false;
+  CGFloat traffic_light_default_container_height = 0;
+  CGFloat traffic_light_default_button_y = 0;
+  // A native window-server drag is in flight: windowDidMove: must not clamp
+  // the frame, because changing it ends the drag and snaps the window back.
+  // performWindowDragWithEvent: returns immediately and may never deliver a
+  // mouseUp, so drag_timer polls the pressed button until the gesture ends.
+  bool dragging = false;
+  NSTimer *drag_timer = nil;
+  NSUInteger drag_button_mask = 1;
   std::set<tureen_reply *> replies;
   std::set<tureen_scheme_request *> requests;
   // Pending dialogs and popups: called when the window goes, they finish
@@ -48,3 +60,11 @@ void tureen_cocoa_window_key(tureen_window *w);
 // so a test can check the path guards without leaving Finder windows. The
 // release runtime leaves this enabled.
 void tureen_cocoa_set_shell_open_enabled(int enabled);
+// Test hooks for a native drag: performWindowDragWithEvent: needs a trusted
+// mouse-down, so tests check the state around the call instead. begin
+// restores a zoomed window and marks the drag in flight; start also arms the
+// release watcher as the real call does; end clears the state and applies
+// preventOverflow again.
+void tureen_cocoa_begin_window_drag(tureen_window *w);
+void tureen_cocoa_start_window_drag(tureen_window *w, NSUInteger button_mask);
+void tureen_cocoa_end_window_drag(tureen_window *w);

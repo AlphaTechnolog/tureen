@@ -2,6 +2,7 @@
 //  - message channel: WKScriptMessageHandlerWithReply ("tureen")
 //  - byte channel:    WKURLSchemeHandler on tureen://
 // The standard-module services are in pal_cocoa_modules.mm.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -137,7 +138,12 @@ bool clamp_to_screen(tureen_window *w, NSRect *frame) {
 }
 
 void keep_on_screen(tureen_window *w) {
-  if (!w->prevent_overflow || w->fixing_frame || (w->win.styleMask & NSWindowStyleMaskFullScreen)) return;
+  // A zoomed window fills the visible frame, so clamping would force its
+  // origin back and end an in-flight drag. Dragging is handled by the window
+  // server; preventOverflow resumes for normal moves.
+  if (!w->prevent_overflow || w->fixing_frame || w->dragging || w->win.isZoomed ||
+      (w->win.styleMask & NSWindowStyleMaskFullScreen))
+    return;
   NSRect frame = w->win.frame;
   if (!clamp_to_screen(w, &frame)) return;
   w->fixing_frame = true;
@@ -153,11 +159,34 @@ void window_moved(tureen_window *w) {
   if (g_cb.on_window_geometry) g_cb.on_window_geometry(g_cb.ctx, w);
 }
 
+// Captures the native title-bar geometry before the first inset. AppKit
+// resets the button and container frames on a title change, a resize and
+// leaving native fullscreen, but the native values stay the same, so a
+// re-apply can reproduce the same absolute result from them.
+void capture_traffic_light_defaults(tureen_window *w) {
+  if (w->traffic_light_defaults_valid) return;
+  NSButton *close = [w->win standardWindowButton:NSWindowCloseButton];
+  if (!close) return;
+  NSView *container = close.superview ? close.superview.superview : nil;
+  if (!container) return;
+  w->traffic_light_default_container_height = NSHeight(container.frame);
+  w->traffic_light_default_button_y = NSMinY(close.frame);
+  w->traffic_light_defaults_valid = true;
+}
+
 // P5c: port of tao's inset_traffic_lights for a custom title bar. The three
 // standard buttons sit in a title-bar view inside a container; raise the
-// container to close.height + y and move each button to x + i * spacing.
+// container to at least its native height, keep its top edge on the window
+// top and move each button to x + i * spacing.
+//
+// AppKit keeps the title-bar view at the bottom of the container, so a taller
+// container alone would move the buttons down. The button y is compensated
+// for the height change, which keeps the native absolute vertical offset:
+// the visible result matches Tauri for the same trafficLightPosition (only x
+// changes) instead of centering the buttons in the taller bar.
+//
 // Idempotent: a re-apply after AppKit resets the frames recomputes the same
-// values.
+// values from the captured native geometry.
 void apply_traffic_light_inset(tureen_window *w) {
   if (!w || !w->has_traffic_light_position || !w->win) return;
   NSButton *close = [w->win standardWindowButton:NSWindowCloseButton];
@@ -169,18 +198,69 @@ void apply_traffic_light_inset(tureen_window *w) {
   if (!container) return;
   CGFloat spacing = NSMinX(mini.frame) - NSMinX(close.frame);
   if (spacing <= 0) return;
+  capture_traffic_light_defaults(w);
+  if (!w->traffic_light_defaults_valid) return;
+  CGFloat native_height = w->traffic_light_default_container_height;
+  CGFloat height = std::max(NSHeight(close.frame) + static_cast<CGFloat>(w->traffic_light_y), native_height);
   NSRect bar = container.frame;
-  bar.size.height = NSHeight(close.frame) + static_cast<CGFloat>(w->traffic_light_y);
+  bar.size.height = height;
+  bar.origin.y = NSHeight(w->win.frame) - height;
   [container setFrame:bar];
+  CGFloat button_y = w->traffic_light_default_button_y + (height - native_height);
   NSArray<NSButton *> *buttons = @[ close, mini, zoom ];
   for (NSUInteger i = 0; i < buttons.count; i++) {
     NSRect r = buttons[i].frame;
     r.origin.x = static_cast<CGFloat>(w->traffic_light_x) + static_cast<CGFloat>(i) * spacing;
+    r.origin.y = button_y;
     buttons[i].frame = r;
   }
 }
 
 }  // namespace
+
+void tureen_cocoa_begin_window_drag(tureen_window *w) {
+  if (!known(w)) return;
+  if (w->drag_timer) {
+    [w->drag_timer invalidate];
+    w->drag_timer = nil;
+  }
+  // A zoomed window restores its normal size first, as a title-bar drag does.
+  // Mark the drag before the unzoom so its resize and move notifications do
+  // not clamp the frame either.
+  w->dragging = true;
+  if (w->win.isZoomed) [w->win zoom:nil];
+}
+
+void tureen_cocoa_start_window_drag(tureen_window *w, NSUInteger button_mask) {
+  if (!known(w)) return;
+  tureen_cocoa_begin_window_drag(w);
+  w->drag_button_mask = button_mask ? button_mask : 1;
+  // AppKit returns from performWindowDragWithEvent: right away and may never
+  // deliver a mouseUp, so poll the pressed button instead. The timer keeps
+  // the clamp off after the call returns and ends the drag on release.
+  w->drag_timer = [NSTimer timerWithTimeInterval:0.05
+                                        repeats:YES
+                                          block:^(NSTimer *timer) {
+                                            if (!known(w)) {
+                                              [timer invalidate];
+                                              return;
+                                            }
+                                            if (([NSEvent pressedMouseButtons] & w->drag_button_mask) != 0) return;
+                                            tureen_cocoa_end_window_drag(w);
+                                          }];
+  [[NSRunLoop mainRunLoop] addTimer:w->drag_timer forMode:NSRunLoopCommonModes];
+}
+
+void tureen_cocoa_end_window_drag(tureen_window *w) {
+  if (!known(w)) return;
+  if (w->drag_timer) {
+    [w->drag_timer invalidate];
+    w->drag_timer = nil;
+  }
+  w->dragging = false;
+  apply_traffic_light_inset(w);
+  keep_on_screen(w);
+}
 
 @interface TureenSchemeHandler : NSObject <WKURLSchemeHandler>
 @end
@@ -355,6 +435,10 @@ static void finish_initial_load(tureen_window *w, bool ok) {
   tureen_window *w = self.w;
   if (!w || w->closing) return;
   w->closing = true;
+  if (w->drag_timer) {
+    [w->drag_timer invalidate];
+    w->drag_timer = nil;
+  }
   tureen_cocoa_window_closing(w);  // fails pending dialogs and menus
   g_cb.on_close(g_cb.ctx, w);
   for (auto *r : w->replies) {
@@ -554,6 +638,9 @@ tureen_status tureen_pal_window_create(const tureen_window_desc *d, tureen_windo
     [w->win center];
   }
   if (w->prevent_overflow) keep_on_screen(w);
+  // Capture the native button geometry before the first inset, so later
+  // re-applies keep the same absolute vertical offset.
+  if (w->has_traffic_light_position) capture_traffic_light_defaults(w);
   if (d->maximized) [w->win zoom:nil];
   // Apply before and after the first show: the inset is ready on the first
   // frame, and a layout pass during the show cannot leave the default frames.
@@ -645,7 +732,13 @@ tureen_status tureen_pal_window_start_drag(tureen_window *w) {
   if (type != NSEventTypeLeftMouseDown && type != NSEventTypeRightMouseDown &&
       type != NSEventTypeOtherMouseDown)
     return TUREEN_UNSUPPORTED;
+  NSUInteger button_mask = type == NSEventTypeLeftMouseDown   ? 1
+                           : type == NSEventTypeRightMouseDown ? 2
+                                                              : 4;
+  tureen_cocoa_start_window_drag(w, button_mask);
   [w->win performWindowDragWithEvent:event];
+  // AppKit returns right away and may not send a mouseUp; the release watcher
+  // started above keeps the drag state until the button is released.
   return TUREEN_OK;
 }
 

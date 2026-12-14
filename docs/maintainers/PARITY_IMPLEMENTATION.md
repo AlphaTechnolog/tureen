@@ -460,6 +460,10 @@ and window geometry across restarts, and the top bar drags the window.
 - Add PAL get/set position and maximize/is-maximized. For parity, include
   `visible`, `fullscreen` and `decorations` in the file if the platform can
   report them.
+- A maximized window saves its last normal geometry plus
+  `maximized: true`; AppKit's `isZoomed` also reports Fill, so a window that
+  merely fills the visible frame may be saved as maximized (Tauri does the
+  same). The restore keeps the normal size, and dragging it unzooms.
 
 ### Dragging
 
@@ -467,6 +471,12 @@ and window geometry across restarts, and the top bar drags the window.
   `tureen_pal_window_start_drag`.
 - macOS: `performWindowDragWithEvent:` with the current event, the wry
   approach.
+- macOS: a zoomed window is unzoomed before the drag, and preventOverflow
+  does not clamp the frame while the drag is in flight; changing the frame
+  during a window-server drag ends it and snaps the window back.
+  `performWindowDragWithEvent:` returns immediately and may not deliver a
+  mouseUp, so a short timer polls `NSEvent.pressedMouseButtons` and ends the
+  drag state on release (invalidated when the window closes).
 - Add a small init script in the Tauri shim that binds `mousedown` on
   `[data-tauri-drag-region]` and calls the op. Test `-webkit-app-region`
   first; if WKWebView supports it, the op is the fallback.

@@ -421,6 +421,20 @@ once releases begin.
 
 ### Fixed
 
+- macOS: `trafficLightPosition` now leaves the traffic lights at Tauri's
+  visible position for the same value: x moves the group, y raises the
+  title-bar container to at least `close.height + y`, and the buttons keep
+  the platform's native vertical offset instead of moving down with the
+  taller container. The native test
+  asserts the absolute button offset after a title change, a resize and a
+  fullscreen exit. Dragging a zoomed (maximized) window restores its normal
+  size first, and `preventOverflow` no longer clamps the frame during the
+  drag, which ended the window-server drag and snapped the window back to the
+  zoomed frame. AppKit returns from the drag call immediately and may not
+  send a mouseUp, so a timer polls the pressed button and ends the drag state
+  on release. The state file still saves the last normal geometry with
+  `maximized: true`; AppKit also reports Fill as zoomed, as Tauri does
+  ([API design](specs/core/API_DESIGN.md#window-chrome-and-state-p5a)).
 - `dialog.save` now grants `fs:read` as well as `fs:write` for every picked
   path, for session grants and `persist: true` grants, without duplicating a
   grant for the same path and kind. A saved file can therefore be read back

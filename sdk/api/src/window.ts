@@ -85,7 +85,7 @@ export interface CreateParams {
   state?: boolean;
   /** Keep the window inside the visible screen. Default true. */
   preventOverflow?: boolean;
-  /** macOS: inset the three traffic lights for a custom title bar. x and y are logical pixels; y raises the title-bar container to close.height + y. Ignored on other platforms. */
+  /** macOS: position the traffic lights for a custom title bar. x puts the group's left edge at that many logical pixels from the left; y sets the title-bar container height to at least close.height + y (never below the native title-bar height). The buttons keep the platform's native vertical offset. Ignored on other platforms. */
   trafficLightPosition?: {
     x: number;
     y: number;
@@ -156,7 +156,7 @@ export interface StartDraggingParams {
 }
 
 /**
- * Start moving a window with the mouse. Call it from a mousedown handler: where the platform needs the current mouse event, the operation returns E_UNSUPPORTED outside one. WKWebView reports no support for -webkit-app-region, so custom title bars call this or use data-tauri-drag-region.
+ * Start moving a window with the mouse. Call it from a mousedown handler: where the platform needs the current mouse event, the operation returns E_UNSUPPORTED outside one. On macOS a zoomed window first restores its normal size; the frame is not clamped while the drag is in flight. WKWebView reports no support for -webkit-app-region, so custom title bars call this or use data-tauri-drag-region.
  *
  * Permission: `window:modify`. Scope: `window` on `label`.
  * @since 0.7.0 (experimental)

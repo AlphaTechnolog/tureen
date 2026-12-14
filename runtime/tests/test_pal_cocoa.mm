@@ -1184,8 +1184,9 @@ TEST(window_chrome) {
 }
 
 // P5c: trafficLightPosition insets the three standard buttons and raises the
-// title-bar container (tao's inset_traffic_lights), and the inset is re-applied
-// after a title change and after leaving native fullscreen, where AppKit
+// title-bar container (tao's inset_traffic_lights), while the buttons keep
+// the native vertical offset Tauri shows. The inset is re-applied after a
+// title change, a resize and after leaving native fullscreen, where AppKit
 // resets the frames.
 TEST(window_traffic_lights) {
   tureen_window_desc d{};
@@ -1196,6 +1197,32 @@ TEST(window_traffic_lights) {
   d.title_bar_style = TUREEN_TITLE_BAR_OVERLAY;
   d.hidden_title = 1;
   d.center = 1;
+
+  // Native geometry from an identical window without the inset.
+  tureen_window_desc native_desc = d;
+  native_desc.title = "lights native";
+  tureen_window *nw = nullptr;
+  CHECK(tureen_pal_window_create(&native_desc, &nw) == TUREEN_OK);
+  if (!nw) return;
+  CHECK(spin([&] { return nw->win.isVisible; }, 2));
+  NSButton *native_close = [nw->win standardWindowButton:NSWindowCloseButton];
+  NSButton *native_mini = [nw->win standardWindowButton:NSWindowMiniaturizeButton];
+  NSButton *native_zoom = [nw->win standardWindowButton:NSWindowZoomButton];
+  CHECK(native_close != nil && native_mini != nil && native_zoom != nil);
+  if (!native_close || !native_mini || !native_zoom) return;
+  NSView *native_container = native_close.superview.superview;
+  CHECK(native_container != nil);
+  if (!native_container) return;
+  NSArray<NSButton *> *native_buttons = @[ native_close, native_mini, native_zoom ];
+  CGFloat native_top = NSHeight(nw->win.frame) - NSMaxY([native_close convertRect:native_close.bounds toView:nil]);
+  CGFloat native_container_height = NSHeight(native_container.frame);
+  CGFloat native_y = NSMinY(native_close.frame);
+  CGFloat native_spacing = NSMinX(native_mini.frame) - NSMinX(native_close.frame);
+  std::vector<NSRect> native_frames;
+  for (NSButton *b in native_buttons) native_frames.push_back(b.frame);
+  CHECK(tureen_pal_window_close(nw) == TUREEN_OK);
+  settle(0.2);
+
   d.has_traffic_light_position = 1;
   d.traffic_light_x = 16;
   d.traffic_light_y = 28;
@@ -1212,28 +1239,37 @@ TEST(window_traffic_lights) {
   NSView *container = close.superview.superview;
   CHECK(container != nil);
   if (!container) return;
+  NSArray<NSButton *> *buttons = @[ close, mini, zoom ];
   CGFloat spacing = NSMinX(mini.frame) - NSMinX(close.frame);
-  CHECK(spacing > 0);
+  CHECK(std::fabs(spacing - native_spacing) < 0.5);
   CGFloat button_height = NSHeight(close.frame);
+  CGFloat expected_height = std::max(button_height + 28, native_container_height);
+  auto top_in_window = [&](NSView *v) {
+    return NSHeight(w->win.frame) - NSMaxY([v convertRect:v.bounds toView:nil]);
+  };
   auto inset = [&] {
-    return std::fabs(NSMinX(close.frame) - 16) < 0.5 &&
-           std::fabs((NSMinX(mini.frame) - NSMinX(close.frame)) - spacing) < 0.5 &&
-           std::fabs(NSMinX(zoom.frame) - (16 + 2 * spacing)) < 0.5 &&
-           std::fabs(NSHeight(container.frame) - (button_height + 28)) < 0.5;
+    bool ok = std::fabs(NSMinX(close.frame) - 16) < 0.5 &&
+              std::fabs((NSMinX(mini.frame) - NSMinX(close.frame)) - spacing) < 0.5 &&
+              std::fabs(NSMinX(zoom.frame) - (16 + 2 * spacing)) < 0.5 &&
+              std::fabs(NSHeight(container.frame) - expected_height) < 0.5 &&
+              std::fabs(NSMaxY([container convertRect:container.bounds toView:nil]) - NSHeight(w->win.frame)) <
+                  0.5;
+    // The visible vertical result: the native button offset, not the middle
+    // of the taller bar (Tauri's position for the same value).
+    for (NSView *v in @[ close, mini, zoom ]) ok = ok && std::fabs(top_in_window(v) - native_top) < 0.5;
+    return ok;
   };
   auto reset = [&] {
-    close.frame = NSMakeRect(7, NSMinY(close.frame), NSWidth(close.frame), NSHeight(close.frame));
-    mini.frame = NSMakeRect(7 + spacing, NSMinY(mini.frame), NSWidth(mini.frame), NSHeight(mini.frame));
-    zoom.frame = NSMakeRect(7 + 2 * spacing, NSMinY(zoom.frame), NSWidth(zoom.frame), NSHeight(zoom.frame));
-    NSRect bar = container.frame;
-    bar.size.height = 28;
-    [container setFrame:bar];
+    container.frame = NSMakeRect(NSMinX(container.frame), NSHeight(w->win.frame) - native_container_height,
+                                 NSWidth(container.frame), native_container_height);
+    for (NSUInteger i = 0; i < buttons.count; i++) buttons[i].frame = native_frames[i];
   };
   CHECK(inset());
+  CHECK(std::fabs(NSMinY(close.frame) - (native_y + expected_height - native_container_height)) < 0.5);
   id<NSWindowDelegate> delegate = (id<NSWindowDelegate>)w->delegate;
   // AppKit resets the buttons on a title change: the PAL re-applies the inset.
   reset();
-  CHECK(std::fabs(NSMinX(close.frame) - 7) < 0.5);
+  CHECK(std::fabs(NSMinX(close.frame) - NSMinX(native_frames[0])) < 0.5);
   CHECK(tureen_pal_window_set_title(w, "renamed") == TUREEN_OK);
   CHECK(inset());
   // AppKit can reset the frames on a resize too: windowDidResize: re-applies.
@@ -1274,6 +1310,69 @@ TEST(window_start_drag) {
               }];
   CHECK(spin([&] { return probe.done.load(); }, 5));
   std::printf("  WKWebView -webkit-app-region support: %s\n", probe.supported.load() ? "yes" : "no");
+}
+
+// P5b: a drag on a zoomed window restores the normal size first, as a title
+// bar drag does. The frame must not be clamped while the window server moves
+// it (that ends the drag and snaps the window back to the zoomed frame);
+// preventOverflow applies again when the gesture ends. The window stays
+// hidden: moving a visible window far off screen is itself constrained by
+// AppKit, so the notification is delivered directly.
+TEST(window_drag_zoomed) {
+  tureen_window_desc d{};
+  d.title = "drag zoom";
+  d.width = 480;
+  d.height = 360;
+  d.url = "tureen://app/index.html";
+  d.title_bar_style = TUREEN_TITLE_BAR_OVERLAY;
+  d.hidden_title = 1;
+  d.hidden = 1;
+  d.center = 1;
+  d.prevent_overflow = 1;
+  tureen_window *w = nullptr;
+  CHECK(tureen_pal_window_create(&d, &w) == TUREEN_OK);
+  CHECK(w != nullptr);
+  if (!w) return;
+  CHECK(!w->win.isVisible);
+  CHECK(tureen_pal_window_set_maximized(w, 1) == TUREEN_OK);
+  CHECK(spin([&] { return w->win.isZoomed; }, 2));
+  NSRect zoomed = w->win.frame;
+  // The unzoom before the window-server drag restores the normal frame. The
+  // AppKit drag call returns immediately and may not deliver a mouseUp, so
+  // the start hook arms the release watcher; the drag state must survive the
+  // return.
+  tureen_cocoa_start_window_drag(w, 1);
+  CHECK(w->dragging);
+  CHECK(w->drag_timer != nil);
+  CHECK(!w->win.isZoomed);
+  CHECK(NSHeight(w->win.frame) < NSHeight(zoomed) && NSWidth(w->win.frame) < NSWidth(zoomed));
+  // windowDidMove: during the drag must not re-apply the zoomed frame.
+  [w->win setFrameOrigin:NSMakePoint(-4000, -4000)];
+  id<NSWindowDelegate> delegate = (id<NSWindowDelegate>)w->delegate;
+  [delegate windowDidMove:[NSNotification notificationWithName:NSWindowDidMoveNotification object:w->win]];
+  CHECK(NSMinX(w->win.frame) < -1000);
+  // The end hook restores preventOverflow and stops the watcher.
+  tureen_cocoa_end_window_drag(w);
+  CHECK(!w->dragging);
+  CHECK(w->drag_timer == nil);
+  settle(0.2);
+  NSRect visible = (w->win.screen ?: NSScreen.mainScreen).visibleFrame;
+  CHECK(w->win.frame.origin.x >= visible.origin.x - 1);
+  CHECK(w->win.frame.origin.y >= visible.origin.y - 1);
+  // The watcher also ends the drag when the button is already released, as
+  // in this test process.
+  tureen_cocoa_start_window_drag(w, 1);
+  CHECK(w->dragging);
+  CHECK(w->drag_timer != nil);
+  settle(0.2);
+  CHECK(!w->dragging);
+  CHECK(w->drag_timer == nil);
+  CHECK(w->win.frame.origin.x >= visible.origin.x - 1);
+  CHECK(w->win.frame.origin.y >= visible.origin.y - 1);
+  CHECK(tureen_pal_window_close(w) == TUREEN_OK);
+  settle(0.2);
+  [g_w->win makeKeyAndOrderFront:nil];
+  settle(0.2);
 }
 
 TEST(dev_origin_asset_subresource) {  // The dev server origin is http://127.0.0.1:<port>; check whether WebKit

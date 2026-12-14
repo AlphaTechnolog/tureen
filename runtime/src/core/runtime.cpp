@@ -1319,6 +1319,9 @@ StateRead read_window_state(WindowState &w, winstate::Entry &e) {
     return StateRead::Ok;
   }
   int maximized = 0;
+  // AppKit also reports isZoomed for a window that merely fills the visible
+  // frame (Fill), and Tauri's native getter behaves the same. The saved
+  // normal geometry keeps the restore coherent either way.
   if (tureen_pal_window_get_maximized(w.pal, &maximized) != TUREEN_OK) return StateRead::Unsupported;
   if (maximized) {
     if (!w.normal_valid) return StateRead::NoNormalGeometry;
