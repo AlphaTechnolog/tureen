@@ -640,10 +640,10 @@ const PermissionSpec kPermissions[] = {
     {"tray:set", "tray", "Show, change and remove the app's tray icon."},
     {"updater:check", "updater", "Check whether an update is available."},
     {"updater:install", "updater", "Download, verify and install an update."},
-    {"window:read", "window", "List windows and read their title, size, visibility and native fullscreen state."},
+    {"window:read", "window", "List windows and read their title, size, visibility and native fullscreen or maximize state."},
     {"window:create", "window", "Open new windows on pages of the app."},
     {"window:close", "window", "Close windows."},
-    {"window:modify", "window", "Move windows with the mouse, and change their title, size, focus or visibility."},
+    {"window:modify", "window", "Move windows with the mouse, change their title, size, focus, visibility or maximize state."},
 };
 const size_t kPermissionCount = 32;
 

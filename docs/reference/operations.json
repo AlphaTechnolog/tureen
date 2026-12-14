@@ -29,10 +29,10 @@
     "tray:set": "Show, change and remove the app's tray icon.",
     "updater:check": "Check whether an update is available.",
     "updater:install": "Download, verify and install an update.",
-    "window:read": "List windows and read their title, size, visibility and native fullscreen state.",
+    "window:read": "List windows and read their title, size, visibility and native fullscreen or maximize state.",
     "window:create": "Open new windows on pages of the app.",
     "window:close": "Close windows.",
-    "window:modify": "Move windows with the mouse, and change their title, size, focus or visibility."
+    "window:modify": "Move windows with the mouse, change their title, size, focus, visibility or maximize state."
   },
   "operations": [
     {
