@@ -242,6 +242,42 @@ Phase 5 status ([RUNTIME_DISTRIBUTION](../core/RUNTIME_DISTRIBUTION.md#implement
   ([Ship updates](../../docs/guides/updates.md)). **Plugins: not
   implemented** (later phases).
 
+### Native surfaces (proposed)
+
+[NATIVE_SURFACES](../core/NATIVE_SURFACES.md) proposes an optional
+desktop-only `surface` module. When implemented, it follows the existing
+engine:
+
+- `surface:read` and `surface:control` are ordinary permissions bound to
+  windows and origins; deny rules win and sub-frames get no IPC. A page can
+  create and place only surfaces owned by its own window/document; targeting
+  another window needs that label in scope.
+- Page JavaScript controls only logical rectangles, rounded-corner clip,
+  visibility, z-order among surfaces and destroy. It cannot supply pixels,
+  pointers, file descriptors, OS handles or arbitrary shared memory. Frame
+  submission exists only behind a runtime-issued native handle callable by
+  trusted built-in code, plugins or sidecars, never over JSON.
+- Surfaces always stack above the window background and below the WebView
+  document layer. Page snapshots do not read native pixels. Dev-only frame
+  capture, if added, stays out of release runtimes and follows screenshot
+  redaction rules.
+- Frame descriptors and handles from sidecars are untrusted input: validate
+  format, dimensions, stride, byte length, overflow and handle type before
+  copy or import. Bound surface count, pixel area, byte budget, frame queue
+  and corner/z values; reject with `E_LIMIT`. Destroy surfaces deterministically
+  on navigation, window close and quit, and drop late frames; emit
+  `surface:lost` on producer crash or GPU reset.
+- In-process plugins and the runtime are not sandboxed from each other; a
+  plugin crash can still crash the app. Sidecars remain the crash-isolation
+  boundary. Plugin ABI v1 stays frozen; future drawable/handle extensions
+  need an additive v2 design.
+- WebView transparency over a sibling native layer is a hard gate per
+  platform; a platform without a supported transparent path returns
+  `E_UNSUPPORTED` rather than using private APIs or a silent fallback.
+
+Status: **proposed, not implemented**. No native surface code, permission or
+spike exists in the runtime.
+
 ## Memory safety
 
 The runtime is written in hardened C++

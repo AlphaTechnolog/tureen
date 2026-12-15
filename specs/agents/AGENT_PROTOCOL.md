@@ -58,6 +58,14 @@ tree:
 Options: `scope` (ref or selector), `depth`, `mode` (`ax`, `dom`, `ax+dom`),
 `boxes` (bounding boxes), `find` (text/regex search returning only matches).
 
+Native surfaces ([NATIVE_SURFACES](../core/NATIVE_SURFACES.md)) are not DOM
+nodes. The proposed dev-runtime contract adds a `surfaces` list (id, rect,
+visibility) to `ui.snapshot` and requires `ui.screenshot` to either composite
+the surface or return `incomplete: true` with `surfaces`, so an agent does
+not treat a WebView-only image or DOM tree as the complete UI. Apps still
+provide a DOM placeholder over the rect for semantics and input. This is
+design only; no surface operation exists yet.
+
 ## Operations exposed to agents
 
 Grouped; each is a registry operation with input/output JSON Schemas.

@@ -177,8 +177,16 @@ versions. Unknown support is reported as unknown, not as supported.
 | Global shortcuts | Yes | Yes | Yes | Portal only, limited | n.a. | n.a. |
 | Window positioning | Yes | Yes | Yes | Restricted by compositor | n.a. | n.a. |
 | Transparent windows | Yes | Yes | Compositor-dependent | Compositor-dependent | n.a. | n.a. |
+| Native surfaces (proposed) | Spike required: public WKWebView transparency over CAMetalLayer | Spike required: WebView2 hosting mode and DComp z-order | Spike required: WebKitGTK RGBA over GtkGLArea | Same, but no-render-node hosts unsupported/CPU | n.a. v1 | n.a. v1 |
 | Multi-window | Yes | Yes | Yes | Yes | Limited | Scenes (iPad) |
 | Autostart | Yes | Yes | XDG autostart | XDG autostart | n.a. | n.a. |
 | Deep links | Yes | Yes | `.desktop` registration | same | Intent filters | Universal links |
 
 `os.supports(feature)` returns `true`, `false` or `"partial"` with a reason.
+
+Native surface presentation is design only
+([NATIVE_SURFACES](../core/NATIVE_SURFACES.md), [ADR 0017](../decisions/0017-native-surface-presentation.md)):
+it is proposed for desktop targets after per-platform transparency and
+hosting spikes, and is unsupported on mobile in v1. Check
+`surface.getCapabilities()` rather than inferring support from
+`os.supports`, which only checks the compiled operation platform table.

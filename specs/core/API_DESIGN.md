@@ -115,6 +115,18 @@ same route.
   or missing token. It exists only in `tureen-dev-runtime`: the release
   runtime, `tureen build` output and the CLI open no listener.
 
+### Native surfaces (proposed)
+
+[NATIVE_SURFACES](NATIVE_SURFACES.md) proposes an optional `surface` module
+(`surface:read` and `surface:control`) for presenting runtime-owned native
+GPU layers below the WebView document layer. The page controls only logical
+rectangles, rounded-corner clipping, visibility, z-order among surfaces and
+lifecycle; trusted native producers supply frames through a separate frame
+data plane, not page-supplied handles or pixels. Surfaces are desktop-only in
+v1 and return `E_UNSUPPORTED` where the platform, compositor or build profile
+cannot present. The proposed operation definitions are not yet in
+`runtime/ops/`; the sketch and capability query are in the linked spec.
+
 ## Errors
 
 ```ts
@@ -139,6 +151,7 @@ Tier legend: **core** = in every runtime; **std** = in the `standard` profile;
 |---|---|---|---|
 | `app` | core | info, exit, restart, lifecycle events, single instance | |
 | `window` | core | create/close, multi-window, size/position, show/hide, decorations, transparency, fullscreen, focus, events | multi-webview later |
+| `surface` | opt | native GPU surface presentation inside a window's DOM bounds: create/place/clip/visibility/z-order/destroy, capabilities | proposed; desktop only, see [NATIVE_SURFACES](NATIVE_SURFACES.md), not implemented |
 | `event` | core | emit/listen across windows and native | |
 | `path` | core | app data/config/cache/log dirs, home, temp, resource and executable dirs | no filesystem access by itself |
 | `os` | core | platform, arch, version, locale, `supports()` | |

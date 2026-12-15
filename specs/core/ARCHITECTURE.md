@@ -163,6 +163,20 @@ tureen_status tureen_pal_scheme_register(const char *scheme, tureen_scheme_handl
 - Each operation reports `TUREEN_UNSUPPORTED` when a platform cannot provide it.
   Nothing silently succeeds.
 
+### Native surfaces (proposed)
+
+An optional `surface` module can present runtime-owned native GPU layers
+inside a window below the single WebView document layer, so an app-rendered
+preview appears in a DOM-sized rectangle while DOM chrome and input stay in
+the WebView. The page controls placement and lifecycle through ordinary
+`surface.*` operations; trusted native producers supply frames through a
+separate frame data plane, and sidecar producers connect through the
+sidecar-first extensions binary plane rather than a second protocol. This is
+design only: platform gates, transparency requirements, API sketches and the
+phased plan are in [NATIVE_SURFACES](NATIVE_SURFACES.md) and
+[ADR 0017](../decisions/0017-native-surface-presentation.md). WebGL2 and
+WebCodecs inside the WebView remain the baseline.
+
 ---
 
 ## Part II — Development ecosystem

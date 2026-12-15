@@ -80,6 +80,14 @@ Every failing test, and any `evidence.collect` call, produces a directory:
 
 ## Visual testing
 
+- Native surfaces ([NATIVE_SURFACES](../core/NATIVE_SURFACES.md), proposed)
+  are outside the DOM and the WebView snapshot. `ui.screenshot` must either
+  composite the last presented surface frame with the DOM overlay or return
+  `incomplete: true` with a `surfaces` list; evidence bundles record the same
+  field. Visual-test masking must cover surface rects, not only DOM elements.
+  DOM accessibility snapshots get a `surfaces` metadata list (dev runtime
+  only); apps provide a DOM placeholder over the rect for semantics and
+  input and must not expect native pixels to become DOM nodes.
 - Screenshot comparison per engine: baselines stored per target
   (`macos-arm64/webkit`, `windows-x64/webview2`, …) because engines render
   differently.

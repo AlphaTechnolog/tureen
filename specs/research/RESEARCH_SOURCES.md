@@ -24,7 +24,8 @@ Citing documents:
 [AUTOMATION_LANDSCAPE](AUTOMATION_LANDSCAPE.md),
 [LICENSING](LICENSING.md),
 [FEATURE_PARITY](../product/FEATURE_PARITY.md),
-[LANGUAGE_EVALUATION](../core/LANGUAGE_EVALUATION.md).
+[LANGUAGE_EVALUATION](../core/LANGUAGE_EVALUATION.md),
+[NATIVE_SURFACES](../core/NATIVE_SURFACES.md).
 
 ## Tauri and its ecosystem
 
@@ -422,6 +423,26 @@ Citing documents:
 - <https://libsoup.org/libsoup-3.0/>
 - <https://docs.gtk.org/gtk3/class.FileChooserNative.html>
 - <https://specifications.freedesktop.org/mime-apps-spec/latest/>
+
+## Native surfaces and GPU sharing
+
+Read for [NATIVE_SURFACES](../core/NATIVE_SURFACES.md) on 2026-12-15.
+
+- <https://webkitgtk.org/reference/webkit2gtk/stable/method.WebView.set_background_color.html>
+- <https://webkitgtk.org/reference/webkitgtk/stable/method.WebView.get_snapshot.html>
+- <https://docs.gtk.org/gtk3/class.Overlay.html>
+- <https://docs.gtk.org/gtk3/class.GLArea.html>
+- <https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/windowed-vs-visual-hosting>
+- <https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2controller2>
+- <https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2compositioncontroller>
+- <https://learn.microsoft.com/en-us/windows/win32/directcomp/directcomposition-portal>
+- <https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgiresource1-createsharedhandle>
+- <https://developer.apple.com/documentation/webkit/wkwebview/underpagebackgroundcolor>
+- <https://developer.apple.com/documentation/quartzcore/cametallayer>
+- <https://developer.apple.com/documentation/iosurface>
+- <https://docs.kernel.org/driver-api/dma-buf.html>
+- <https://developer.android.com/reference/android/view/TextureView>
+- <https://developer.android.com/reference/android/view/SurfaceView>
 
 ## Standards, security and licensing
 

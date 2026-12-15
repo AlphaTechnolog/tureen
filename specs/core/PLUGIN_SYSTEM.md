@@ -146,6 +146,29 @@ allows it.
   module for background logic remains a research question with its own
   experiment (size, startup, security) before any commitment.
 
+## Native surfaces and frame producers
+
+[NATIVE_SURFACES](NATIVE_SURFACES.md) proposes a built-in optional
+`surface` module for presenting native GPU frames inside a window below its
+WebView document layer. Keep the boundaries separate:
+
+- **Presentation is runtime-owned.** The built-in module and PAL own the
+  native view/layer, geometry, clipping, z-order, input invariant (DOM stays
+  on top) and lifecycle. Plugins and sidecars do not attach views or widgets
+  to Tureen windows.
+- **Control plane.** Surface operations are ordinary registry operations
+  with permissions and window scopes, not plugin ABI calls.
+- **Frame data plane.** Trusted in-process producers submit frames to a
+  runtime sink. Sidecars cannot own window views; they feed frames through
+  the sidecar binary data plane (CPU or shared-memory frames first; OS handle
+  transport only if the extensions design adds one), or send encoded streams
+  to WebCodecs for the DOM baseline. Do not define a second sidecar
+  transport in the surface module.
+- **ABI v1 stays frozen.** An in-process plugin drawable or GPU handle import
+  requires an additive future v2 entry or appended host callbacks, designed
+  with the plugin loader and the sidecar-first extensions work. The surface
+  module must not change v1 structs or offsets.
+
 ## Trust and validation
 
 - Plugins run with the app's privileges. Tureen cannot sandbox native code in

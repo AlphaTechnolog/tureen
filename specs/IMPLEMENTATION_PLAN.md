@@ -231,6 +231,7 @@ Only the docs stage exists in Phase 0.
 | Module selection: profiles (decided) | 1 | [ADR 0007](decisions/0007-module-selection.md) |
 | Runtime store, release origin and asset pack formats (decided) | 5 | [ADR 0009](decisions/0009-runtime-store-and-pack-formats.md) |
 | Module settings, session grants and runtime profiles (decided) | 6 | [ADR 0010](decisions/0010-module-settings-and-session-grants.md) |
+| Native surface presentation (proposed, after spikes) | future | [ADR 0017](decisions/0017-native-surface-presentation.md) |
 | Preview distribution on iOS | 7 | ADR to be created |
 | Trademark search, domain registration, npm scope | 0 | [BRANDING](BRANDING.md) |
 | Fiscal host or foundation | Before 1.0 | [GOVERNANCE](../GOVERNANCE.md) |

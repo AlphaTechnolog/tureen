@@ -28,6 +28,7 @@ Evidence vocabulary used throughout: **VERIFIED**, **REPORTED**,
 | | [API_DESIGN](core/API_DESIGN.md) | Operation registry, naming, errors, module catalog, config |
 | | [RUNTIME_DISTRIBUTION](core/RUNTIME_DISTRIBUTION.md) | Store, GC, verification, packaging, SBOM |
 | | [PLUGIN_SYSTEM](core/PLUGIN_SYSTEM.md) | JS, native (C ABI) and sidecar plugins |
+| | [NATIVE_SURFACES](core/NATIVE_SURFACES.md) | Native GPU surface presentation: feasibility, platform matrix, API and data-plane design (proposed) |
 | | [LANGUAGE_EVALUATION](core/LANGUAGE_EVALUATION.md) | Runtime language choice (hardened C++), Phase 1 results |
 | Security | [SECURITY_MODEL](security/SECURITY_MODEL.md) | Runtime threat model, capabilities, memory safety |
 | | [DEVELOPMENT_SECURITY](security/DEVELOPMENT_SECURITY.md) | Roles, pairing crypto, exposure, release verification |
@@ -44,7 +45,7 @@ Evidence vocabulary used throughout: **VERIFIED**, **REPORTED**,
 | | [AUTOMATION_LANDSCAPE](research/AUTOMATION_LANDSCAPE.md) | MCP, automation tools, inspection, platform constraints |
 | | [LICENSING](research/LICENSING.md) | Dependency licenses and reuse constraints |
 | | [RESEARCH_SOURCES](research/RESEARCH_SOURCES.md) | All cited sources |
-| Decisions | [decisions/](decisions/) | ADRs 0001–0016 |
+| Decisions | [decisions/](decisions/) | ADRs 0001–0017 |
 
 ## Requested topics and where they live
 
