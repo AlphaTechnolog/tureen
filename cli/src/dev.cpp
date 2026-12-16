@@ -24,6 +24,7 @@
 #include <csignal>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <set>
@@ -32,6 +33,10 @@
 #include "manifest.h"
 #include "session.h"
 #include "ui.h"
+#if defined(TUREEN_DIST)
+#include "plugin.h"
+#include "store.h"
+#endif
 
 #if !defined(_WIN32)
 #include "console_location.h"
@@ -69,6 +74,27 @@ std::string project_path(std::string p) {
   while (!p.empty() && p[0] == '/') p.erase(0, 1);
   return p;
 }
+
+#if defined(TUREEN_DIST)
+bool prepare_dev_plugin_registry(const std::string &project, const Manifest &m, Error &err,
+                                 bool *changed = nullptr) {
+  if (changed) *changed = false;
+  if (m.plugins.empty()) return true;
+  std::vector<PluginBuildInfo> infos;
+  std::string registry;
+  if (!build_dev_plugin_registry(project, m, store::host_target(), infos, registry, err)) return false;
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::u8path(project) / ".tureen", ec);
+  std::string path = join_path(join_path(project, ".tureen"), "plugins.resolved.json");
+  auto old = read_file(path, 8u << 20);
+  if (ec || !write_file(path, registry)) {
+    err = {"E_IO", "cannot write " + path, "check the project directory permissions", kFailure};
+    return false;
+  }
+  if (changed && (!old || *old != registry)) *changed = true;
+  return true;
+}
+#endif
 
 std::string ext_of(const std::string &path) {
   size_t dot = path.find_last_of('.');
@@ -432,7 +458,7 @@ class Host {
     auto limit = args.get("limit") ? args.get("limit")->as_int().value_or(-1) : 100;
     if (since < 0 || limit < 1 || limit > 200)
       return answer(false, error_value("E_INVALID_ARGUMENT", "since must be non-negative; limit must be 1-200"));
-    if (panel == "ipc" || panel == "permissions" || panel == "events")
+    if (panel == "ipc" || panel == "permissions" || panel == "events" || panel == "plugins")
       return runtime_request(panel, args, 5000, answer);
     if (panel == "elements" || panel == "storage" || panel == "performance")
       return page_request(window, panel, Value::object(), 5000, answer);
@@ -654,6 +680,8 @@ class Host {
       c.runtime = true;
       runtime_conn = c.id;
       on_runtime_ready(msg);
+    } else if (type == "plugin-log") {
+      log(str_arg(msg, "level").empty() ? "info" : str_arg(msg, "level"), "plugin", str_arg(msg, "message"));
     } else if (type == "page") {
       const Value *m = msg.get("msg");
       if (!m || !m->is_object()) return;
@@ -773,13 +801,26 @@ class Host {
     on_changes(changed, write_ms, detect);
   }
 
+  bool is_plugin_file(const std::string &f) const {
+    if (manifest.plugins.empty()) return false;
+    if (f == "tureen.lock") return true;
+    for (const auto &p : manifest.plugins) {
+      if (f == p.path || (f.size() > p.path.size() && f.compare(0, p.path.size(), p.path) == 0 &&
+                          f[p.path.size()] == '/'))
+        return true;
+    }
+    return false;
+  }
+
   void on_changes(const std::vector<std::string> &changed, int64_t write_ms, int64_t detect) {
     bool manifest_changed = false;
-    std::vector<std::string> front, css;
+    std::vector<std::string> front, css, plugin_files;
     std::string prefix = root_rel == "." ? "" : root_rel + "/";
     for (const auto &f : changed) {
       if (f == "tureen.json") {
         manifest_changed = true;
+      } else if (is_plugin_file(f)) {
+        plugin_files.push_back(f);
       } else if (mode == "static") {
         if (!prefix.empty() && f.compare(0, prefix.size(), prefix) != 0) continue;
         front.push_back(f);
@@ -790,6 +831,20 @@ class Host {
     }
     if (manifest_changed) {
       // Level 3: the runtime re-reads tureen.json and recreates windows.
+#if defined(TUREEN_DIST)
+      {
+        auto text = read_file(join_path(project, "tureen.json"), 4u << 20);
+        std::string merr;
+        auto m = text ? parse_manifest(*text, merr) : std::nullopt;
+        if (m) {
+          Error pe;
+          if (!prepare_dev_plugin_registry(project, *m, pe)) {
+            log("error", "plugin", pe.message);
+            return;
+          }
+        }
+      }
+#endif
       change.reset();
       std::vector<std::string> all = front;
       all.insert(all.begin(), "tureen.json");
@@ -800,6 +855,28 @@ class Host {
         record_update(3, "manifest", all, write_ms, detect, now_ms(), ok, ok ? "" : (m ? m->text() : "failed"));
       });
       return;
+    }
+    if (!plugin_files.empty()) {
+#if defined(TUREEN_DIST)
+      auto text = read_file(join_path(project, "tureen.json"), 4u << 20);
+      std::string merr;
+      auto m = text ? parse_manifest(*text, merr) : std::nullopt;
+      Error pe;
+      bool changed = false;
+      if (!m || !prepare_dev_plugin_registry(project, *m, pe, &changed)) {
+        log("error", "plugin", m ? pe.message : ("tureen.json: " + merr));
+      } else {
+        runtime_request("reload-plugins", Value::object(), 15000,
+                        [this, plugin_files, write_ms, detect](bool ok, const Value &v) {
+                          const Value *m = v.get("message");
+                          record_update(2, "plugins", plugin_files, write_ms, detect, now_ms(), ok,
+                                        ok ? "" : (m ? m->text() : "plugin reload failed"));
+                        });
+      }
+#else
+      log("error", "plugin", "plugins are not available in this build of tureen");
+#endif
+      if (front.empty()) return;
     }
     if (front.empty()) return;
     if (mode != "static") {
@@ -1274,6 +1351,22 @@ int dev_main(const std::vector<std::string> &argv) {
 
   std::vector<std::pair<std::string, std::string>> env = {
       {"TUREEN_PROJECT", *project}, {"TUREEN_DEV_SOCKET", h.info.socket}, {"TUREEN_DEV_TOKEN", h.token}};
+  if (!manifest->plugins.empty()) {
+#if defined(TUREEN_DIST)
+    Error pe;
+    if (!prepare_dev_plugin_registry(*project, *manifest, pe)) {
+      h.fail_ready(pe);
+      h.shutdown_children();
+      return report(pe, h.json_out);
+    }
+    env.emplace_back("TUREEN_PLUGIN_REGISTRY", "1");
+#else
+    Error pe{"E_UNSUPPORTED", "plugins are not available in this build of tureen", "", kEnvironment};
+    h.fail_ready(pe);
+    h.shutdown_children();
+    return report(pe, h.json_out);
+#endif
+  }
   if (!url.empty()) env.emplace_back("TUREEN_DEV_URL", url);
   h.runtime_pid = dio::spawn({*runtime_bin}, *project, env, false, h.runtime_out);
   if (h.runtime_pid < 0) {

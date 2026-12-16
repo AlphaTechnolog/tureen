@@ -22,6 +22,9 @@
 
 namespace tureen {
 
+// Runtime version reported by app.getInfo, hello.runtime and plugin minRuntime checks.
+const char *runtime_version();
+
 // Stable error codes (specs/core/API_DESIGN.md#errors).
 namespace code {
 inline constexpr const char *kPermissionDenied = "E_PERMISSION_DENIED";
@@ -226,6 +229,20 @@ class Runtime {
   // Sorted module prefixes from the handlers registered in this process.
   std::vector<std::string> registered_modules() const;
   void set_assets(AssetLookup lookup);
+  // Metadata passed to sidecar hello handshakes (configure before plugins).
+  void set_app_info(const std::string &app_id, const std::string &app_version, const std::string &app_data_dir,
+                    const std::string &resource_dir);
+  // Configure sidecar extensions from a canonical plugin registry (dev or
+  // .tpak format 2). Relative binary paths resolve against `base_dir`.
+  // Returns an empty string on success, otherwise a configuration error.
+  std::string configure_plugins(const std::string &registry_json, const std::string &base_dir);
+  // Lifecycle/stderr log sink (called on the main thread).
+  void set_plugin_logger(std::function<void(const std::string &level, const std::string &message)> fn);
+  // Stop and reap all sidecar processes (called automatically on destruction).
+  void shutdown_plugins();
+  // Introspection for tests and the inspector.
+  std::string plugin_state(const std::string &name) const;
+  std::vector<std::string> plugin_names() const;
   void set_authorizer(Authorizer a);
   // Capabilities for operations with a spec (runtime/ops). Without a policy
   // every such operation is denied. Operations registered without a spec
@@ -259,6 +276,9 @@ class Runtime {
   void set_close_guard(uint64_t window_id, bool enabled);
   void cancel_close(uint64_t window_id);
   std::optional<uint64_t> window_by_label(std::string_view label) const;
+  // Dev loopback HTTP requests are bound to a window by this per-window
+  // unguessable token (injected only in dev-mode windows), not by label.
+  std::optional<uint64_t> window_by_route_token(std::string_view token) const;
   std::optional<WindowInfo> window_info(uint64_t window_id) const;
   std::vector<WindowInfo> windows() const;
   bool set_window_title(uint64_t window_id, const std::string &title);
@@ -285,6 +305,11 @@ class Runtime {
   void add_init_script(std::string js);
   // Document-start adapter around invoke, installed only by a test runtime.
   void set_test_invoke_adapter(std::string expression);
+  // Dev loopback HTTP bridge: handles /__tureen/call, /upload and /stream/*
+  // for a window (used by dev runtimes whose page origin is a Vite server).
+  void handle_dev_http(uint64_t window_id, const std::string &method, const std::string &url,
+                       const std::string &headers, const std::string &body,
+                       std::function<void(int, const std::string &, const std::string &)> done);
   bool eval_in_window(uint64_t window_id, const std::string &js);
   // PNG of the visible content; `done` runs once on the main thread.
   bool snapshot_window(uint64_t window_id, std::function<void(bool ok, std::string png)> done);

@@ -14,10 +14,11 @@
 //   TUREEN_DEV_URL     dev server origin and base, e.g. http://127.0.0.1:5173
 //
 // Protocol: one JSON object per line in both directions.
-//   host -> runtime  {"id":n,"op":"windows|page|eval|screenshot|reload|manifest|quit","args":{...}}
+//   host -> runtime  {"id":n,"op":"windows|page|eval|screenshot|reload|manifest|reload-plugins|quit","args":{...}}
 //   runtime -> host  {"id":n,"ok":true,"value":...} or {"id":n,"ok":false,"error":{code,message}}
 //                    {"type":"hello"|"page"|"window-closed", ...} events
 #include <algorithm>
+#include <cctype>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -259,6 +260,58 @@ class DevHost {
     return ask->done && ask->allowed;
   }
 
+  // Forwards a token-protected byte-channel request from the loopback server
+  // to the runtime main thread. The page supplies its per-window routing
+  // token; missing or unknown tokens are rejected and never default to a
+  // window.
+  void bridge_http(const std::string &method, const std::string &target, const std::string &headers,
+                   const std::string &body, tureen::dev::AssetServer::BridgeDone done) {
+    std::string token;
+    size_t pos = 0;
+    while (pos < headers.size()) {
+      size_t end = headers.find('\n', pos);
+      if (end == std::string::npos) end = headers.size();
+      std::string_view line(headers.data() + pos, end - pos);
+      if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+      size_t colon = line.find(':');
+      if (colon != std::string_view::npos) {
+        std::string_view name = line.substr(0, colon);
+        const char *want = "x-tureen-window-token";
+        bool match = name.size() == std::strlen(want);
+        for (size_t i = 0; match && i < name.size(); i++)
+          if (std::tolower(static_cast<unsigned char>(name[i])) != want[i]) match = false;
+        if (match) {
+          while (colon + 1 < line.size() && (line[colon + 1] == ' ' || line[colon + 1] == '\t')) colon++;
+          token.assign(line.substr(colon + 1));
+          break;
+        }
+      }
+      pos = end + 1;
+    }
+    if (token.empty()) {
+      done(403, "Content-Type: text/plain\r\n", "missing window token\n");
+      return;
+    }
+    auto done_ptr = std::make_shared<tureen::dev::AssetServer::BridgeDone>(std::move(done));
+    DevHost *self = this;
+    std::string method_copy = method, target_copy = target, headers_copy = headers, body_copy = body;
+    if (!tureen::Runtime::post_main(
+            [self, method_copy, target_copy, token, headers_copy, body_copy, done_ptr]() mutable {
+              auto wid = self->rt.window_by_route_token(token);
+              if (!wid) {
+                (*done_ptr)(403, "Content-Type: text/plain\r\n", "unknown window token\n");
+                return;
+              }
+              std::string url = "tureen://app" + target_copy;
+              self->rt.handle_dev_http(*wid, method_copy, url, headers_copy, body_copy,
+                                       [done_ptr](int status, const std::string &h, const std::string &b) {
+                                         (*done_ptr)(status, h, b);
+                                       });
+            })) {
+      (*done_ptr)(503, "Content-Type: text/plain\r\n", "dev runtime stopping\n");
+    }
+  }
+
   // Starts the loopback fallback only for a page served from TUREEN_DEV_URL.
   // App-scheme dev pages use the same scheme route as production and need no
   // listener.
@@ -266,7 +319,11 @@ class DevHost {
     if (dev_url.empty()) return true;
     asset_server = std::make_unique<tureen::dev::AssetServer>(
         tureen::dev::AssetServer::make_token(), dev_url,
-        [this](const std::string &path) { return asset_allowed(path); });
+        [this](const std::string &path) { return asset_allowed(path); },
+        [this](const std::string &method, const std::string &target, const std::string &headers,
+               const std::string &body, tureen::dev::AssetServer::BridgeDone done) {
+          bridge_http(method, target, headers, body, std::move(done));
+        });
     if (!asset_server->start(error)) {
       asset_server.reset();
       return false;
@@ -336,10 +393,6 @@ class DevHost {
       error = "Preview (" TUREEN_PREVIEW_PROFILE ") lacks " + module + "; use " + needed;
       return false;
     };
-    if (m->has_plugins) {
-      error = "native plugins require a custom dev build";
-      return false;
-    }
     for (const auto &setting : m->modules.fields())
       if (!available(setting.first)) return false;
     for (const auto &cap : m->capabilities) {
@@ -373,6 +426,28 @@ class DevHost {
     p.case_insensitive_paths = true;
 #endif
     rt.set_policy(std::move(p));
+    rt.set_app_info(m->app.id, m->app.version, dirs.app_data, dirs.resource);
+    std::string plugin_registry = "{\"plugins\":[]}";
+    if (m->has_plugins) {
+      const char *rp = std::getenv("TUREEN_PLUGIN_REGISTRY");
+      if (!rp || !*rp) {
+        error = "plugins are declared but tureen dev prepared no plugin registry";
+        return false;
+      }
+      auto data = tureen::read_beneath(project, ".tureen/plugins.resolved.json", 8u << 20);
+      if (!data) {
+        error = "cannot read .tureen/plugins.resolved.json; run `tureen plugin lock`";
+        return false;
+      }
+      plugin_registry = std::move(*data);
+    }
+    {
+      std::string perr = rt.configure_plugins(plugin_registry, project);
+      if (!perr.empty()) {
+        error = "plugins: " + perr;
+        return false;
+      }
+    }
     rt.set_csp(replay ? "default-src 'self'; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; worker-src 'none'; base-uri 'none'"
                       : m->csp ? *m->csp : tureen::Runtime::default_csp());
     manifest = std::move(*m);
@@ -444,7 +519,7 @@ class DevHost {
     static const Value kEmpty = Value::object();
     const Value &args = msg.get("args") && msg.get("args")->is_object() ? *msg.get("args") : kEmpty;
 
-    if (op == "ipc" || op == "permissions" || op == "events") {
+    if (op == "ipc" || op == "permissions" || op == "events" || op == "plugins") {
       auto number = [&](const char *k, int64_t fallback) {
         const auto *v = args.get(k);
         return v ? v->as_int().value_or(fallback) : fallback;
@@ -545,6 +620,20 @@ class DevHost {
       if (!open_windows()) return fail(id, "E_INTERNAL", "cannot reopen windows");
       Value v = Value::object();
       v.set("windows", Value::number(static_cast<int64_t>(rt.windows().size())));
+      reply(id, std::move(v));
+    } else if (op == "reload-plugins") {
+      // Dev relock/reload: read the CLI-verified registry, cancel old
+      // generation calls/streams and install new supervisors.
+      std::string registry = "{\"plugins\":[]}";
+      if (manifest.has_plugins) {
+        auto data = tureen::read_beneath(project, ".tureen/plugins.resolved.json", 8u << 20);
+        if (!data) return fail(id, "E_CONFIG", "cannot read .tureen/plugins.resolved.json; run `tureen plugin lock`");
+        registry = std::move(*data);
+      }
+      std::string perr = rt.configure_plugins(registry, project);
+      if (!perr.empty()) return fail(id, "E_CONFIG", "plugins: " + perr);
+      Value v = Value::object();
+      v.set("plugins", Value::number(static_cast<int64_t>(rt.plugin_names().size())));
       reply(id, std::move(v));
     } else if (op == "quit") {
       reply(id, Value());
@@ -693,6 +782,12 @@ int main(int argc, char **argv) {
   h.rt.set_dev_trace([&h](Value v) {
     v.set("monotonicUs", Value::number(tureen_pal_now_ns() / 1000));
     h.history.add(std::move(v));
+  });
+  h.rt.set_plugin_logger([&h](const std::string &level, const std::string &message) {
+    Value v = Value::object();
+    v.set("level", Value::string(level));
+    v.set("message", Value::string(message));
+    h.event("plugin-log", std::move(v));
   });
   h.rt.add_init_script(std::string(reinterpret_cast<const char *>(tureen_dev_bridge_js), tureen_dev_bridge_js_len));
   if (!h.replay) tureen::register_core_modules(h.rt, h.manifest.app, h.dirs);

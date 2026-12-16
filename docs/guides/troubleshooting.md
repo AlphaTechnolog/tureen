@@ -10,6 +10,10 @@
 | Operation returns `E_UNSUPPORTED` | Check whether the module is in the packaged profile and the platform service is implemented. | A broader permission cannot supply missing code. Windows and macOS desktop services are not implemented. |
 | Offline build cannot find a runtime | Check `tureen runtime list` against the target, flavor and profile. | Fetch the matching signed runtime before retrying offline. |
 | Signature check fails | Check the origin and the public key pinned into the CLI. | Fix the origin, artifact or trust configuration; do not bypass verification. |
+| `E_LOCK_MISMATCH` for a plugin | Run `tureen plugin verify`; compare `tureen.lock` with the plugin package. | Rebuild the sidecar, run `tureen plugin lock`, and check that the locked target exists. Version 1 locks migrate on the next lock. |
+| Sidecar fails with `E_PROTOCOL` or `E_PLUGIN_CRASHED` | Read `tureen logs` and `tureen inspect plugins`; run `tureen plugin verify`. | Fix the sidecar handshake, frame format, result schema or crash. A protocol violation quarantines the plugin for the session; a crash restarts with backoff and quarantines after repeated crashes. |
+| Input stream upload stalls | Inspect `inputCredits`/`inputChunks` in `tureen inspect ipc` and check that the sidecar grants `stream-credit` after consuming chunks. | Grant one credit per consumed chunk, close the input stream on partial consume, or raise the operation's `streamWindow` within the limit. In `tureen dev` with Vite/devUrl, verify the page origin is a loopback `http://127.0.0.1:<port>` URL so the token-protected loopback dev server handles `/__tureen/*`. |
+| `tureen plugin generate` or `lock` rejects a plugin path | Check for symlinks that leave the project or package, unknown keys and duplicate names. | Keep manifests, ops files and target binaries inside their directories and run `tureen doctor`. |
 
 For session selection and diagnostics see the [CLI reference](cli.md).
 Every error code is explained in the [error index](errors.md); errors print

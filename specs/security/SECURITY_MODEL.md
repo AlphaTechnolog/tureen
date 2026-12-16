@@ -22,7 +22,8 @@ satisfy and how it will be verified.
 | XSS in the app's own frontend | Script running with the app's origin | Least-privilege capabilities, scoped permissions, argument validation, CSP |
 | Malicious local process | Same user, tries to talk to the app | No listeners in release builds, no localhost IPC |
 | Tampered package or update | Modified assets or binary on disk or in transit | Signed payload, OS code signing, signed updates, verified runtime downloads |
-| Malicious or buggy plugin | Native code in-process | Explicit trust prompt, hashes in lockfile, sidecars for isolation; **not** a sandbox |
+| Malicious or buggy plugin | Native code in-process or in a sidecar | Explicit trust prompt, hashes in lockfile, sidecars for crash/memory-fault isolation; **not** an OS sandbox; both run with user privileges |
+| Malicious or buggy sidecar protocol peer | Sidecar process writing crafted frames, credit or results | Bounded frame/JSON parsing before allocation, strict state machines, host-side validation, no host operation dispatch |
 | Memory-safety bug in the runtime | Crafted IPC input leading to corruption | Safe language features, bounded parsers, fuzzing, sanitizers, small attack surface |
 
 Out of scope: a compromised OS or user account, WebView engine zero-days
@@ -130,7 +131,7 @@ has **not** had the maintainer security review that this document requires.
 |---|---|
 | Grants (rule 3) | A path picked in `dialog.open` or `dialog.save` becomes a grant for the calling window only: `fs:read` for open, and both `fs:write` and `fs:read` for save (the app must be able to read back what it wrote), the folder and everything below it for a folder pick. A repeated pick reuses the grant for the same path and kind instead of adding a duplicate. Session grants live in memory, end when the window closes, and are listed and revoked with `dialog.listGrants` and `dialog.revokeGrant`. With `persist: true` the pick is also stored in the app-global `$APPDATA/.tureen/grants.json` (directory `0700`, file `0600`, atomic replace) under the manifest window label; the store is capped at 1024 entries and 1 MiB and a malformed, oversized, duplicate or unknown-shape file is ignored with a log line. Persisted entries apply only to windows created from `tureen.json` `windows[]` with that label, never to `window.create`, and only while the window's static capabilities grant the matching permission. A dynamic window or an unavailable store falls back to a session grant and logs it. Both kinds become session-style allow rules: they never grant a permission by themselves, and deny rules in `tureen.json` still win. Symlinks are resolved again at use time, so a swapped target does not match. `dialog.listGrants` reports `persisted` and `addedAt`; a save pick appears twice for the same path, once read and once write. `dialog.revokeGrant` writes the deletion before the policy changes. **VERIFIED** by [`test_modules`](../../runtime/tests/test_modules.cpp) (restart, revoke, label and capability binding, symlink swap, deny wins, file guards and drop grants). Windows file modes are **UNVERIFIED**. |
 | File system | The runtime checks the path lexically; the module then resolves symlinks and checks the resolved path again. On POSIX the final open uses `O_NOFOLLOW`, so a symlink swapped in after the check is not followed. A parent directory swapped between check and use is **not** caught: the window is narrowed, not closed. `fs.watch` checks its grant again before each event and stops when the grant is revoked. |
-| Local-file assets | `tureen://app/__tureen/file?path=...` requires `fs:read` for the calling window, checks the requested path and the resolved path, refuses directories and non-regular files, and never falls through to packed assets. POSIX opens walk the canonical path with `O_NOFOLLOW` on every component and check the final handle with `fstat`. GET and HEAD only; Range handling is in [API_DESIGN](../core/API_DESIGN.md#asset-protocol). Large response bodies are not capped at 16 MiB; the dev listener and the GTK/Cocoa scheme paths stream them from the file in bounded chunks. A rangeless request returns 200 with `Accept-Ranges: bytes`, and only an unsatisfiable range returns 416. The route adds no authority beyond `fs.readFile`: no new permission. In `tureen dev`, `tureen-dev-runtime` also starts a loopback listener for media when `TUREEN_DEV_URL` is set: requests must carry a random per-session token in the path, the same `fs:read` and symlink checks apply, CORS allows only the configured dev origin, and a wrong or missing token gets 403. The listener is dev-only; production and `tureen build` open no socket. |
+| Local-file assets | `tureen://app/__tureen/file?path=...` requires `fs:read` for the calling window, checks the requested path and the resolved path, refuses directories and non-regular files, and never falls through to packed assets. POSIX opens walk the canonical path with `O_NOFOLLOW` on every component and check the final handle with `fstat`. GET and HEAD only; Range handling is in [API_DESIGN](../core/API_DESIGN.md#asset-protocol). Large response bodies are not capped at 16 MiB; the dev listener and the GTK/Cocoa scheme paths stream them from the file in bounded chunks. A rangeless request returns 200 with `Accept-Ranges: bytes`, and only an unsatisfiable range returns 416. The route adds no authority beyond `fs.readFile`: no new permission. In `tureen dev`, `tureen-dev-runtime` also starts a loopback listener for media when `TUREEN_DEV_URL` is set: requests must carry a random per-session token in the path, the same `fs:read` and symlink checks apply, CORS allows only the configured dev origin, and a wrong or missing token gets 403. Its byte-channel routes additionally require the calling window's unguessable per-window token in `X-Tureen-Window-Token`; a missing or unknown window token gets 403 and never falls back to another window, and pending responses complete with 410 when the window closes. The listener is dev-only; production and `tureen build` open no socket. |
 | Drag and drop | A dropped path is resolved and delivered only if `fs:read` allows it; the event reports how many were withheld. With `grant: "session"` or `"persistent"`, a path whose only obstacle is a missing allow rule becomes a user grant before the event is emitted; a path denied by a deny rule, a missing `fs:read` permission, a reserved path or an invalid path stays withheld and is never granted. A dynamic window gets a session grant when persistence is unavailable. `dragdrop.enable` without `grant` keeps the mode already set; the first enable defaults to `none`, no grant is added until a user drop, and `dragdrop.disable` clears the mode. **VERIFIED** by [`drop_grants`](../../runtime/tests/test_modules.cpp). |
 | Close and quit | The close guard is opt-in per window (`window.setCloseGuard`, `window:close`, window scope; the target defaults to the calling window). With the guard on, the native close button, Cmd+W, `window.close` without `force` and app quit emit `window.close-requested` to that window and keep it open. The page answers with `window.close({force:true})` or `window.cancelClose()`; a second request while one is pending is coalesced and there is no timeout. The gate is a lifecycle control, not a security boundary: any page that can receive events can leave its own window open, and force quit remains available. A quit asks every guarded window and is cancelled while any remains guarded; it destroys no window. Only a window granted `window:close` with the target in its `window` scope can enable, cancel or force-close. **VERIFIED** by [`test_modules`](../../runtime/tests/test_modules.cpp) and [`test_pal_cocoa`](../../runtime/tests/test_pal_cocoa.mm) on macOS; GTK and Windows close handlers are **UNVERIFIED** in this phase. |
 | Process | No shell. Only commands declared in `modules.process.commands` run. A command's `program` is a candidate list: an absolute path, a path under `$EXEDIR`, `$RESOURCE` or `$APPDATA`, or a bare name resolved in `PATH`; only those three variables expand for programs. The runtime uses the first existing, executable regular file and logs skipped candidates. A command with `allowOverride` may be pointed at another absolute, regular, executable file through `process.setProgramOverride` (`process:configure`); the runtime follows symlinks, stores the canonical path, and keeps the override app-global in `<app data>/.tureen/program-overrides.json` (directory `0700`, file `0600`). That directory is a registered private path: `fs` and the asset routes deny it with `reserved-path` even when `$APPDATA/**` is allowed. Setting or clearing an override writes an `info` audit record with the command and path. The override file is capped at 256 entries and 1 MiB; malformed, oversized, duplicate-key or unknown-shape content is ignored with a log line, and a missing or non-executable override at use time falls back to the manifest candidates. Each argument is a literal or a variable checked against an enum, a regex (whole match) or the `fs` scope after symlink resolution. The child gets only the declared environment plus the names in `inheritEnv`. POSIX only. **VERIFIED** on macOS by [`test_modules`](../../runtime/tests/test_modules.cpp); Linux is covered by the same POSIX code but was not run in this phase (**UNVERIFIED**). |
@@ -205,7 +206,89 @@ has **not** had the maintainer security review that this document requires.
   candidates run.
 - Environment is constructed explicitly; the parent environment is not
   inherited unless declared.
-- Sidecars follow the same rule.
+- Sidecars follow the same rule. A sidecar extension is launched by the
+  runtime supervisor from a verified package/staged path, never through a
+  shell, `PATH` lookup or `process.setProgramOverride`, with an explicit
+  minimal environment and no arbitrary arguments from `tureen.json` or the
+  page.
+
+### Sidecar extensions
+
+[ADR 0017](../decisions/0017-sidecar-first-native-extensions.md) proposes
+sidecars as the default native extension mechanism. Security rules for the
+proposed implementation:
+
+- **Trust.** A sidecar runs with the app's/user's OS privileges and is
+  trusted code. Process separation contains crashes and memory-corruption
+  faults in the sidecar; it is **not** a sandbox for files, network or
+  process access. Canonical path validation and capability checks protect the
+  page's authority over what it can ask a plugin to do; they cannot stop a
+  malicious native binary from opening files the user can open.
+- **No listeners.** Sidecar communication uses anonymous inherited pipes on
+  POSIX and explicit inherited pipe handles on Windows. Production opens no
+  TCP/UDP/Unix socket, named pipe listener or loopback endpoint. No shell is
+  involved.
+- **Operation policy.** Sidecar operations are declared in the plugin's
+  verified ops file and loaded only from the verified registry (dev package
+  verified against `tureen.lock`; release baked into the app payload). The
+  runtime never registers operations, permissions, scopes or events from a
+  sidecar message. Every call passes the same platform, permission, schema,
+  scope, canonical-path and app-authorizer checks before dispatch, with the
+  sidecar handshake checked against the operations registered for the
+  current target platform. Sidecars cannot invoke arbitrary host operations;
+  host services are limited to results, declared events tied to a live call
+  context, stream framing/credit/close and bounded stderr logs.
+- **Path scopes and user-picked grants.** Dialog/drop grants remain
+  `fs:read`/`fs:write` grants under the `fs` scope. A plugin path scope may
+  declare `acceptsUserGrants: ["fs:read"]` (and/or `fs:write`) to accept
+  those grants for a plugin operation under explicit constraints
+  ([PLUGIN_SYSTEM](../core/PLUGIN_SYSTEM.md#path-scopes-and-user-picked-grants)):
+  the operation permission is still required, the capability granting it
+  must also grant the specific accepted `fs` permission whose grant is used,
+  grant window/manifest binding and recursive/tree semantics match existing
+  grants, revoking the grant or removing the `fs` permission revokes plugin
+  access immediately, plugin-scope and `fs`-scope deny rules both win, and
+  reserved private paths remain denied. Grants never grant a plugin
+  permission or apply to a plugin scope that did not opt in. A plugin path
+  scope without `acceptsUserGrants` requires static plugin scope rules.
+- **Path validation and TOCTOU.** For a path scope the runtime resolves
+  symlinks, rejects reserved private paths, canonicalises and checks the
+  path before dispatch. v1 sends the canonical path to the sidecar, not an
+  opened file descriptor or handle; the sidecar opens the path itself. A
+  path or symlink swapped between the runtime check and the sidecar's later
+  open is therefore a residual time-of-check/time-of-use race. The runtime
+  check protects the page's capability boundary (what a page may ask a
+  plugin to access); it is not isolation against a malicious sidecar or a
+  local filesystem attacker. Sidecar helpers should use safe-open semantics
+  where available (`openat`/`O_NOFOLLOW` and rechecking the resolved path on
+  POSIX, reparse-point checks on Windows); host-opened handles/fd passing is
+  future hardening, not in v1. This residual risk must be stated in plugin
+  review guidance and tests cover pre-dispatch symlink/canonical checks.
+- **Integrity.** `tureen.lock` version 2 pins the package manifest, the
+  plugin's ops file and target binaries by size and BLAKE3. Build and dev
+  refuse mismatches;
+  the runtime verifies the staged binary hash before first spawn and after
+  restart. Registry package signatures are future work.
+- **Protocol parsing.** Every frame, control JSON message, result and event
+  is untrusted input: length limits checked before allocation, bounded
+  UTF-8/JSON depth, duplicate/unknown keys rejected, strict stream/credit/
+  call state machines, bounded buffers and tombstones, no recursion without
+  limits. Violations terminate and quarantine the plugin with `E_PROTOCOL`
+  and release resources without crashing the runtime.
+- **Resource limits.** Runtime-enforced caps bound processes, calls, streams,
+  frame sizes, buffered bytes, log rate and timeouts. OS memory limits and
+  sandboxing are **not implemented**; a sidecar can allocate memory within
+  the user's OS limits.
+- **Lifecycle.** One plugin crash fails that plugin's in-flight work with
+  `E_PLUGIN_CRASHED` and leaves other plugins, modules and windows alive.
+  Restart uses bounded backoff and repeated or protocol failures quarantine
+  the plugin. Window close cancels only that window's work; app quit
+  terminates the sidecar process tree/job object after a grace period.
+- **Platform signing.** Sidecar executables travel inside the signed app
+  package and must be covered by macOS codesign/notarization and Windows
+  Authenticode hooks where configured. Linux preserves the executable bit.
+  iOS sidecars are not supported (spawning child processes is not part of the
+  app model); mobile sidecar support is **not implemented**.
 
 ## Integrity
 
@@ -214,7 +297,7 @@ has **not** had the maintainer security review that this document requires.
 | Runtime downloads | Signed manifests + BLAKE3 hashes ([RUNTIME_DISTRIBUTION](../core/RUNTIME_DISTRIBUTION.md#download-and-verification)) |
 | App payload | Hash of manifest and assets embedded at build time and verified at startup; OS code signing covers the bundle |
 | Updates | Ed25519-signed update manifests; downgrade protection; staged install with rollback |
-| Plugins | Hashes pinned in `tureen.lock`; signatures for registry packages |
+| Plugins | Hashes pinned in `tureen.lock`; signatures for registry packages; sidecar binaries verified before spawn and the operation table baked into the app payload ([ADR 0017](../decisions/0017-sidecar-first-native-extensions.md)) |
 
 Phase 5 status ([RUNTIME_DISTRIBUTION](../core/RUNTIME_DISTRIBUTION.md#implementation-status-phase-5)):
 
@@ -239,8 +322,13 @@ Phase 5 status ([RUNTIME_DISTRIBUTION](../core/RUNTIME_DISTRIBUTION.md#implement
   (**not implemented**, pending security review).
 - **App updates: implemented** by the `updater` module: minisign-signed
   manifests, BLAKE3 per file, no downgrades, a trial start with rollback
-  ([Ship updates](../../docs/guides/updates.md)). **Plugins: not
-  implemented** (later phases).
+  ([Ship updates](../../docs/guides/updates.md)). Sidecar plugins (milestone 1)
+  are implemented on Linux with lockfile version 2, `.tpak` format 2 and
+  JS-to-native input streams; Windows/macOS supervisor/staging checks pass on
+  hosted runners, while macOS WKWebView upload engine checks, real Apple
+  notarization and the media benchmark remain open
+  ([ADR 0017](../decisions/0017-sidecar-first-native-extensions.md),
+  [native extensions guide](../../docs/guides/native-extensions.md)).
 
 ## Memory safety
 
